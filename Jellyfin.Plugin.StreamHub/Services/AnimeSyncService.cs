@@ -107,7 +107,11 @@ public class AnimeSyncService : IAnimeSyncService
             var medTv = string.IsNullOrWhiteSpace(config.Mediathek.Paths.DefaultSubscriptionShowPath)
                 ? "/data/mediathek/tv"
                 : config.Mediathek.Paths.DefaultSubscriptionShowPath;
-            AnimeStorageLinker.EnsureStoragePathInLibrary(_libraryManager, medTv, _logger);
+            var medRoot = Path.GetFileName(medTv.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                .Equals("tv", StringComparison.OrdinalIgnoreCase)
+                ? (Path.GetDirectoryName(medTv.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) ?? medTv)
+                : medTv;
+            AnimeStorageLinker.EnsureStoragePathInLibrary(_libraryManager, medRoot, _logger);
         }
 
         AnimeStorageLinker.CleanupLegacyTargetSymlinks(_libraryManager, storageRoot, _logger);
