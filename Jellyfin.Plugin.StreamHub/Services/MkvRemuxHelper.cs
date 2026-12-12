@@ -418,6 +418,35 @@ internal static class MkvRemuxHelper
                 altAudioUrl = null;
             }
 
+            // Prevent cross-muxing mismatched video/audio (e.g. Crunchyroll intro bumper present only in dub).
+            if (!string.IsNullOrWhiteSpace(altAudioUrl))
+            {
+                var primaryDurTask = DirectMkvCacheHelper.ProbeDurationSecondsAsync(streamUrl, string.Empty, null, cancellationToken);
+                var altDurTask = DirectMkvCacheHelper.ProbeDurationSecondsAsync(altAudioUrl, string.Empty, null, cancellationToken);
+                await Task.WhenAll(primaryDurTask, altDurTask).ConfigureAwait(false);
+                var sync = DirectMkvCacheHelper.EvaluateDualAudioSync(
+                    subDurationSec: string.Equals(effectiveCat, "dub", StringComparison.OrdinalIgnoreCase) ? altDurTask.Result : primaryDurTask.Result,
+                    dubDurationSec: string.Equals(effectiveCat, "dub", StringComparison.OrdinalIgnoreCase) ? primaryDurTask.Result : altDurTask.Result,
+                    preferEng: string.Equals(cat, "dub", StringComparison.OrdinalIgnoreCase));
+
+                if (!sync.IncludeAltAudio)
+                {
+                    if (string.Equals(cat, "dub", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(effectiveCat, "dub", StringComparison.OrdinalIgnoreCase))
+                    {
+                        streamUrl = altAudioUrl;
+                        altAudioUrl = null;
+                        effectiveCat = "dub";
+                        subs.Clear();
+                        (bestVideoIdx, audioTracks) = await MkvDualAudioHelper.ResolveMasterPlaylistInfoAsync(http, streamUrl, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        altAudioUrl = null;
+                    }
+                }
+            }
+
             InputCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat);
             if (string.Equals(cat, "dub", StringComparison.OrdinalIgnoreCase) && !string.Equals(effectiveCat, "dub", StringComparison.OrdinalIgnoreCase))
             {
@@ -466,14 +495,14 @@ internal static class MkvRemuxHelper
         psi.ArgumentList.Add(isPipe ? "1500000" : "5000000");
         psi.ArgumentList.Add("-probesize");
         psi.ArgumentList.Add(isPipe ? "1500000" : "5000000");
-        foreach (var opt in new[] { "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "500,503,504", "-reconnect_delay_max", "2", "-rw_timeout", "15000000", "-i", streamUrl })
+        foreach (var opt in new[] { "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "429,500,502,503,504", "-reconnect_delay_max", "2", "-rw_timeout", "15000000", "-i", streamUrl })
         {
             psi.ArgumentList.Add(opt);
         }
         var hasAltAudio = !string.IsNullOrWhiteSpace(altAudioUrl);
         if (hasAltAudio)
         {
-            foreach (var opt in new[] { "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "500,503,504", "-reconnect_delay_max", "2", "-rw_timeout", "15000000", "-i", altAudioUrl! })
+            foreach (var opt in new[] { "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "429,500,502,503,504", "-reconnect_delay_max", "2", "-rw_timeout", "15000000", "-i", altAudioUrl! })
             {
                 psi.ArgumentList.Add(opt);
             }

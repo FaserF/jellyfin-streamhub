@@ -53,7 +53,7 @@ public sealed class DirectStreamController(
         var preferEng = string.Equals(Config.ConsumetPreferredAudio, "dub", StringComparison.OrdinalIgnoreCase)
             || string.Equals(Config.ConsumetPreferredAudio, "en", StringComparison.OrdinalIgnoreCase)
             || string.Equals(Config.RecommendationDefaultLanguage, "en_dub", StringComparison.OrdinalIgnoreCase);
-        var cacheKey = $"anime_{aniListId}_{epStr}_{(preferEng ? "dub" : "sub")}";
+        var cacheKey = $"anime_{aniListId}_{epStr}_{(preferEng ? "dub" : "sub")}_v2";
 
         var cachedResult = await TryServeCachedOrHeadAsync(cacheKey, cancellationToken).ConfigureAwait(false);
         if (cachedResult is not null)
@@ -142,6 +142,13 @@ public sealed class DirectStreamController(
 
         if (resolved is null || resolvedSiteId is null || resolvedEpKey is null)
         {
+            var consumetFallback = await TryConsumetFallbackAsync(resolvedAnime, resolvedEp, preferEng, cancellationToken).ConfigureAwait(false);
+            if (consumetFallback is not null)
+            {
+                return consumetFallback;
+            }
+
+            logger.LogWarning("DirectStream 404: no playable stream found for aniListId={OrigId} (resolved={ResolvedId}) ep={OrigEp} (resolvedEp={ResolvedEp}) across direct sources or Consumet.", aniListId, resolvedAnime.Id, ep, resolvedEp);
             return NotFound("No playable stream found across enabled direct anime sources.");
         }
 
@@ -197,27 +204,30 @@ public sealed class DirectStreamController(
                 continue;
             }
 
-            try
+            foreach (var candidateTitle in match.Titles)
             {
-                var sourceKey = SourceRegistry.Key(match.Id, match.Titles[0].Id);
-                var eps = await animeSources.EpisodesAsync(sourceKey, anime, cancellationToken).ConfigureAwait(false);
-                var target = eps.FirstOrDefault(e => e.Number == ep) ?? eps.FirstOrDefault(e => Math.Truncate(e.Number) == Math.Truncate(ep));
-                if (target is null)
+                try
                 {
-                    continue;
-                }
+                    var sourceKey = SourceRegistry.Key(match.Id, candidateTitle.Id);
+                    var eps = await animeSources.EpisodesAsync(sourceKey, anime, cancellationToken).ConfigureAwait(false);
+                    var target = eps.FirstOrDefault(e => e.Number == ep) ?? eps.FirstOrDefault(e => Math.Truncate(e.Number) == Math.Truncate(ep));
+                    if (target is null)
+                    {
+                        continue;
+                    }
 
-                var epKey = SourceRegistry.Key(match.Id, target.Id);
-                var playback = await animeSources.ResolveWithFallbackAsync(anime, target.Number, epKey, cancellationToken).ConfigureAwait(false);
-                var resolved = playback.Videos.FirstOrDefault();
-                if (resolved is not null)
-                {
-                    return (resolved, match.Id, playback.Key);
+                    var epKey = SourceRegistry.Key(match.Id, target.Id);
+                    var playback = await animeSources.ResolveWithFallbackAsync(anime, target.Number, epKey, cancellationToken).ConfigureAwait(false);
+                    var resolved = playback.Videos.FirstOrDefault();
+                    if (resolved is not null)
+                    {
+                        return (resolved, match.Id, playback.Key);
+                    }
                 }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            {
-                logger.LogDebug(ex, "Direct anime resolution failed on {Site} for {AniListId} ep {Ep}", match.Id, anime.Id, ep);
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    logger.LogDebug(ex, "Direct anime resolution failed on {Site} ({TitleId}) for {AniListId} ep {Ep}", match.Id, candidateTitle.Id, anime.Id, ep);
+                }
             }
         }
 
@@ -313,6 +323,42 @@ public sealed class DirectStreamController(
 
         logger.LogWarning(ex, "DirectStream upstream error for {Label}", label);
         return StatusCode(StatusCodes.Status502BadGateway, "Upstream streaming source returned an error.");
+    }
+
+    private async Task<IActionResult?> TryConsumetFallbackAsync(
+        Anime anime,
+        decimal ep,
+        bool preferEng,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(Config.ConsumetApiUrl))
+        {
+            return null;
+        }
+
+        var provider = string.IsNullOrWhiteSpace(Config.ConsumetProvider) ? "zoro" : Config.ConsumetProvider.Trim();
+        var epId = await ConsumetFallbackHelper.ResolveEpisodeIdAsync(
+            Config.ConsumetApiUrl, provider, anime, ep, logger, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(epId))
+        {
+            return null;
+        }
+
+        var category = preferEng ? "dub" : "sub";
+        logger.LogInformation("DirectStream falling back to Consumet {Provider}/{EpId} ({Category}) for {Title} ep {Ep}", provider, epId, category, anime.Title, ep);
+        var cachedPath = await MkvRemuxHelper.EnsureConsumetMkvAsync(
+            Config.ConsumetApiUrl, provider, epId, category, logger, cancellationToken).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(cachedPath) && System.IO.File.Exists(cachedPath))
+        {
+            return PhysicalFile(cachedPath, "video/x-matroska", enableRangeProcessing: true);
+        }
+
+        Response.StatusCode = StatusCodes.Status200OK;
+        Response.ContentType = "video/x-matroska";
+        Response.Headers["Accept-Ranges"] = "none";
+        await MkvRemuxHelper.StreamConsumetLiveMkvAsync(
+            Config.ConsumetApiUrl, provider, epId, category, Response.Body, logger, cancellationToken).ConfigureAwait(false);
+        return new EmptyResult();
     }
 
     internal static string SignPayload(PluginConfiguration config, string provider, string episodeId, string mediaId, long exp)

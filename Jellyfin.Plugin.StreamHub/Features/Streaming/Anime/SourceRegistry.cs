@@ -143,7 +143,7 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
         if (!fallback) throw new ProviderException("This episode cannot be played right now. " + string.Join(" ", failures));
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(40));
-        if (listedExact != true && !await IsExactAsync(chosen, chosenId, anime, budget.Token))
+        if (listedExact != true && chosen is not IDirectAnimeSource && !await IsExactAsync(chosen, chosenId, anime, budget.Token))
             throw new ProviderException("This episode cannot be played right now. " + string.Join(" ", failures));
         foreach (var source in others)
         {

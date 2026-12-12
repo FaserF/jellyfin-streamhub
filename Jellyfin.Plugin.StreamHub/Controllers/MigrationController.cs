@@ -76,6 +76,17 @@ public class MigrationController : ControllerBase
         return Ok(report);
     }
 
+    [HttpPost("AuditDirectStrms")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<DirectMigrationReport>> AuditDirectStrms(
+        [FromQuery] bool dryRun = true,
+        CancellationToken cancellationToken = default)
+    {
+        var cfg = Plugin.Instance?.Configuration ?? new PluginConfiguration();
+        var report = await _directStrmMigration.AuditAndRepairDirectStrmsAsync(cfg, dryRun, cancellationToken).ConfigureAwait(false);
+        return Ok(report);
+    }
+
     /// <summary>
     /// Executes a confirmed migration for a prior dry-run PlanId, deleting migrated source files only after .strm verification.
     /// </summary>

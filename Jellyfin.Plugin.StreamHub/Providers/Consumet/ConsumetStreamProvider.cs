@@ -129,7 +129,7 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                 // Permanent blocklist filter (always enforced, even if previously subscribed)
                 var excludedTokens = (config.ConsumetExcludedShows ?? string.Empty)
                     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                if (excludedTokens.Any(tok => showSlug.Contains(tok, StringComparison.OrdinalIgnoreCase)))
+                if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, showSlug))
                 {
                     _logger.LogInformation("Skipping excluded show slug {Slug} (matched ConsumetExcludedShows).", showSlug);
                     return;
@@ -196,7 +196,7 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                     }
 
                     var rawShowTitle = StripCrypticHexSuffix(info.GetPrimaryTitle());
-                    if (excludedTokens.Any(tok => rawShowTitle.Contains(tok, StringComparison.OrdinalIgnoreCase)) ||
+                    if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, rawShowTitle, showSlug) ||
                         (!subscribedSet.Contains(showSlug) && IsDismissedByAnyUser(rawShowTitle)))
                     {
                         _logger.LogInformation("Skipping excluded/dismissed show {Title} ({Slug}).", rawShowTitle, showSlug);
@@ -221,7 +221,8 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
 
                     var tvRoots = new[] { AnimeStorageLinker.ResolveTvStorageRoot(targetBaseDir), targetBaseDir, "/data/tv" };
                     var (showTitle, seasonNumber, episodeOffset, isDynamicSpecial) = AnimeSeasonMapper.ResolveDynamicMapping(rawShowTitle, showSlug, null, tvRoots);
-                    if (!isDynamicSpecial && info.Episodes.Count <= 4)
+                    if (!isDynamicSpecial && seasonNumber <= 1 && episodeOffset == 0 && info.Episodes.Count <= 4 &&
+                        !string.Equals(info.Type, "TV", StringComparison.OrdinalIgnoreCase))
                     {
                         var prefixParent = tvDirIndex.Exact.Values
                             .Select(Path.GetFileName)
@@ -354,6 +355,12 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                             return true;
                         }
 
+                        var artDir = expectMovieHint ? movieDir : tvDir;
+                        if (Directory.Exists(artDir) && !ConsumetLibraryHygieneHelper.HasValidPoster(artDir))
+                        {
+                            return true;
+                        }
+
                         return !expectMovieHint && HasIncompleteEpisodeNfos(tvDir, sNum);
                     }
 
@@ -392,6 +399,12 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
 
                     if (enriched != null)
                     {
+                        if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, enriched.Title, enriched.OriginalTitle))
+                        {
+                            _logger.LogInformation("Skipping excluded enriched show {Title} ({Slug}).", enriched.Title, showSlug);
+                            return;
+                        }
+
                         var (dynTitle, dynSeason, dynOffset, dynSpecial) = AnimeSeasonMapper.ResolveDynamicMapping(rawShowTitle, showSlug, enriched, tvRoots);
                         var isMovieEnriched = canBeMovie && (
                             string.Equals(info.Type, "MOVIE", StringComparison.OrdinalIgnoreCase) ||
@@ -573,7 +586,10 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                         var fileNameTitle = AnimeNfoBuilder.IsGenericOrBrokenEpisodeTitle(rawEpTitle, displayShowTitle) && !string.IsNullOrWhiteSpace(epMeta?.Title)
                             ? epMeta.Title
                             : rawEpTitle;
-                        var fileNameBase = $"{safeTitle} - S{seasonNumber:D2}E{effectiveEpNum:D2} - {Sanitize(fileNameTitle)}";
+                        var cleanFileTitle = Sanitize(fileNameTitle).TrimEnd('-', ' ');
+                        var fileNameBase = string.IsNullOrWhiteSpace(cleanFileTitle)
+                            ? $"{safeTitle} - S{seasonNumber:D2}E{effectiveEpNum:D2}"
+                            : $"{safeTitle} - S{seasonNumber:D2}E{effectiveEpNum:D2} - {cleanFileTitle}";
 
                         var strmFile = Path.Combine(writeDir, $"{fileNameBase}.strm");
                         var nfoFile = Path.Combine(writeDir, $"{fileNameBase}.nfo");
@@ -659,6 +675,13 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
         });
 
         await Task.WhenAll(tasks).ConfigureAwait(false);
+
+        var globalExcluded = (config.ConsumetExcludedShows ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var hygieneTvRoots = new[] { AnimeStorageLinker.ResolveTvStorageRoot(targetBaseDir), targetBaseDir, "/data/tv" };
+        var hygieneMovieRoots = new[] { AnimeStorageLinker.ResolveMoviesStorageRoot(context.StorageRoot), "/data/movies" };
+        ConsumetLibraryHygieneHelper.PruneExcludedFolders(hygieneTvRoots.Concat(hygieneMovieRoots), globalExcluded, _logger);
+        ConsumetLibraryHygieneHelper.DeduplicateSeasonAndMovieStrms(hygieneTvRoots, hygieneMovieRoots, config.EnableMultiVersionFiles, _logger);
 
         if (config.EnableConsumetTrending && trendingSet.Count > 0)
         {

@@ -1,0 +1,89 @@
+using System.Net.Http;
+using System.Text.Json;
+using Jellyfin.Plugin.StreamHub.Features.Streaming;
+using Jellyfin.Plugin.StreamHub.Providers.Consumet;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.StreamHub.Services;
+
+/// <summary>
+/// Resolves an episode via Consumet proxy when all direct anime sources return 404/unavailable.
+/// </summary>
+internal static class ConsumetFallbackHelper
+{
+    internal static async Task<string?> ResolveEpisodeIdAsync(
+        string consumetBaseUrl,
+        string provider,
+        Anime anime,
+        decimal ep,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(consumetBaseUrl))
+        {
+            return null;
+        }
+
+        var baseUrl = consumetBaseUrl.Trim().TrimEnd('/');
+        var prov = string.IsNullOrWhiteSpace(provider) ? "zoro" : provider.Trim();
+        var epInt = (int)Math.Truncate(ep);
+        if (epInt <= 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+            foreach (var title in anime.Aliases.Prepend(anime.Title).Where(t => !string.IsNullOrWhiteSpace(t)).Distinct().Take(2))
+            {
+                var searchUrl = $"{baseUrl}/anime/{Uri.EscapeDataString(prov)}/{Uri.EscapeDataString(title)}";
+                using var searchResp = await http.GetAsync(searchUrl, cancellationToken).ConfigureAwait(false);
+                if (!searchResp.IsSuccessStatusCode)
+                {
+                    continue;
+                }
+
+                var searchJson = await searchResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(searchJson);
+                if (!doc.RootElement.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                var candidateIds = new List<string>();
+                foreach (var item in results.EnumerateArray())
+                {
+                    if (item.TryGetProperty("id", out var idEl) && idEl.GetString() is { Length: > 0 } cid)
+                    {
+                        candidateIds.Add(cid);
+                    }
+                }
+
+                foreach (var cid in candidateIds.Take(3))
+                {
+                    var infoUrl = $"{baseUrl}/anime/{Uri.EscapeDataString(prov)}/info/{Uri.EscapeDataString(cid)}";
+                    using var infoResp = await http.GetAsync(infoUrl, cancellationToken).ConfigureAwait(false);
+                    if (!infoResp.IsSuccessStatusCode)
+                    {
+                        continue;
+                    }
+
+                    var infoJson = await infoResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    var info = JsonSerializer.Deserialize<ConsumetAnimeInfo>(infoJson);
+                    var match = info?.Episodes?.FirstOrDefault(e => e.Number == epInt);
+                    if (match is not null && !string.IsNullOrWhiteSpace(match.Id))
+                    {
+                        return match.Id;
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogDebug(ex, "Consumet fallback resolution failed for {Title} ep {Ep}", anime.Title, ep);
+        }
+
+        return null;
+    }
+}

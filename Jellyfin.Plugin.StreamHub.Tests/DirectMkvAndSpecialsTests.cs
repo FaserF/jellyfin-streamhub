@@ -142,6 +142,18 @@ public sealed class DirectMkvAndSpecialsTests
         var unknownEng = DirectMkvCacheHelper.EvaluateDualAudioSync(subDurationSec: null, dubDurationSec: 1423.5, preferEng: true);
         unknownEng.UseDubVideo.Should().BeTrue();
         unknownEng.IncludeAltAudio.Should().BeFalse();
+
+        var borderline = DirectMkvCacheHelper.EvaluateDualAudioSync(subDurationSec: 1420.0, dubDurationSec: 1420.6, preferEng: true);
+        borderline.UseDubVideo.Should().BeTrue();
+        borderline.IncludeAltAudio.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ParseDirectAnimeParams_ExtractsAniListIdAndEpisode()
+    {
+        var (id, ep) = DirectStrmMigrationService.ParseDirectAnimeParams("https://example.com/StreamHub/DirectStream/anime?aniListId=146065&ep=11&exp=999&sig=abc");
+        id.Should().Be(146065);
+        ep.Should().Be(11m);
     }
 
     [Fact]
@@ -172,5 +184,44 @@ public sealed class DirectMkvAndSpecialsTests
         args.Should().NotContain("http://127.0.0.1:8096/sub/master.m3u8");
         args.Should().NotContain(a => a.Contains("sub/0.vtt", StringComparison.OrdinalIgnoreCase));
         args.Should().Contain("language=eng");
+    }
+
+    [Fact]
+    public void ConsumetLibraryHygiene_MatchesNormalizedExclusionsAndCollapsesDuplicates()
+    {
+        var excluded = new[] { "Take Us Home", "lupin" };
+        Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper
+            .IsExcludedMatch(excluded, "take-us-home").Should().BeTrue();
+        Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper
+            .IsExcludedMatch(excluded, "Lupin III: Part 6").Should().BeTrue();
+        Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper
+            .IsExcludedMatch(excluded, "Mushoku Tensei").Should().BeFalse();
+
+        var cfg = new Jellyfin.Plugin.StreamHub.Configuration.PluginConfiguration();
+        cfg.EnableMultiVersionFiles.Should().BeFalse();
+        cfg.EnableCloudStreamChannel.Should().BeFalse();
+
+        var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "streamhub_hygiene_" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(tempDir);
+        try
+        {
+            var dub = System.IO.Path.Combine(tempDir, "SteinsGate - S01E01 - Prologue - [English (Dub)].strm");
+            var sub = System.IO.Path.Combine(tempDir, "SteinsGate - S01E01 - Prologue - [Japanese (Sub)].strm");
+            System.IO.File.WriteAllText(dub, "https://example.com/AnimeKai/Stream/consumet/zoro/ep1.mkv?category=dub");
+            System.IO.File.WriteAllText(sub, "https://example.com/AnimeKai/Stream/consumet/zoro/ep1.mkv?category=sub");
+
+            var removed = Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper
+                .CollapseDuplicateStrmsInDir(tempDir, isSeasonDir: true);
+
+            removed.Should().Be(2);
+            var remaining = System.IO.Directory.GetFiles(tempDir, "*.strm");
+            remaining.Should().HaveCount(1);
+            remaining[0].Should().EndWith("SteinsGate - S01E01 - Prologue.strm");
+            System.IO.File.ReadAllText(remaining[0]).Should().Be("https://example.com/AnimeKai/Stream/consumet/zoro/ep1.mkv");
+        }
+        finally
+        {
+            System.IO.Directory.Delete(tempDir, recursive: true);
+        }
     }
 }

@@ -506,7 +506,7 @@ internal static class ConsumetMetadataEnricher
 
     private static async Task TryDownloadAsync(HttpClient httpClient, string? url, string destPath, ILogger logger, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(url) || (File.Exists(destPath) && new FileInfo(destPath).Length > 512))
+        if (string.IsNullOrWhiteSpace(url) || (File.Exists(destPath) && new FileInfo(destPath).Length > 1024))
         {
             return;
         }
@@ -514,7 +514,7 @@ internal static class ConsumetMetadataEnricher
         try
         {
             var bytes = await httpClient.GetByteArrayAsync(url, cancellationToken).ConfigureAwait(false);
-            if (bytes.Length > 512)
+            if (bytes.Length > 1024)
             {
                 await File.WriteAllBytesAsync(destPath, bytes, cancellationToken).ConfigureAwait(false);
             }
@@ -650,9 +650,23 @@ internal static class ConsumetMetadataEnricher
                 return null;
             }
 
+            var normSearch = ConsumetLibraryHygieneHelper.NormalizeToken(searchTitle);
             foreach (var item in dataEl.EnumerateArray())
             {
-                var title = GetStr(item, "title_english") ?? GetStr(item, "title") ?? searchTitle;
+                var titleEng = GetStr(item, "title_english");
+                var titleDefault = GetStr(item, "title");
+                var title = titleEng ?? titleDefault ?? searchTitle;
+                var normCand = ConsumetLibraryHygieneHelper.NormalizeToken(titleEng ?? titleDefault ?? string.Empty);
+                var normAlt = ConsumetLibraryHygieneHelper.NormalizeToken(titleDefault ?? string.Empty);
+                if (normSearch.Length >= 4 &&
+                    !normCand.Contains(normSearch, StringComparison.Ordinal) &&
+                    !normSearch.Contains(normCand, StringComparison.Ordinal) &&
+                    !normAlt.Contains(normSearch, StringComparison.Ordinal) &&
+                    !normSearch.Contains(normAlt, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
                 var plot = CleanDescription(GetStr(item, "synopsis"));
                 string? posterUrl = null;
                 if (item.TryGetProperty("images", out var imgs) &&

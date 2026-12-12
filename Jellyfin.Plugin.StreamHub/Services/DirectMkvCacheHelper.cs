@@ -62,7 +62,7 @@ internal static class DirectMkvCacheHelper
 
     internal readonly record struct DualAudioSyncDecision(bool UseDubVideo, bool IncludeAltAudio, double? SubDurationSec, double? DubDurationSec);
 
-    private const double MaxDualAudioDurationDeltaSeconds = 0.75;
+    private const double MaxDualAudioDurationDeltaSeconds = 0.50;
 
     internal static async Task<double?> ProbeDurationSecondsAsync(
         string url,

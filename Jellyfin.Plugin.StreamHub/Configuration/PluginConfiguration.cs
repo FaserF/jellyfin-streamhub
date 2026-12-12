@@ -157,7 +157,7 @@ public partial class PluginConfiguration : BasePluginConfiguration
     /// <summary>
     /// Gets or sets a value indicating whether multi-version files (qualities &amp; language variants) should be generated.
     /// </summary>
-    public bool EnableMultiVersionFiles { get; set; } = true;
+    public bool EnableMultiVersionFiles { get; set; } = false;
 
     /// <summary>
     /// Gets or sets the preferred language for audio ("jp", "en", or "both").

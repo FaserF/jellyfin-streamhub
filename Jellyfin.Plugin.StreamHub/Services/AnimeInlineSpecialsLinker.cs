@@ -163,13 +163,14 @@ internal static class AnimeInlineSpecialsLinker
                                 showTitle.Contains("The Perfect Run", StringComparison.OrdinalIgnoreCase);
 
                 var existingBefore = root.Element("airsbefore_season");
+                var existingBeforeEp = root.Element("airsbefore_episode");
                 var existingAfter = root.Element("airsafter_season");
                 if (isFanEdit)
                 {
-                    if (existingBefore != null || existingAfter != null || root.Element("airsbefore_episode") != null)
+                    if (existingBefore != null || existingAfter != null || existingBeforeEp != null)
                     {
                         existingBefore?.Remove();
-                        root.Element("airsbefore_episode")?.Remove();
+                        existingBeforeEp?.Remove();
                         existingAfter?.Remove();
                         var lockFan = root.Element("lockdata");
                         if (lockFan != null) lockFan.Value = "false";
@@ -178,18 +179,6 @@ internal static class AnimeInlineSpecialsLinker
                     }
                     continue;
                 }
-
-                var hasValidBefore = existingBefore != null && int.TryParse(existingBefore.Value.Trim(), out var bv) && bv > 0;
-                var hasValidAfter = existingAfter != null && int.TryParse(existingAfter.Value.Trim(), out var av) && av > 0;
-                if (hasValidBefore || hasValidAfter)
-                {
-                    continue;
-                }
-
-                // Remove invalid 0 / non-positive placement tags
-                existingBefore?.Remove();
-                root.Element("airsbefore_episode")?.Remove();
-                existingAfter?.Remove();
 
                 var aired = (root.Element("aired")?.Value ?? string.Empty).Trim();
                 if (aired.Length < 10)
@@ -203,6 +192,28 @@ internal static class AnimeInlineSpecialsLinker
                 }
 
                 var (beforeSeason, beforeEp, afterSeason) = ComputeInlinePlacement(aired, regular);
+                if (!beforeSeason.HasValue && !afterSeason.HasValue && maxRegularSeason > 0)
+                {
+                    afterSeason = maxRegularSeason;
+                }
+
+                if (!beforeSeason.HasValue && !afterSeason.HasValue)
+                {
+                    continue;
+                }
+
+                var curBefore = int.TryParse(existingBefore?.Value.Trim(), out var bv) ? bv : (int?)null;
+                var curBeforeEp = int.TryParse(existingBeforeEp?.Value.Trim(), out var bev) ? bev : (int?)null;
+                var curAfter = int.TryParse(existingAfter?.Value.Trim(), out var av) ? av : (int?)null;
+                if (curBefore == beforeSeason && curBeforeEp == beforeEp && curAfter == afterSeason)
+                {
+                    continue;
+                }
+
+                existingBefore?.Remove();
+                existingBeforeEp?.Remove();
+                existingAfter?.Remove();
+
                 if (beforeSeason.HasValue && beforeSeason.Value > 0 && beforeEp.HasValue && beforeEp.Value > 0)
                 {
                     root.Add(new XElement("airsbefore_season", beforeSeason.Value));
@@ -211,10 +222,6 @@ internal static class AnimeInlineSpecialsLinker
                 else if (afterSeason.HasValue && afterSeason.Value > 0)
                 {
                     root.Add(new XElement("airsafter_season", afterSeason.Value));
-                }
-                else if (maxRegularSeason > 0)
-                {
-                    root.Add(new XElement("airsafter_season", maxRegularSeason));
                 }
                 else
                 {
@@ -520,11 +527,6 @@ internal static class AnimeInlineSpecialsLinker
                     continue;
                 }
 
-                if (sp.AirsBeforeSeasonNumber is > 0 || sp.AirsAfterSeasonNumber is > 0)
-                {
-                    continue;
-                }
-
                 var aired = sp.PremiereDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
                 if (string.IsNullOrWhiteSpace(aired) && sp.ProductionYear is >= 1900)
                 {
@@ -532,28 +534,41 @@ internal static class AnimeInlineSpecialsLinker
                 }
 
                 var (beforeSeason, beforeEp, afterSeason) = ComputeInlinePlacement(aired, regular);
+                int? targetBeforeSeason = null;
+                int? targetBeforeEp = null;
+                int? targetAfterSeason = null;
                 if (beforeSeason is > 0 && beforeEp is > 0)
                 {
-                    sp.AirsBeforeSeasonNumber = beforeSeason.Value;
-                    sp.AirsBeforeEpisodeNumber = beforeEp.Value;
-                    sp.AirsAfterSeasonNumber = null;
+                    targetBeforeSeason = beforeSeason.Value;
+                    targetBeforeEp = beforeEp.Value;
                 }
                 else if (afterSeason is > 0)
                 {
-                    sp.AirsAfterSeasonNumber = afterSeason.Value;
-                    sp.AirsBeforeSeasonNumber = null;
-                    sp.AirsBeforeEpisodeNumber = null;
+                    targetAfterSeason = afterSeason.Value;
+                }
+                else if (sp.AirsBeforeSeasonNumber is > 0 || sp.AirsAfterSeasonNumber is > 0)
+                {
+                    continue;
                 }
                 else if (maxRegularSeason > 0)
                 {
-                    sp.AirsAfterSeasonNumber = maxRegularSeason;
-                    sp.AirsBeforeSeasonNumber = null;
-                    sp.AirsBeforeEpisodeNumber = null;
+                    targetAfterSeason = maxRegularSeason;
                 }
                 else
                 {
                     continue;
                 }
+
+                if (sp.AirsBeforeSeasonNumber == targetBeforeSeason &&
+                    sp.AirsBeforeEpisodeNumber == targetBeforeEp &&
+                    sp.AirsAfterSeasonNumber == targetAfterSeason)
+                {
+                    continue;
+                }
+
+                sp.AirsBeforeSeasonNumber = targetBeforeSeason;
+                sp.AirsBeforeEpisodeNumber = targetBeforeEp;
+                sp.AirsAfterSeasonNumber = targetAfterSeason;
 
                 try
                 {

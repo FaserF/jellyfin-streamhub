@@ -71,4 +71,31 @@ public class MkvValidationTests
         var (videoSec, _) = MkvDualAudioHelper.ParseFfprobeDurations(sample);
         Assert.Equal(0, videoSec);
     }
+
+    [Fact]
+    public void ParseFfprobeDurationsWithAudio_DetectsIntroAudioSkew()
+    {
+        const string sample = """
+            [STREAM]
+            codec_type=video
+            TAG:DURATION=00:23:40.000000000
+            [/STREAM]
+            [STREAM]
+            codec_type=audio
+            TAG:DURATION=00:23:40.100000000
+            [/STREAM]
+            [STREAM]
+            codec_type=audio
+            TAG:DURATION=00:23:43.800000000
+            [/STREAM]
+            [FORMAT]
+            duration=1423.800000
+            [/FORMAT]
+            """;
+
+        var (videoSec, _, audioList) = MkvDualAudioHelper.ParseFfprobeDurationsWithAudio(sample);
+        Assert.Equal(2, audioList.Count);
+        Assert.True(MkvDualAudioHelper.HasAudioVideoDurationSkew(videoSec, audioList, out var skewed));
+        Assert.InRange(skewed, 1423.7, 1423.9);
+    }
 }

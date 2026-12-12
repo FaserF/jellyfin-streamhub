@@ -228,7 +228,7 @@ internal static class MkvDualAudioHelper
                 return false;
             }
 
-            var (videoSeconds, formatSeconds) = ParseFfprobeDurations(stdout);
+            var (videoSeconds, formatSeconds, audioSecondsList) = ParseFfprobeDurationsWithAudio(stdout);
             if (videoSeconds <= 0)
             {
                 logger.LogWarning("MKV validation rejected {Path}: missing or zero video duration", filePath);
@@ -244,6 +244,12 @@ internal static class MkvDualAudioHelper
             if (formatSeconds > 60 && videoSeconds < formatSeconds * 0.90)
             {
                 logger.LogWarning("MKV validation rejected {Path}: video {Video:F1}s < 90% of container {Format:F1}s", filePath, videoSeconds, formatSeconds);
+                return false;
+            }
+
+            if (HasAudioVideoDurationSkew(videoSeconds, audioSecondsList, out var skewedAudio))
+            {
+                logger.LogWarning("MKV validation rejected {Path}: audio duration {Audio:F1}s differs from video {Video:F1}s (intro/desync mismatch)", filePath, skewedAudio, videoSeconds);
                 return false;
             }
 
@@ -264,11 +270,20 @@ internal static class MkvDualAudioHelper
 
     internal static (double VideoSeconds, double FormatSeconds) ParseFfprobeDurations(string ffprobeOutput)
     {
+        var (videoSeconds, formatSeconds, _) = ParseFfprobeDurationsWithAudio(ffprobeOutput);
+        return (videoSeconds, formatSeconds);
+    }
+
+    internal static (double VideoSeconds, double FormatSeconds, IReadOnlyList<double> AudioSeconds) ParseFfprobeDurationsWithAudio(string ffprobeOutput)
+    {
         double videoSeconds = 0;
         double formatSeconds = 0;
+        var audioDurations = new List<double>();
+        double currentAudioSeconds = 0;
         var inStream = false;
         var inFormat = false;
         var inVideoStream = false;
+        var inAudioStream = false;
 
         foreach (var raw in ffprobeOutput.Split('\n'))
         {
@@ -283,13 +298,22 @@ internal static class MkvDualAudioHelper
                 inStream = true;
                 inFormat = false;
                 inVideoStream = false;
+                inAudioStream = false;
+                currentAudioSeconds = 0;
                 continue;
             }
 
             if (line == "[/STREAM]")
             {
+                if (inAudioStream && currentAudioSeconds > 0)
+                {
+                    audioDurations.Add(currentAudioSeconds);
+                }
+
                 inStream = false;
                 inVideoStream = false;
+                inAudioStream = false;
+                currentAudioSeconds = 0;
                 continue;
             }
 
@@ -298,6 +322,7 @@ internal static class MkvDualAudioHelper
                 inFormat = true;
                 inStream = false;
                 inVideoStream = false;
+                inAudioStream = false;
                 continue;
             }
 
@@ -309,15 +334,24 @@ internal static class MkvDualAudioHelper
 
             if (inStream && line.StartsWith("codec_type=", StringComparison.OrdinalIgnoreCase))
             {
-                inVideoStream = string.Equals(line["codec_type=".Length..].Trim(), "video", StringComparison.OrdinalIgnoreCase);
+                var codecType = line["codec_type=".Length..].Trim();
+                inVideoStream = string.Equals(codecType, "video", StringComparison.OrdinalIgnoreCase);
+                inAudioStream = string.Equals(codecType, "audio", StringComparison.OrdinalIgnoreCase);
                 continue;
             }
 
-            if (inVideoStream && line.StartsWith("TAG:DURATION=", StringComparison.OrdinalIgnoreCase))
+            if ((inVideoStream || inAudioStream) && line.StartsWith("TAG:DURATION=", StringComparison.OrdinalIgnoreCase))
             {
                 if (TryParseDurationTag(line["TAG:DURATION=".Length..].Trim(), out var sec))
                 {
-                    videoSeconds = Math.Max(videoSeconds, sec);
+                    if (inVideoStream)
+                    {
+                        videoSeconds = Math.Max(videoSeconds, sec);
+                    }
+                    else
+                    {
+                        currentAudioSeconds = Math.Max(currentAudioSeconds, sec);
+                    }
                 }
 
                 continue;
@@ -336,11 +370,40 @@ internal static class MkvDualAudioHelper
                     {
                         videoSeconds = Math.Max(videoSeconds, sec);
                     }
+                    else if (inAudioStream)
+                    {
+                        currentAudioSeconds = Math.Max(currentAudioSeconds, sec);
+                    }
                 }
             }
         }
 
-        return (videoSeconds, formatSeconds);
+        if (inAudioStream && currentAudioSeconds > 0)
+        {
+            audioDurations.Add(currentAudioSeconds);
+        }
+
+        return (videoSeconds, formatSeconds, audioDurations);
+    }
+
+    internal static bool HasAudioVideoDurationSkew(double videoSeconds, IReadOnlyList<double> audioSecondsList, out double skewedAudioSeconds)
+    {
+        skewedAudioSeconds = 0;
+        if (videoSeconds <= 60 || audioSecondsList.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var audioSec in audioSecondsList)
+        {
+            if (audioSec > 10 && Math.Abs(audioSec - videoSeconds) > 1.0)
+            {
+                skewedAudioSeconds = audioSec;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool TryParseDurationTag(string value, out double seconds)

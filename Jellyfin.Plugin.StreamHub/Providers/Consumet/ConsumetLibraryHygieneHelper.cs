@@ -1,0 +1,294 @@
+using System.Text.RegularExpressions;
+using Jellyfin.Plugin.StreamHub.Services;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.StreamHub.Providers.Consumet;
+
+/// <summary>
+/// Enforces normalized exclusion matching, disk pruning of excluded folders,
+/// and retroactive deduplication of multi-version .strm files.
+/// </summary>
+internal static class ConsumetLibraryHygieneHelper
+{
+    private static readonly Regex SeasonEpisodeRx = new(@"S0*(?<s>\d+)E0*(?<e>\d+)(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    internal static string NormalizeToken(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? string.Empty
+            : Regex.Replace(value.ToLowerInvariant(), @"[^a-z0-9]+", string.Empty);
+
+    internal static bool IsExcludedMatch(IReadOnlyList<string> excludedTokens, params string?[] candidates)
+    {
+        if (excludedTokens.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var rawTok in excludedTokens)
+        {
+            if (string.IsNullOrWhiteSpace(rawTok))
+            {
+                continue;
+            }
+
+            var normTok = NormalizeToken(rawTok);
+            foreach (var cand in candidates)
+            {
+                if (string.IsNullOrWhiteSpace(cand))
+                {
+                    continue;
+                }
+
+                if (cand.Contains(rawTok, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (normTok.Length >= 3 && NormalizeToken(cand).Contains(normTok, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    internal static int PruneExcludedFolders(IEnumerable<string> roots, IReadOnlyList<string> excludedTokens, ILogger logger)
+    {
+        if (excludedTokens.Count == 0)
+        {
+            return 0;
+        }
+
+        var removed = 0;
+        foreach (var root in roots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                foreach (var dir in Directory.EnumerateDirectories(root))
+                {
+                    var name = Path.GetFileName(dir);
+                    if (!IsExcludedMatch(excludedTokens, name))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        Directory.Delete(dir, recursive: true);
+                        removed++;
+                        logger.LogInformation("Pruned excluded folder {Dir} matching ConsumetExcludedShows.", dir);
+                    }
+                    catch (IOException ex)
+                    {
+                        logger.LogDebug(ex, "Could not delete excluded folder {Dir}", dir);
+                    }
+                }
+            }
+            catch (IOException)
+            {
+                // Ignore transient filesystem errors
+            }
+        }
+
+        return removed;
+    }
+
+    internal static int DeduplicateSeasonAndMovieStrms(
+        IEnumerable<string> tvRoots,
+        IEnumerable<string> movieRoots,
+        bool enableMultiVersionFiles,
+        ILogger logger)
+    {
+        if (enableMultiVersionFiles)
+        {
+            return 0;
+        }
+
+        var collapsed = 0;
+        foreach (var tvRoot in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                foreach (var showDir in Directory.EnumerateDirectories(tvRoot))
+                {
+                    foreach (var seasonDir in Directory.EnumerateDirectories(showDir, "Season *"))
+                    {
+                        collapsed += CollapseDuplicateStrmsInDir(seasonDir, isSeasonDir: true);
+                    }
+                }
+            }
+            catch (IOException)
+            {
+                // Ignore transient FUSE errors
+            }
+        }
+
+        foreach (var movieRoot in movieRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                foreach (var movieDir in Directory.EnumerateDirectories(movieRoot))
+                {
+                    collapsed += CollapseDuplicateStrmsInDir(movieDir, isSeasonDir: false);
+                }
+            }
+            catch (IOException)
+            {
+                // Ignore transient FUSE errors
+            }
+        }
+
+        if (collapsed > 0)
+        {
+            logger.LogInformation("Library hygiene: collapsed {Count} duplicate multi-version/stale .strm files.", collapsed);
+        }
+
+        return collapsed;
+    }
+
+    internal static int CollapseDuplicateStrmsInDir(string dir, bool isSeasonDir)
+    {
+        if (!Directory.Exists(dir))
+        {
+            return 0;
+        }
+
+        var removed = 0;
+        var strms = Directory.GetFiles(dir, "*.strm")
+            .Where(f => !f.EndsWith("-trailer.strm", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (strms.Count == 0)
+        {
+            return 0;
+        }
+
+        if (isSeasonDir)
+        {
+            var groups = strms
+                .Select(f => (Path: f, Match: SeasonEpisodeRx.Match(Path.GetFileName(f))))
+                .Where(x => x.Match.Success)
+                .GroupBy(x => $"S{int.Parse(x.Match.Groups["s"].Value):D2}E{int.Parse(x.Match.Groups["e"].Value):D2}", StringComparer.OrdinalIgnoreCase);
+
+            foreach (var g in groups)
+            {
+                var files = g.Select(x => x.Path).ToList();
+                var hasMultiTag = files.Any(f =>
+                    f.EndsWith(" - [English (Dub)].strm", StringComparison.OrdinalIgnoreCase) ||
+                    f.EndsWith(" - [Japanese (Sub)].strm", StringComparison.OrdinalIgnoreCase));
+                if (files.Count <= 1 && !hasMultiTag)
+                {
+                    continue;
+                }
+
+                // Prefer unsuffixed canonical .strm, else [Japanese (Sub)], else first
+                var keep = files.FirstOrDefault(f =>
+                        !f.EndsWith(" - [English (Dub)].strm", StringComparison.OrdinalIgnoreCase) &&
+                        !f.EndsWith(" - [Japanese (Sub)].strm", StringComparison.OrdinalIgnoreCase))
+                    ?? files.FirstOrDefault(f => f.EndsWith(" - [Japanese (Sub)].strm", StringComparison.OrdinalIgnoreCase))
+                    ?? files[0];
+
+                var targetPath = keep
+                    .Replace(" - [English (Dub)].strm", ".strm", StringComparison.OrdinalIgnoreCase)
+                    .Replace(" - [Japanese (Sub)].strm", ".strm", StringComparison.OrdinalIgnoreCase);
+
+                try
+                {
+                    var url = File.ReadAllText(keep).Trim();
+                    url = Regex.Replace(url, @"[?&]category=(?:sub|dub)$", string.Empty, RegexOptions.IgnoreCase);
+                    if (!string.Equals(keep, targetPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        File.WriteAllText(targetPath, url);
+                        var keepNfo = Path.ChangeExtension(keep, ".nfo");
+                        var targetNfo = Path.ChangeExtension(targetPath, ".nfo");
+                        if (File.Exists(keepNfo) && !File.Exists(targetNfo))
+                        {
+                            File.Move(keepNfo, targetNfo);
+                        }
+                    }
+
+                    foreach (var f in files)
+                    {
+                        if (string.Equals(f, targetPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        File.Delete(f);
+                        var nfo = Path.ChangeExtension(f, ".nfo");
+                        if (File.Exists(nfo)) File.Delete(nfo);
+                        removed++;
+                    }
+                }
+                catch (IOException)
+                {
+                    // Ignore transient lock
+                }
+            }
+        }
+        else
+        {
+            var hasMultiTag = strms.Any(f =>
+                f.EndsWith(" - [English (Dub)].strm", StringComparison.OrdinalIgnoreCase) ||
+                f.EndsWith(" - [Japanese (Sub)].strm", StringComparison.OrdinalIgnoreCase));
+            if (strms.Count > 1 || hasMultiTag)
+            {
+                var keep = strms.FirstOrDefault(f =>
+                        !f.EndsWith(" - [English (Dub)].strm", StringComparison.OrdinalIgnoreCase) &&
+                        !f.EndsWith(" - [Japanese (Sub)].strm", StringComparison.OrdinalIgnoreCase))
+                    ?? strms.FirstOrDefault(f => f.EndsWith(" - [Japanese (Sub)].strm", StringComparison.OrdinalIgnoreCase))
+                    ?? strms[0];
+                var targetPath = keep
+                    .Replace(" - [English (Dub)].strm", ".strm", StringComparison.OrdinalIgnoreCase)
+                    .Replace(" - [Japanese (Sub)].strm", ".strm", StringComparison.OrdinalIgnoreCase);
+                try
+                {
+                    var url = Regex.Replace(File.ReadAllText(keep).Trim(), @"[?&]category=(?:sub|dub)$", string.Empty, RegexOptions.IgnoreCase);
+                    if (!string.Equals(keep, targetPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        File.WriteAllText(targetPath, url);
+                        var keepNfo = Path.ChangeExtension(keep, ".nfo");
+                        var targetNfo = Path.ChangeExtension(targetPath, ".nfo");
+                        if (File.Exists(keepNfo) && !File.Exists(targetNfo))
+                        {
+                            File.Move(keepNfo, targetNfo);
+                        }
+                    }
+
+                    foreach (var f in strms)
+                    {
+                        if (string.Equals(f, targetPath, StringComparison.OrdinalIgnoreCase)) continue;
+                        File.Delete(f);
+                        var nfo = Path.ChangeExtension(f, ".nfo");
+                        if (File.Exists(nfo)) File.Delete(nfo);
+                        removed++;
+                    }
+                }
+                catch (IOException)
+                {
+                    // Ignore transient lock
+                }
+            }
+        }
+
+        return removed;
+    }
+
+    internal static bool HasValidPoster(string dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+        {
+            return false;
+        }
+
+        var jpg = Path.Combine(dir, "poster.jpg");
+        if (File.Exists(jpg) && new FileInfo(jpg).Length > 1024)
+        {
+            return true;
+        }
+
+        var png = Path.Combine(dir, "poster.png");
+        return File.Exists(png) && new FileInfo(png).Length > 1024;
+    }
+}
