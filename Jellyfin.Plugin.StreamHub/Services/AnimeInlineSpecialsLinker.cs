@@ -180,6 +180,15 @@ internal static class AnimeInlineSpecialsLinker
                     continue;
                 }
 
+                // Preserve explicit airsbefore_season/airsbefore_episode (e.g. from TVDB/story order).
+                var curBefore = int.TryParse(existingBefore?.Value.Trim(), out var bv) && bv > 0 ? bv : (int?)null;
+                var curBeforeEp = int.TryParse(existingBeforeEp?.Value.Trim(), out var bev) && bev > 0 ? bev : (int?)null;
+                var curAfter = int.TryParse(existingAfter?.Value.Trim(), out var av) && av > 0 ? av : (int?)null;
+                if (curBefore.HasValue)
+                {
+                    continue;
+                }
+
                 var aired = (root.Element("aired")?.Value ?? string.Empty).Trim();
                 if (aired.Length < 10)
                 {
@@ -192,20 +201,17 @@ internal static class AnimeInlineSpecialsLinker
                 }
 
                 var (beforeSeason, beforeEp, afterSeason) = ComputeInlinePlacement(aired, regular);
-                if (!beforeSeason.HasValue && !afterSeason.HasValue && maxRegularSeason > 0)
+                if (!beforeSeason.HasValue && !afterSeason.HasValue)
                 {
+                    if (curAfter.HasValue || maxRegularSeason <= 0)
+                    {
+                        continue;
+                    }
+
                     afterSeason = maxRegularSeason;
                 }
 
-                if (!beforeSeason.HasValue && !afterSeason.HasValue)
-                {
-                    continue;
-                }
-
-                var curBefore = int.TryParse(existingBefore?.Value.Trim(), out var bv) ? bv : (int?)null;
-                var curBeforeEp = int.TryParse(existingBeforeEp?.Value.Trim(), out var bev) ? bev : (int?)null;
-                var curAfter = int.TryParse(existingAfter?.Value.Trim(), out var av) ? av : (int?)null;
-                if (curBefore == beforeSeason && curBeforeEp == beforeEp && curAfter == afterSeason)
+                if (curAfter == afterSeason && !beforeSeason.HasValue)
                 {
                     continue;
                 }
@@ -527,6 +533,12 @@ internal static class AnimeInlineSpecialsLinker
                     continue;
                 }
 
+                // Preserve explicit AirsBeforeSeasonNumber/AirsBeforeEpisodeNumber (TVDB story order).
+                if (sp.AirsBeforeSeasonNumber is > 0)
+                {
+                    continue;
+                }
+
                 var aired = sp.PremiereDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
                 if (string.IsNullOrWhiteSpace(aired) && sp.ProductionYear is >= 1900)
                 {
@@ -546,7 +558,7 @@ internal static class AnimeInlineSpecialsLinker
                 {
                     targetAfterSeason = afterSeason.Value;
                 }
-                else if (sp.AirsBeforeSeasonNumber is > 0 || sp.AirsAfterSeasonNumber is > 0)
+                else if (sp.AirsAfterSeasonNumber is > 0)
                 {
                     continue;
                 }
