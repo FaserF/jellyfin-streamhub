@@ -80,7 +80,7 @@ public class DexterSourceTests
         var config = new PluginConfiguration
         {
             PublicServerUrl = "https://stream.example.com",
-            StreamSigningSecret = "test-signing-secret"
+            StreamSigningSecret = "REDACTED_SECRET_37858"
         };
 
         var url = DexterSyncService.BuildSignedDirectFilmUrl(config, FilmKind.Tv, 1405, 1, 2);
