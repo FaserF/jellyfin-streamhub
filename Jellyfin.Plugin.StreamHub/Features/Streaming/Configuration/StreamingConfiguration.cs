@@ -42,6 +42,16 @@ public sealed class StreamingConfiguration
     public bool EnablePunkflix { get; set; }
     public bool EnableVidRift { get; set; }
     public bool EnableRive { get; set; }
+    public bool EnableDexter { get; set; }
+    public bool DexterRequireVpn { get; set; } = true;
+    public bool EnableDexterLibrarySync { get; set; }
+    public string DexterLibraryName { get; set; } = "Dexter";
+    public string DexterStoragePath { get; set; } = "/data/streams/dexter";
+    public string DexterSubscribedItems { get; set; } = string.Empty;
+    public bool EnableDexterTrending { get; set; } = true;
+    public int DexterTrendingLimit { get; set; } = 25;
+    public bool DexterSyncMovies { get; set; } = true;
+    public bool DexterSyncTv { get; set; } = true;
     public int FilmMaxHeight { get; set; }
     public bool FilmPreferH264 { get; set; } = true;
     public string TmdbApiKey { get; set; } = string.Empty;

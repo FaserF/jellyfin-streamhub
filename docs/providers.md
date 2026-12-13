@@ -106,6 +106,7 @@ All direct streaming channels and external providers are disabled by default and
 | **VidRift** | Movies & TV | TMDB ID | Up to 4K, separate English tracks |
 | **Rive** | Movies & TV | TMDB ID | English audio, up to 720p |
 | **Punkflix** | Movies & TV | TMDB ID | Separate English tracks |
+| **Dexter** | Movies & TV | TMDB ID | Up to 4K MKV/MP4 via HTTPS; fail-closed VPN (`DexterRequireVpn`) + optional dedicated library sync for subscriptions, Seerr requests & featured recommendations |
 | **Monochrome** | Lossless Music | Monochrome ID / ISRC | CD & 24-bit FLAC, never transcoded |
 | **Deezer** | Music Catalog | Deezer ID / ISRC | Fallback catalog, charts & search |
 

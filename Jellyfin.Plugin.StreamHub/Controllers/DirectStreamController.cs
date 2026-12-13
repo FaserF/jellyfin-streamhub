@@ -242,6 +242,7 @@ public sealed class DirectStreamController(
         [FromQuery] string kind = "movie",
         [FromQuery] int season = 1,
         [FromQuery] int ep = 1,
+        [FromQuery] string? provider = null,
         [FromQuery] long exp = 0,
         [FromQuery] string sig = "",
         CancellationToken cancellationToken = default)
@@ -258,7 +259,9 @@ public sealed class DirectStreamController(
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Direct Movies/TV channel is disabled or TMDB key is missing.");
         }
 
-        var cacheKey = $"film_{tmdbId}_{epKey}";
+        var cacheKey = string.IsNullOrWhiteSpace(provider)
+            ? $"film_{tmdbId}_{epKey}"
+            : $"film_{provider.Trim().ToLowerInvariant()}_{tmdbId}_{epKey}";
         var cachedResult = await TryServeCachedOrHeadAsync(cacheKey, cancellationToken).ConfigureAwait(false);
         if (cachedResult is not null)
         {
@@ -270,11 +273,32 @@ public sealed class DirectStreamController(
         try
         {
             film = await tmdb.GetAsync(filmKind, tmdbId, cancellationToken).ConfigureAwait(false);
-            versions = await filmSources.ResolveAllAsync(
-                film,
-                filmKind == FilmKind.Tv ? season : null,
-                filmKind == FilmKind.Tv ? ep : null,
-                cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(provider))
+            {
+                var targetSource = filmSources.Enabled.FirstOrDefault(s => string.Equals(s.Id, provider.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (targetSource is null)
+                {
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, $"Requested provider '{provider}' is disabled.");
+                }
+
+                var videos = await targetSource.ResolveAsync(
+                    film,
+                    filmKind == FilmKind.Tv ? season : null,
+                    filmKind == FilmKind.Tv ? ep : null,
+                    cancellationToken).ConfigureAwait(false);
+                var (height, h264) = videos.Count > 0
+                    ? await filmSources.DescribeAsync(videos[0], cancellationToken).ConfigureAwait(false)
+                    : (0, null);
+                versions = videos.Count > 0 ? [new FilmVersion(targetSource, videos, height, h264, TimeSpan.Zero)] : [];
+            }
+            else
+            {
+                versions = await filmSources.ResolveAllAsync(
+                    film,
+                    filmKind == FilmKind.Tv ? season : null,
+                    filmKind == FilmKind.Tv ? ep : null,
+                    cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (RateLimitedException ex)
         {

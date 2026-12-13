@@ -513,7 +513,7 @@ public class AiRecommendationService
     private async Task<RecommendationResponse> GenerateLocalOnlyAsync(
         RecommendationRequest request,
         UserTasteProfile profile,
-        IReadOnlyCollection<DismissedRecommendation> dismissed,
+        IReadOnlyCollection<DismissedTitleEntry> dismissed,
         int count,
         int targetMovies,
         int targetSeries,
@@ -572,9 +572,9 @@ public class AiRecommendationService
             try
             {
                 var aiRaw = await _chatClient.CompleteAsync(
+                    config,
                     "You are a media recommender. Return ONLY a valid JSON array.",
                     promptBuilder.ToString(),
-                    config,
                     cancellationToken).ConfigureAwait(false);
 
                 using var doc = JsonDocument.Parse(aiRaw);
@@ -630,7 +630,7 @@ public class AiRecommendationService
             UserId = profile.UserId,
             Username = profile.Username,
             AnalyzedLibraries = profile.AnalyzedLibraries,
-            Recommendations = selected
+            Items = selected
         };
     }
 
@@ -642,10 +642,8 @@ public class AiRecommendationService
             MediaType = c.MediaType,
             Genres = c.Genres,
             Rating = c.CommunityRating,
-            Synopsis = c.Overview,
             Reason = reason,
             TmdbId = c.TmdbId,
-            Owned = true,
             MetadataSource = metadataSource
         };
 

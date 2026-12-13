@@ -41,6 +41,7 @@ using Jellyfin.Plugin.StreamHub.Providers.NarutoKai;
 using Jellyfin.Plugin.StreamHub.Providers.OnePace;
 using Jellyfin.Plugin.StreamHub.Providers.Rezero;
 using Jellyfin.Plugin.StreamHub.Services;
+using Jellyfin.Plugin.StreamHub.Services.Dexter;
 using Jellyfin.Plugin.StreamHub.Services.Misc;
 using Jellyfin.Plugin.StreamHub.Services.Recommendations;
 using MediaBrowser.Controller;
@@ -283,6 +284,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<CatalogWarmer>();
         serviceCollection.AddSingleton<FlixSource>();
         serviceCollection.AddSingleton<VidlySource>();
+        serviceCollection.AddSingleton<DexterSource>();
+        serviceCollection.AddSingleton<IFilmSource>(provider => provider.GetRequiredService<DexterSource>());
         serviceCollection.AddSingleton<IFilmSource>(provider => provider.GetRequiredService<FlixSource>());
         serviceCollection.AddSingleton<IFilmSource>(provider => provider.GetRequiredService<VidlySource>());
         serviceCollection.AddSingleton<IFilmSource, AstraSource>();
@@ -358,6 +361,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<IMiscVideoProvider>(provider => provider.GetRequiredService<AnimatedFeedClient>());
         serviceCollection.AddSingleton<MiscLibraryService>();
         serviceCollection.AddSingleton<MiscSyncService>();
+        serviceCollection.AddSingleton<DexterLibraryService>();
+        serviceCollection.AddSingleton<DexterSyncService>();
         serviceCollection.AddScoped<ContentAccess>();
         serviceCollection.AddScoped<ChannelAccessFilter>();
         serviceCollection.AddScoped<ArtworkAccess>();

@@ -232,6 +232,24 @@ public sealed class SafeHttp : IDisposable
     private HttpClient SelectClient(Uri uri)
     {
         var config = Plugin.Instance?.Configuration;
+        var host = Host(uri);
+        var isDexterHost = string.Equals(host, "dexter.pw", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".dexter.pw", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(host, "111477.xyz", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".111477.xyz", StringComparison.OrdinalIgnoreCase);
+        if (isDexterHost)
+        {
+            if (uri.Scheme != Uri.UriSchemeHttps)
+            {
+                throw new ProviderException("Dexter sources require HTTPS.");
+            }
+
+            if (config?.Streaming.DexterRequireVpn != false && !ShouldUseVpnProxy(config, uri))
+            {
+                throw new ProviderException("Dexter requires an active VPN proxy (EnableVpn and VpnProxyUrl).");
+            }
+        }
+
         if (!ShouldUseVpnProxy(config, uri) || config is null)
         {
             return client;

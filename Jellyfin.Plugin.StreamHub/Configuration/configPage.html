@@ -690,6 +690,16 @@
                         <div class="checkboxContainer"><label><input id="chkEnableVidBolt" type="checkbox" is="emby-checkbox" /><span>VidBolt</span></label></div>
                         <div class="checkboxContainer"><label><input id="chkEnableRive" type="checkbox" is="emby-checkbox" /><span>Rive</span></label></div>
                         <div class="checkboxContainer"><label><input id="chkEnablePunkflix" type="checkbox" is="emby-checkbox" /><span>Punkflix</span></label></div>
+                        <div class="checkboxContainer"><label><input id="chkEnableDexter" type="checkbox" is="emby-checkbox" /><span>Dexter (dexter.pw · 1080p/4K HTTPS)</span></label></div>
+                        <div class="checkboxContainer"><label><input id="chkDexterRequireVpn" type="checkbox" is="emby-checkbox" /><span>Require VPN Exit for Dexter (Fail-Closed)</span></label></div>
+                        <div class="checkboxContainer"><label><input id="chkEnableDexterLibrarySync" type="checkbox" is="emby-checkbox" /><span>Enable Dedicated Dexter Library Sync (Subscriptions, Seerr &amp; Recommendations)</span></label></div>
+                        <div class="inputContainer"><label class="inputLabel" for="txtDexterLibraryName">Dexter Library Name</label><input id="txtDexterLibraryName" type="text" is="emby-input" placeholder="Dexter" /></div>
+                        <div class="inputContainer"><label class="inputLabel" for="txtDexterStoragePath">Dexter Library Path</label><input id="txtDexterStoragePath" type="text" is="emby-input" placeholder="/data/streams/dexter" /></div>
+                        <div class="inputContainer"><label class="inputLabel" for="txtDexterSubscribedItems">Dexter Subscribed Items (comma-separated, e.g. movie:278,tv:1405)</label><input id="txtDexterSubscribedItems" type="text" is="emby-input" placeholder="movie:278,tv:1405" /></div>
+                        <div class="checkboxContainer"><label><input id="chkEnableDexterTrending" type="checkbox" is="emby-checkbox" /><span>Sync Dexter Featured Recommendations</span></label></div>
+                        <div class="inputContainer"><label class="inputLabel" for="numDexterTrendingLimit">Dexter Recommendations Limit</label><input id="numDexterTrendingLimit" type="number" is="emby-input" min="1" max="100" /></div>
+                        <div class="checkboxContainer"><label><input id="chkDexterSyncMovies" type="checkbox" is="emby-checkbox" /><span>Sync Dexter Movies</span></label></div>
+                        <div class="checkboxContainer"><label><input id="chkDexterSyncTv" type="checkbox" is="emby-checkbox" /><span>Sync Dexter TV Shows</span></label></div>
                         <div class="selectContainer">
                             <label class="selectLabel" for="selectFilmMaxHeight">Maximum Video Quality</label>
                             <select id="selectFilmMaxHeight" is="emby-select">
@@ -1277,6 +1287,16 @@
                     page.querySelector("#chkEnableVidBolt").checked = st.EnableVidBolt === true;
                     page.querySelector("#chkEnableRive").checked = st.EnableRive === true;
                     page.querySelector("#chkEnablePunkflix").checked = st.EnablePunkflix === true;
+                    page.querySelector("#chkEnableDexter").checked = st.EnableDexter === true;
+                    page.querySelector("#chkDexterRequireVpn").checked = st.DexterRequireVpn !== false;
+                    page.querySelector("#chkEnableDexterLibrarySync").checked = st.EnableDexterLibrarySync === true;
+                    page.querySelector("#txtDexterLibraryName").value = st.DexterLibraryName || "Dexter";
+                    page.querySelector("#txtDexterStoragePath").value = st.DexterStoragePath || "/data/streams/dexter";
+                    page.querySelector("#txtDexterSubscribedItems").value = st.DexterSubscribedItems || "";
+                    page.querySelector("#chkEnableDexterTrending").checked = st.EnableDexterTrending !== false;
+                    page.querySelector("#numDexterTrendingLimit").value = st.DexterTrendingLimit !== undefined ? st.DexterTrendingLimit : 25;
+                    page.querySelector("#chkDexterSyncMovies").checked = st.DexterSyncMovies !== false;
+                    page.querySelector("#chkDexterSyncTv").checked = st.DexterSyncTv !== false;
                     page.querySelector("#selectFilmMaxHeight").value = String(st.FilmMaxHeight || 0);
                     page.querySelector("#chkFilmPreferH264").checked = st.FilmPreferH264 !== false;
                     page.querySelector("#chkEnableMusicChannel").checked = st.EnableMusicChannel === true;
@@ -1643,6 +1663,17 @@
                         config.Streaming.EnableVidBolt = page.querySelector("#chkEnableVidBolt").checked;
                         config.Streaming.EnableRive = page.querySelector("#chkEnableRive").checked;
                         config.Streaming.EnablePunkflix = page.querySelector("#chkEnablePunkflix").checked;
+                        config.Streaming.EnableDexter = page.querySelector("#chkEnableDexter").checked;
+                        config.Streaming.DexterRequireVpn = page.querySelector("#chkDexterRequireVpn").checked;
+                        config.Streaming.EnableDexterLibrarySync = page.querySelector("#chkEnableDexterLibrarySync").checked;
+                        config.Streaming.DexterLibraryName = page.querySelector("#txtDexterLibraryName").value.trim() || "Dexter";
+                        config.Streaming.DexterStoragePath = page.querySelector("#txtDexterStoragePath").value.trim() || "/data/streams/dexter";
+                        config.Streaming.DexterSubscribedItems = page.querySelector("#txtDexterSubscribedItems").value.trim();
+                        config.Streaming.EnableDexterTrending = page.querySelector("#chkEnableDexterTrending").checked;
+                        var dexLimit = parseInt(page.querySelector("#numDexterTrendingLimit").value, 10);
+                        config.Streaming.DexterTrendingLimit = isNaN(dexLimit) ? 25 : dexLimit;
+                        config.Streaming.DexterSyncMovies = page.querySelector("#chkDexterSyncMovies").checked;
+                        config.Streaming.DexterSyncTv = page.querySelector("#chkDexterSyncTv").checked;
                         config.Streaming.FilmMaxHeight = parseInt(page.querySelector("#selectFilmMaxHeight").value, 10) || 0;
                         config.Streaming.FilmPreferH264 = page.querySelector("#chkFilmPreferH264").checked;
                         config.Streaming.EnableMusicChannel = page.querySelector("#chkEnableMusicChannel").checked;

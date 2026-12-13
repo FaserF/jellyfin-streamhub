@@ -36,9 +36,10 @@ public sealed record FilmVersion(IFilmSource Source, IReadOnlyList<ResolvedVideo
 // site that is down is skipped, and the one that worked is asked again when its link expires.
 public sealed class FilmSources(IEnumerable<IFilmSource> sources, VideoHealth health, SafeHttp http)
 {
-    public static readonly string[] Order = ["flix", "astra", "vidrift", "vidly", "vidbolt", "rive", "punkflix"];
+    public static readonly string[] Order = ["dexter", "flix", "astra", "vidrift", "vidly", "vidbolt", "rive", "punkflix"];
     public static bool IsEnabled(string id) => id switch
     {
+        "dexter" => StreamingRuntime.Config.EnableDexter,
         "vidly" => StreamingRuntime.Config.EnableVidly != false,
         "astra" => StreamingRuntime.Config.EnableAstra != false,
         "vidbolt" => StreamingRuntime.Config.EnableVidBolt != false,

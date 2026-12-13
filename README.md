@@ -18,7 +18,7 @@
 
 | Guide | What's Inside |
 |---|---|
-| **[Supported Providers](docs/providers.md)** | Re:Zero Perfect Run, One Pace, Naruto Kai, Bleach Kai, Consumet HLS, Direct Anime (HiAnime/AnimeGG/AnimeHeaven), Direct Movies/TV (FlixHQ/Astra/VidRift/Vidly/VidBolt/Rive/Punkflix), Lossless Music (Monochrome FLAC/Deezer), CloudStream Channel, YouTube Fan-Dubs |
+| **[Supported Providers](docs/providers.md)** | Re:Zero Perfect Run, One Pace, Naruto Kai, Bleach Kai, Consumet HLS, Direct Anime (HiAnime/AnimeGG/AnimeHeaven), Direct Movies/TV (Dexter/FlixHQ/Astra/VidRift/Vidly/VidBolt/Rive/Punkflix), Lossless Music (Monochrome FLAC/Deezer), CloudStream Channel, YouTube Fan-Dubs |
 | **[Configuration Reference](docs/configuration.md)** | Complete reference of all ~100 plugin settings, types, and defaults |
 | **[Consumet Proxy Setup](docs/consumet-setup.md)** | Docker Compose deployment, environment variables, DoH/HMAC security, and troubleshooting |
 | **[Seerr & `*Arr` Integration](docs/seerr-and-arr.md)** | Jellyseerr/Overseerr discovery & async requests + Prowlarr/Sonarr/Radarr Newznab & SABnzbd setup |
@@ -34,7 +34,7 @@
 - **100% Direct HTTPS / Zero-Torrent:** Streams via direct TLS/HTTPS `.strm` pointers—zero BitTorrent swarms, zero DHT, zero seeding.
 - **Three Clean Content Categories + Direct Streaming Channels:**
   - **AnimeKai (`/data/animekai`) & Direct Anime Channel:** *Re:Zero - The Perfect Run*, *One Pace*, *Naruto Kai*, *Bleach Kai*, *Consumet* (HiAnime/Zoro/AnimePahe), *Direct Anime* (HiAnime, AnimeGG, AnimeHeaven via AniList), and *YouTube Fan-Dub* fallbacks.
-  - **Live-Action Movies & TV (`/data/streams/{movies,tv}`) & Direct Film Channel:** *MovieTv* (Consumet/FMHY), *CloudStream* channel parity, and 7-source parallel TMDB direct streaming (*FlixHQ*, *Astra*, *VidRift*, *Vidly*, *VidBolt*, *Rive*, *Punkflix*) with H.264 priority & quality cap.
+  - **Live-Action Movies & TV (`/data/streams/{movies,tv}`) & Direct Film Channel:** *MovieTv* (Consumet/FMHY), *CloudStream* channel parity, and 8-source parallel TMDB direct streaming (*Dexter*, *FlixHQ*, *Astra*, *VidRift*, *Vidly*, *VidBolt*, *Rive*, *Punkflix*) with H.264 priority & quality cap, plus optional dedicated Dexter library sync for subscriptions, Seerr requests & featured recommendations.
   - **Lossless Music Channel & OpenSubsonic (`/StreamHub/rest`):** *Monochrome* (CD & 24-bit FLAC), *Deezer* fallback, *LRCLIB* synced lyrics, *ListenBrainz* Instant Mix/Radio, on-disk song cache, starred album FLAC export, and *Playlist Import* (`/StreamHub/Import` for Spotify, Apple Music, Deezer, CSV, JSON, XML).
   - **Mediathek (`/data/mediathek/{tv,movies}`):** ARD, ZDF, ORF, SRF, KiKA, ARTE, and 3sat via MediathekViewWeb (`.strm` or local downloads, smart subscriptions, missing-episode sync, instance merging, Top Streams, and Recommendations).
   - **Optional Isolated Misc Module (`Z-Misc`, off by default):** Direct JSON API integration for Eporner, RedTube, and optional Hentai with ad-free stream filtering, manual subscriptions, mandatory isolated library, automatic `hidden-user` tagging, and strict per-user visibility enforcement.
@@ -62,7 +62,7 @@ flowchart LR
 ## 🚀 Quick Start
 
 1. **Install Plugin:** Add the plugin repository or copy `Jellyfin.Plugin.StreamHub.dll` into Jellyfin's `plugins/StreamHub/` directory and restart Jellyfin.
-2. **Deploy `consumet-proxy` *(optional fallback)*:** Direct Anime (HiAnime, AnimeGG, AnimeHeaven), Direct Movies/TV (7 native sources), Lossless Music (Monochrome/Deezer), and Mediathek all work **100% natively without external proxies**. For optional Consumet fallback (`animepahe`, `gogoanime`, `sflix`, etc.), follow the [Consumet Proxy Setup Guide](docs/consumet-setup.md).
+2. **Deploy `consumet-proxy` *(optional fallback)*:** Direct Anime (HiAnime, AnimeGG, AnimeHeaven), Direct Movies/TV (8 native sources), Lossless Music (Monochrome/Deezer), and Mediathek all work **100% natively without external proxies**. For optional Consumet fallback (`animepahe`, `gogoanime`, `sflix`, etc.), follow the [Consumet Proxy Setup Guide](docs/consumet-setup.md).
 3. **Configure Providers:** Open **Jellyfin Dashboard → Plugins → StreamHub** (all external providers default to `false` until enabled). See [Configuration Reference](docs/configuration.md).
 4. **Connect Seerr / `*Arr` *(optional)*:** Follow [Seerr & `*Arr` Integration](docs/seerr-and-arr.md).
 

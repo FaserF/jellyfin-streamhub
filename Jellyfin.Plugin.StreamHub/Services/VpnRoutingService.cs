@@ -23,7 +23,7 @@ public class VpnRoutingService
         "consumet", "hianime", "gogoanime", "zoro", "animepahe", "animekai",
         "zoko", "animegg", "animeheaven", "vixsrc", "vidsrc", "monochrome",
         "movietv", "flixhq", "sflix", "himovies", "goku", "dramacool",
-        "narutokai", "bleachkai", "rezero"
+        "narutokai", "bleachkai", "rezero", "dexter", "dexter.pw", "a.111477.xyz"
     };
 
     private static readonly HashSet<string> SafeMetadataHosts = new(StringComparer.OrdinalIgnoreCase)

@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Features.Streaming;
+using Jellyfin.Plugin.StreamHub.Services.Dexter;
 using Jellyfin.Plugin.StreamHub.Providers.Mediathek.Configuration;
 using Jellyfin.Plugin.StreamHub.Providers.Mediathek.Configuration.SubscriptionSettings;
 using Jellyfin.Plugin.StreamHub.Providers.Movies;
@@ -46,6 +47,7 @@ public class StreamRequestService
     private readonly IHttpClientFactory? _httpClientFactory;
     private readonly IMediathekViewApiClient? _mediathekClient;
     private readonly MovieTvConsumetClient? _movieTvClient;
+    private readonly DexterSyncService? _dexterSyncService;
     private readonly ConcurrentDictionary<string, StreamRequestRecord> _requests = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -57,7 +59,8 @@ public class StreamRequestService
         ILogger<StreamRequestService> logger,
         IHttpClientFactory? httpClientFactory = null,
         IMediathekViewApiClient? mediathekClient = null,
-        MovieTvConsumetClient? movieTvClient = null)
+        MovieTvConsumetClient? movieTvClient = null,
+        DexterSyncService? dexterSyncService = null)
     {
         _syncService = syncService;
         _seerrBridge = seerrBridge;
@@ -65,6 +68,7 @@ public class StreamRequestService
         _httpClientFactory = httpClientFactory;
         _mediathekClient = mediathekClient;
         _movieTvClient = movieTvClient;
+        _dexterSyncService = dexterSyncService;
         LoadPersistedPendingRequests();
     }
 
@@ -311,7 +315,9 @@ public class StreamRequestService
                                  oc.EnumerateArray().Any(c => string.Equals(c.GetString(), "DE", StringComparison.OrdinalIgnoreCase));
             var hintProvider = !isAnimation && isGermanOrigin && config.Mediathek.EnableMediathek
                 ? "mediathek"
-                : (!isAnimation && (config.EnableMoviesProvider || config.EnableTvProvider) ? "moviestv" : null);
+                : (!isAnimation && config.Streaming.EnableDexter && config.Streaming.EnableDexterLibrarySync
+                    ? "dexter"
+                    : (!isAnimation && (config.EnableMoviesProvider || config.EnableTvProvider) ? "moviestv" : null));
 
             if (!isAnimation && hintProvider == null)
             {
@@ -363,7 +369,7 @@ public class StreamRequestService
         var reqId = Guid.NewGuid().ToString("N")[..12];
         var resolvedSlugs = new List<string> { effectiveSlug };
 
-        var matchedProvider = await ResolveAndSubscribeProviderAsync(title, preferredProvider, config, resolvedSlugs, cancellationToken).ConfigureAwait(false);
+        var matchedProvider = await ResolveAndSubscribeProviderAsync(title, preferredProvider, tmdbId, mediaType, config, resolvedSlugs, cancellationToken).ConfigureAwait(false);
         effectiveSlug = resolvedSlugs[0];
 
         var user = string.IsNullOrWhiteSpace(requestedBy) ? "Jellyfin User" : requestedBy;
@@ -389,12 +395,27 @@ public class StreamRequestService
                     Providers.Consumet.ConsumetStreamProvider.RequestedSlugContext.Value = string.Join(",", resolvedSlugs);
                 }
 
-                var syncResult = await _syncService.SyncAllAsync(matchedProvider, CancellationToken.None).ConfigureAwait(false);
-                var totalEpisodes = syncResult.TotalEpisodesSynced;
-                var status = syncResult.Success && totalEpisodes > 0 ? "Available" : "PendingRelease";
+                int totalEpisodes;
+                bool syncSuccess;
+                string syncMsg;
+                if (string.Equals(matchedProvider, "dexter", StringComparison.OrdinalIgnoreCase) && _dexterSyncService is not null)
+                {
+                    totalEpisodes = await _dexterSyncService.SyncAsync(CancellationToken.None).ConfigureAwait(false);
+                    syncSuccess = true;
+                    syncMsg = "Dexter library sync completed.";
+                }
+                else
+                {
+                    var syncResult = await _syncService.SyncAllAsync(matchedProvider, CancellationToken.None).ConfigureAwait(false);
+                    totalEpisodes = syncResult.TotalEpisodesSynced;
+                    syncSuccess = syncResult.Success;
+                    syncMsg = syncResult.Message;
+                }
+
+                var status = syncSuccess && totalEpisodes > 0 ? "Available" : "PendingRelease";
                 var msg = totalEpisodes > 0
                     ? $"Synced {totalEpisodes} episodes across {resolvedSlugs.Count} entries via {matchedProvider}."
-                    : $"Remembered {string.Join(", ", resolvedSlugs)} for upcoming release on {matchedProvider} ({syncResult.Message}).";
+                    : $"Remembered {string.Join(", ", resolvedSlugs)} for upcoming release on {matchedProvider} ({syncMsg}).";
 
                 if (status == "Available")
                 {
@@ -423,6 +444,8 @@ public class StreamRequestService
     private async Task<string> ResolveAndSubscribeProviderAsync(
         string title,
         string? preferredProvider,
+        int? tmdbId,
+        string? mediaType,
         PluginConfiguration config,
         List<string> resolvedSlugs,
         CancellationToken cancellationToken)
@@ -431,6 +454,12 @@ public class StreamRequestService
         {
             await SubscribeMediathekAsync(title, config, cancellationToken).ConfigureAwait(false);
             return "mediathek";
+        }
+
+        if (string.Equals(preferredProvider, "dexter", StringComparison.OrdinalIgnoreCase))
+        {
+            await SubscribeDexterAsync(title, tmdbId, mediaType, config, cancellationToken).ConfigureAwait(false);
+            return "dexter";
         }
 
         if (string.Equals(preferredProvider, "moviestv", StringComparison.OrdinalIgnoreCase))
@@ -456,6 +485,11 @@ public class StreamRequestService
             {
                 await SubscribeMediathekAsync(title, config, cancellationToken).ConfigureAwait(false);
                 return "mediathek";
+            }
+            else if (config.Streaming.EnableDexter && config.Streaming.EnableDexterLibrarySync && tmdbId.HasValue)
+            {
+                await SubscribeDexterAsync(title, tmdbId, mediaType, config, cancellationToken).ConfigureAwait(false);
+                return "dexter";
             }
             else if ((config.EnableMoviesProvider || config.EnableTvProvider) && _movieTvClient != null)
             {
@@ -542,6 +576,33 @@ public class StreamRequestService
         {
             _logger.LogDebug(ex, "Mediathek lookup failed for request '{Title}'", title);
             return false;
+        }
+    }
+
+    private async Task SubscribeDexterAsync(string title, int? tmdbId, string? mediaType, PluginConfiguration config, CancellationToken cancellationToken)
+    {
+        await ConfigGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            config.Streaming.EnableDexter = true;
+            config.Streaming.EnableDexterLibrarySync = true;
+            var token = tmdbId.HasValue
+                ? $"{(string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv")}:{tmdbId.Value}"
+                : title.Trim();
+            var existing = (config.Streaming.DexterSubscribedItems ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+            if (!existing.Contains(token, StringComparer.OrdinalIgnoreCase))
+            {
+                existing.Add(token);
+                config.Streaming.DexterSubscribedItems = string.Join(",", existing);
+            }
+
+            Plugin.Instance?.SaveConfiguration();
+        }
+        finally
+        {
+            ConfigGate.Release();
         }
     }
 
