@@ -275,6 +275,9 @@ internal static class ConsumetLibraryHygieneHelper
         return removed;
     }
 
+    internal static bool IsWatchPlayable(ConsumetWatchResponse? watch) =>
+        watch?.Sources?.Any(s => !string.IsNullOrWhiteSpace(s.Url)) == true;
+
     internal static bool HasValidPoster(string dir)
     {
         if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))

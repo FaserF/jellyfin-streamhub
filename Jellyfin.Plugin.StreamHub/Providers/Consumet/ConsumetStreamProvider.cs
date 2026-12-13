@@ -521,7 +521,7 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
 
                     await ConsumetMetadataEnricher.DownloadArtworkIfMissingAsync(_httpClient, targetShowDir, showPoster, showBanner, _logger, cancellationToken).ConfigureAwait(false);
 
-                    var ep0Watch = info.Episodes.Count > 0 && config.EnableMultiVersionFiles
+                    var ep0Watch = info.Episodes.Count > 0 && (config.EnableMultiVersionFiles || isMovie)
                         ? await ConsumetMetadataEnricher.FetchWatchMetadataAsync(
                             _httpClient,
                             ConsumetMetadataEnricher.BuildConsumetStrmUrl(info.Episodes[0].Id, baseUrl, provider, config.PublicServerUrl),
@@ -533,6 +533,16 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
 
                     if (isMovie)
                     {
+                        if (!ConsumetLibraryHygieneHelper.IsWatchPlayable(ep0Watch))
+                        {
+                            _logger.LogInformation("Skipping unplayable movie {Title} ({Slug}): no playable stream sources returned.", showTitle, showSlug);
+                            if (!existedBefore && Directory.Exists(targetShowDir))
+                            {
+                                try { Directory.Delete(targetShowDir, recursive: true); } catch (IOException) { /* ignore */ }
+                            }
+                            return;
+                        }
+
                         var ep = info.Episodes[0];
                         var strmFile = Path.Combine(targetShowDir, $"{safeTitle}.strm");
                         var streamUrl = await ResolveOrReadEpisodeUrlAsync(strmFile, ep.Id, baseUrl, provider, config.PublicServerUrl, cancellationToken).ConfigureAwait(false);

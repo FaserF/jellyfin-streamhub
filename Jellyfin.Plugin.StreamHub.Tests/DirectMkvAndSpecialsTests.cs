@@ -201,6 +201,16 @@ public sealed class DirectMkvAndSpecialsTests
         cfg.EnableMultiVersionFiles.Should().BeFalse();
         cfg.EnableCloudStreamChannel.Should().BeFalse();
 
+        Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper
+            .IsWatchPlayable(null).Should().BeFalse();
+        Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper
+            .IsWatchPlayable(new Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetWatchResponse { Sources = new() }).Should().BeFalse();
+        Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper
+            .IsWatchPlayable(new Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetWatchResponse
+            {
+                Sources = new() { new() { Url = "https://example.com/master.m3u8", IsM3U8 = true } }
+            }).Should().BeTrue();
+
         var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "streamhub_hygiene_" + Guid.NewGuid().ToString("N"));
         System.IO.Directory.CreateDirectory(tempDir);
         try
