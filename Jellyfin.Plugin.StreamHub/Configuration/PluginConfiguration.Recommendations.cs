@@ -140,4 +140,19 @@ public partial class PluginConfiguration
     /// Gets or sets the interval in hours for the dedicated auto-recommendation scheduled task (1-168).
     /// </summary>
     public int AutoRecommendIntervalHours { get; set; } = 24;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether recommendations default to local-only mode (unwatched items already on the server).
+    /// </summary>
+    public bool RecommendationDefaultLocalOnly { get; set; } = false;
+
+    /// <summary>
+    /// Gets or sets an optional comma-separated allowlist of library names for local-only recommendations.
+    /// </summary>
+    public string RecommendationLocalIncludedLibraries { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets comma-separated library name substrings to exclude from local-only recommendations.
+    /// </summary>
+    public string RecommendationLocalExcludedLibraries { get; set; } = "Emby,YouTube,Mediathek,TV-Mediathek,Live TV,Bücher,Sammlungen";
 }

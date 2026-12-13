@@ -71,6 +71,24 @@ public class AiRecommendationService
         request.MediaType = mediaType;
 
         var source = (request.Source ?? string.Empty).Trim().ToLowerInvariant();
+        var isLocalOnly = request.LocalOnly ?? (source == "local" || (string.IsNullOrEmpty(source) && config.RecommendationDefaultLocalOnly));
+        var profile = _tasteService.BuildProfile(request.UserId, request.LibraryIds, config, request.LibraryNames);
+        var dismissed = _dismissalStore.GetDismissed(request.UserId);
+
+        if (isLocalOnly)
+        {
+            return await GenerateLocalOnlyAsync(
+                request,
+                profile,
+                dismissed,
+                count,
+                targetMovies,
+                targetSeries,
+                mediaType,
+                config,
+                cancellationToken).ConfigureAwait(false);
+        }
+
         var useAi = source switch
         {
             "seerr" => false,
@@ -78,9 +96,6 @@ public class AiRecommendationService
             _ => config.EnableAiRecommendations
         };
         var allowDiscoveryFallback = source != "ai";
-
-        var profile = _tasteService.BuildProfile(request.UserId, request.LibraryIds, config);
-        var dismissed = _dismissalStore.GetDismissed(request.UserId);
 
         var excludedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -494,6 +509,145 @@ public class AiRecommendationService
 
         return true;
     }
+
+    private async Task<RecommendationResponse> GenerateLocalOnlyAsync(
+        RecommendationRequest request,
+        UserTasteProfile profile,
+        IReadOnlyCollection<DismissedRecommendation> dismissed,
+        int count,
+        int targetMovies,
+        int targetSeries,
+        string mediaType,
+        PluginConfiguration config,
+        CancellationToken cancellationToken)
+    {
+        var localLibIds = request.LocalLibraryIds ?? request.LibraryIds;
+        var localLibNames = request.LocalLibraryNames ?? request.LibraryNames;
+        var candidates = _tasteService.GetUnwatchedLocalCandidates(
+            request.UserId,
+            localLibIds,
+            localLibNames,
+            mediaType,
+            config);
+
+        var dismissedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in dismissed)
+        {
+            AddExclusionKeys(dismissedSet, d.Title);
+        }
+
+        var minRating = request.MinRating ?? config.RecommendationMinRating;
+        var minYear = request.MinYear ?? config.RecommendationMinYear;
+        var maxYear = request.MaxYear ?? config.RecommendationMaxYear;
+
+        var filtered = candidates
+            .Where(c => !dismissedSet.Contains(c.Title))
+            .Where(c => minRating <= 0 || !c.CommunityRating.HasValue || c.CommunityRating.Value >= minRating)
+            .Where(c => minYear <= 0 || !c.Year.HasValue || c.Year.Value >= minYear)
+            .Where(c => maxYear <= 0 || !c.Year.HasValue || c.Year.Value <= maxYear)
+            .OrderByDescending(c => c.CommunityRating ?? 0)
+            .ThenByDescending(c => c.Year ?? 0)
+            .ToList();
+
+        var selected = new List<RecommendationItem>();
+        if (config.EnableAiRecommendations && !string.IsNullOrWhiteSpace(config.OmniRouteApiKey) && filtered.Count > 0)
+        {
+            var topPool = filtered.Take(40).ToList();
+            var promptBuilder = new StringBuilder();
+            promptBuilder.AppendLine("Select the best matching unwatched local titles for this user.");
+            if (!string.IsNullOrWhiteSpace(request.MoodPrompt))
+            {
+                promptBuilder.AppendLine($"Mood/Prompt: {request.MoodPrompt}");
+            }
+
+            promptBuilder.AppendLine($"User likes: {string.Join(", ", profile.CompletedHits.Take(15))}");
+            promptBuilder.AppendLine($"User dropped: {string.Join(", ", profile.DroppedEarly.Take(10))}");
+            promptBuilder.AppendLine($"Return JSON array of up to {count} objects with fields: title, reason.");
+            promptBuilder.AppendLine("Candidates:");
+            foreach (var c in topPool)
+            {
+                promptBuilder.AppendLine($"- {c.Title} ({c.Year?.ToString() ?? "?"}) [{c.MediaType}] [{c.LibraryName}] Rating:{c.CommunityRating?.ToString("0.0") ?? "?"} Genres:{string.Join("/", c.Genres)}");
+            }
+
+            try
+            {
+                var aiRaw = await _chatClient.CompleteAsync(
+                    "You are a media recommender. Return ONLY a valid JSON array.",
+                    promptBuilder.ToString(),
+                    config,
+                    cancellationToken).ConfigureAwait(false);
+
+                using var doc = JsonDocument.Parse(aiRaw);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var el in doc.RootElement.EnumerateArray())
+                    {
+                        var title = el.TryGetProperty("title", out var tProp) ? tProp.GetString() : null;
+                        var reason = el.TryGetProperty("reason", out var rProp) ? rProp.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(title))
+                        {
+                            continue;
+                        }
+
+                        var match = topPool.FirstOrDefault(c => string.Equals(c.Title, title.Trim(), StringComparison.OrdinalIgnoreCase))
+                            ?? topPool.FirstOrDefault(c => c.Title.Contains(title.Trim(), StringComparison.OrdinalIgnoreCase));
+                        if (match != null && selected.All(s => !string.Equals(s.Title, match.Title, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            selected.Add(MapLocalCandidate(match, reason ?? $"Unwatched in {match.LibraryName}", "local_ai"));
+                            if (selected.Count >= count)
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "AI ranking for local-only recommendations failed; falling back to rating sort.");
+            }
+        }
+
+        if (selected.Count < count)
+        {
+            foreach (var c in filtered)
+            {
+                if (selected.Any(s => string.Equals(s.Title, c.Title, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                selected.Add(MapLocalCandidate(c, $"Unwatched in {c.LibraryName} (Rating {c.CommunityRating?.ToString("0.0") ?? "N/A"})", "local"));
+                if (selected.Count >= count)
+                {
+                    break;
+                }
+            }
+        }
+
+        return new RecommendationResponse
+        {
+            UserId = profile.UserId,
+            Username = profile.Username,
+            AnalyzedLibraries = profile.AnalyzedLibraries,
+            Recommendations = selected
+        };
+    }
+
+    private static RecommendationItem MapLocalCandidate(LocalMediaCandidate c, string reason, string metadataSource)
+        => new()
+        {
+            Title = c.Title,
+            Year = c.Year,
+            MediaType = c.MediaType,
+            Genres = c.Genres,
+            Rating = c.CommunityRating,
+            Synopsis = c.Overview,
+            Reason = reason,
+            TmdbId = c.TmdbId,
+            Owned = true,
+            MetadataSource = metadataSource
+        };
 
     private static (int TargetMovies, int TargetSeries, int TotalCount) ResolveQuotas(RecommendationRequest request, PluginConfiguration config)
     {

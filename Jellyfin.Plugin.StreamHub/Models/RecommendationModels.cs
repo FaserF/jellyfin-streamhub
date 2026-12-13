@@ -20,8 +20,11 @@ public sealed class RecommendationRequest
     /// <summary>Gets or sets an optional explicit number of series recommendations (0-20).</summary>
     public int? SeriesCount { get; set; }
 
-    /// <summary>Gets or sets the recommendation source: hybrid (default), seerr, or ai.</summary>
+    /// <summary>Gets or sets the recommendation source: hybrid (default), seerr, ai, or local.</summary>
     public string? Source { get; set; }
+
+    /// <summary>Gets or sets an optional flag to recommend only unwatched items already present in local Jellyfin libraries.</summary>
+    public bool? LocalOnly { get; set; }
 
     /// <summary>Gets or sets the media type filter: mix_all, movies, series, anime_series, anime_movies, anime_mix.</summary>
     public string MediaType { get; set; } = "mix_all";
@@ -52,6 +55,15 @@ public sealed class RecommendationRequest
 
     /// <summary>Gets or sets optional library IDs to analyze (overrides global include/exclude filters).</summary>
     public List<Guid>? LibraryIds { get; set; }
+
+    /// <summary>Gets or sets optional library names to analyze (overrides global include/exclude filters).</summary>
+    public List<string>? LibraryNames { get; set; }
+
+    /// <summary>Gets or sets optional library IDs for the local-only candidate pool.</summary>
+    public List<Guid>? LocalLibraryIds { get; set; }
+
+    /// <summary>Gets or sets optional library names for the local-only candidate pool.</summary>
+    public List<string>? LocalLibraryNames { get; set; }
 }
 
 /// <summary>

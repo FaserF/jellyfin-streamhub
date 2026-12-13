@@ -38,6 +38,39 @@ public sealed class UserTasteProfile
 }
 
 /// <summary>
+/// Represents an unwatched/unstarted local Jellyfin item eligible for local-only recommendations.
+/// </summary>
+public sealed class LocalMediaCandidate
+{
+    /// <summary>Gets or sets the Jellyfin item ID.</summary>
+    public Guid ItemId { get; set; }
+
+    /// <summary>Gets or sets the item title.</summary>
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the release year.</summary>
+    public int? Year { get; set; }
+
+    /// <summary>Gets or sets the media type ("movie" or "tv").</summary>
+    public string MediaType { get; set; } = "movie";
+
+    /// <summary>Gets or sets the library display name.</summary>
+    public string LibraryName { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the genres.</summary>
+    public List<string> Genres { get; set; } = new();
+
+    /// <summary>Gets or sets the community rating.</summary>
+    public double? CommunityRating { get; set; }
+
+    /// <summary>Gets or sets the overview/synopsis.</summary>
+    public string Overview { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the TMDb ID if available.</summary>
+    public int? TmdbId { get; set; }
+}
+
+/// <summary>
 /// Builds a structured user taste profile from Jellyfin's in-process library and user data managers.
 /// </summary>
 public class UserTasteProfileService
@@ -85,22 +118,22 @@ public class UserTasteProfileService
     /// <summary>
     /// Extracts completed hits, early drops, and owned titles for a user across selected libraries.
     /// </summary>
-    public UserTasteProfile BuildProfile(Guid userId, IReadOnlyCollection<Guid>? requestedLibraryIds, PluginConfiguration config)
+    public UserTasteProfile BuildProfile(
+        Guid userId,
+        IReadOnlyCollection<Guid>? requestedLibraryIds,
+        PluginConfiguration config,
+        IReadOnlyCollection<string>? requestedLibraryNames = null)
     {
         var user = _userManager.GetUserById(userId)
             ?? throw new KeyNotFoundException($"Jellyfin user {userId} not found.");
 
         var availableLibraries = GetUserLibraries(user, config);
-        List<RecommendationLibraryInfo> selectedLibraries;
-        if (requestedLibraryIds != null && requestedLibraryIds.Count > 0)
-        {
-            var idSet = new HashSet<Guid>(requestedLibraryIds);
-            selectedLibraries = availableLibraries.Where(l => idSet.Contains(l.Id)).ToList();
-        }
-        else
-        {
-            selectedLibraries = availableLibraries.Where(l => l.SelectedByDefault).ToList();
-        }
+        var selectedLibraries = ResolveLibrarySelection(
+            availableLibraries,
+            requestedLibraryIds,
+            requestedLibraryNames,
+            config.RecommendationIncludedLibraries,
+            config.RecommendationExcludedLibraries);
 
         var profile = new UserTasteProfile
         {
@@ -267,6 +300,136 @@ public class UserTasteProfileService
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Returns unwatched/unstarted movies and series from the selected local Jellyfin libraries.
+    /// </summary>
+    public List<LocalMediaCandidate> GetUnwatchedLocalCandidates(
+        Guid userId,
+        IReadOnlyCollection<Guid>? localLibraryIds,
+        IReadOnlyCollection<string>? localLibraryNames,
+        string mediaType,
+        PluginConfiguration config)
+    {
+        var user = _userManager.GetUserById(userId)
+            ?? throw new KeyNotFoundException($"Jellyfin user {userId} not found.");
+
+        var availableLibraries = GetUserLibraries(user, config);
+        var selectedLibraries = ResolveLibrarySelection(
+            availableLibraries,
+            localLibraryIds,
+            localLibraryNames,
+            config.RecommendationLocalIncludedLibraries,
+            config.RecommendationLocalExcludedLibraries);
+
+        var includeMovies = mediaType is "mix_all" or "movies" or "anime_movies" or "anime_mix";
+        var includeSeries = mediaType is "mix_all" or "series" or "anime_series" or "anime_mix" or "mix";
+        var itemTypes = new List<BaseItemKind>();
+        if (includeSeries)
+        {
+            itemTypes.Add(BaseItemKind.Series);
+        }
+
+        if (includeMovies)
+        {
+            itemTypes.Add(BaseItemKind.Movie);
+        }
+
+        if (itemTypes.Count == 0)
+        {
+            itemTypes.Add(BaseItemKind.Series);
+            itemTypes.Add(BaseItemKind.Movie);
+        }
+
+        var miscTag = config.MiscItemTag ?? "hidden-user";
+        var miscPath = config.MiscStoragePath ?? "/data/z-misc";
+        var candidates = new List<LocalMediaCandidate>();
+        var seenIds = new HashSet<Guid>();
+
+        foreach (var lib in selectedLibraries)
+        {
+            var query = new InternalItemsQuery(user)
+            {
+                ParentId = lib.Id,
+                IncludeItemTypes = itemTypes.ToArray(),
+                Recursive = true
+            };
+
+            foreach (var item in _libraryManager.GetItemList(query))
+            {
+                if (!seenIds.Add(item.Id) ||
+                    string.IsNullOrWhiteSpace(item.Name) ||
+                    (!string.IsNullOrWhiteSpace(item.Path) && item.Path.Contains(miscPath, StringComparison.OrdinalIgnoreCase)) ||
+                    (item.Tags ?? Array.Empty<string>()).Any(t => string.Equals(t, miscTag, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                var userData = _userDataManager.GetUserData(user, item);
+                if (userData != null && (userData.Played || userData.PlaybackPositionTicks > 0))
+                {
+                    continue;
+                }
+
+                int? tmdbId = null;
+                if (item.ProviderIds != null &&
+                    item.ProviderIds.TryGetValue("Tmdb", out var tmdbStr) &&
+                    int.TryParse(tmdbStr, out var parsedTmdb))
+                {
+                    tmdbId = parsedTmdb;
+                }
+
+                candidates.Add(new LocalMediaCandidate
+                {
+                    ItemId = item.Id,
+                    Title = item.Name.Trim(),
+                    Year = item.ProductionYear,
+                    MediaType = item.GetBaseItemKind() == BaseItemKind.Series ? "tv" : "movie",
+                    LibraryName = lib.Name,
+                    Genres = (item.Genres ?? Array.Empty<string>()).ToList(),
+                    CommunityRating = item.CommunityRating,
+                    Overview = item.Overview ?? string.Empty,
+                    TmdbId = tmdbId
+                });
+            }
+        }
+
+        return candidates;
+    }
+
+    private static List<RecommendationLibraryInfo> ResolveLibrarySelection(
+        List<RecommendationLibraryInfo> availableLibraries,
+        IReadOnlyCollection<Guid>? requestedIds,
+        IReadOnlyCollection<string>? requestedNames,
+        string? includedCsv,
+        string? excludedCsv)
+    {
+        if (requestedIds != null && requestedIds.Count > 0)
+        {
+            var idSet = new HashSet<Guid>(requestedIds);
+            return availableLibraries.Where(l => idSet.Contains(l.Id)).ToList();
+        }
+
+        if (requestedNames != null && requestedNames.Count > 0)
+        {
+            return availableLibraries
+                .Where(l => requestedNames.Any(n => l.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+        }
+
+        var includes = SplitCsv(includedCsv);
+        var excludes = SplitCsv(excludedCsv);
+        if (includes.Count > 0)
+        {
+            return availableLibraries
+                .Where(l => includes.Any(inc => l.Name.Contains(inc, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+        }
+
+        return availableLibraries
+            .Where(l => !excludes.Any(exc => l.Name.Contains(exc, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
     }
 
     private static List<string> SplitCsv(string? value)

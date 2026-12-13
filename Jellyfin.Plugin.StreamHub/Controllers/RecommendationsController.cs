@@ -55,6 +55,36 @@ public class RecommendationsController : ControllerBase
 
     private static PluginConfiguration Config => Plugin.Instance?.Configuration ?? new PluginConfiguration();
 
+    private static List<Guid>? ParseGuidCsv(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var list = new List<Guid>();
+        foreach (var part in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (Guid.TryParse(part, out var guid))
+            {
+                list.Add(guid);
+            }
+        }
+
+        return list.Count > 0 ? list : null;
+    }
+
+    private static List<string>? ParseStringCsv(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var list = new List<string>(value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        return list.Count > 0 ? list : null;
+    }
+
     /// <summary>
     /// Lists all Jellyfin users and their eligible libraries for recommendation filtering.
     /// </summary>
@@ -86,6 +116,11 @@ public class RecommendationsController : ControllerBase
         [FromQuery] int minEpisodes = 24,
         [FromQuery] string? audioPreference = null,
         [FromQuery] string? moodPrompt = null,
+        [FromQuery] bool? localOnly = null,
+        [FromQuery] string? libraryIds = null,
+        [FromQuery] string? libraryNames = null,
+        [FromQuery] string? localLibraryIds = null,
+        [FromQuery] string? localLibraryNames = null,
         [FromQuery] bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
@@ -97,7 +132,12 @@ public class RecommendationsController : ControllerBase
             MovieCount = movieCount,
             SeriesCount = seriesCount,
             Source = source,
+            LocalOnly = localOnly,
             MinRating = minRating,
+            LibraryIds = ParseGuidCsv(libraryIds),
+            LibraryNames = ParseStringCsv(libraryNames),
+            LocalLibraryIds = ParseGuidCsv(localLibraryIds),
+            LocalLibraryNames = ParseStringCsv(localLibraryNames),
             MinVoteCount = minVoteCount,
             MinYear = minYear,
             MaxYear = maxYear,
