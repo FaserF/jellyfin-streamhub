@@ -31,7 +31,8 @@ public sealed class AnimeChannel(AniListCatalog catalog, SourceRegistry sources,
     public string HomePageUrl => "https://github.com/FaserF/jellyfin-streamhub";
     public ChannelParentalRating ParentalRating => ChannelParentalRating.GeneralAudience;
     public bool IsEnabledFor(string userId) =>
-        SourceRegistry.AnyEnabled && Guid.TryParse(userId, out var id) && StreamingRuntime.Allows(id);
+        (Plugin.Instance?.Configuration?.EnableCloudStreamChannel == true)
+        && SourceRegistry.AnyEnabled && Guid.TryParse(userId, out var id) && StreamingRuntime.Allows(id);
     // A site going down or coming back changes what a title lists, so its cached listings are made again.
     // DataVersion is part of the key so a build that lays out seasons differently never serves the old listing.
     public string GetCacheKey(string? userId) => $"{DataVersion}-{userId}-{sources.Health.Key}-{DateTime.UtcNow.Ticks / TimeSpan.FromMinutes(Math.Clamp(StreamingRuntime.Config.MetadataCacheMinutes, 1, 1440)).Ticks}";
