@@ -52,6 +52,10 @@ public sealed class StreamingConfiguration
     public int DexterTrendingLimit { get; set; } = 25;
     public bool DexterSyncMovies { get; set; } = true;
     public bool DexterSyncTv { get; set; } = true;
+    public bool DexterIntegrateIntoMainLibraries { get; set; } = true;
+    public bool EnableUnavailableMediaCleanup { get; set; } = true;
+    public int UnavailableCleanupGraceDays { get; set; } = 7;
+    public DateTime? DexterLastOnlineUtc { get; set; }
     public int FilmMaxHeight { get; set; }
     public bool FilmPreferH264 { get; set; } = true;
     public string TmdbApiKey { get; set; } = string.Empty;

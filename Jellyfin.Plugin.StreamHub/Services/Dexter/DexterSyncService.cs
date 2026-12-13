@@ -65,6 +65,10 @@ public sealed class DexterSyncService(
             try
             {
                 var featured = await dexterSource.GetFeaturedRecommendationsAsync(cancellationToken).ConfigureAwait(false);
+                if (featured.Count > 0)
+                {
+                    streaming.DexterLastOnlineUtc = DateTime.UtcNow;
+                }
                 foreach (var item in featured.Take(limit))
                 {
                     targets.TryAdd((item.Kind, item.TmdbId), item.Title);
@@ -73,6 +77,18 @@ public sealed class DexterSyncService(
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 logger.LogWarning(ex, "Dexter featured recommendations fetch failed; continuing with subscriptions only.");
+                if (streaming.EnableUnavailableMediaCleanup &&
+                    streaming.UnavailableCleanupGraceDays > 0 &&
+                    streaming.DexterLastOnlineUtc.HasValue &&
+                    (DateTime.UtcNow - streaming.DexterLastOnlineUtc.Value).TotalDays >= streaming.UnavailableCleanupGraceDays)
+                {
+                    var purged = PurgeRootDirectories(moviesRoot, tvRoot);
+                    if (purged > 0)
+                    {
+                        logger.LogWarning("Dexter unreachable for >= {Days} days; purged {Count} stale directories.", streaming.UnavailableCleanupGraceDays, purged);
+                    }
+                    return 0;
+                }
             }
         }
 
@@ -139,14 +155,18 @@ public sealed class DexterSyncService(
     private async Task<int> ProvisionMovieAsync(PluginConfiguration config, string moviesRoot, Film film, CancellationToken ct)
     {
         var videos = await dexterSource.ResolveAsync(film, null, null, ct).ConfigureAwait(false);
-        if (videos.Count == 0)
-        {
-            return 0;
-        }
-
         var title = SanitizeFileName(film.Title);
         var folderName = film.Year.HasValue ? $"{title} ({film.Year.Value}) [tmdbid-{film.Id}]" : $"{title} [tmdbid-{film.Id}]";
         var movieDir = Path.Combine(moviesRoot, folderName);
+        if (videos.Count == 0)
+        {
+            if (config.Streaming.EnableUnavailableMediaCleanup && Directory.Exists(movieDir))
+            {
+                try { Directory.Delete(movieDir, recursive: true); } catch { /* ignore */ }
+            }
+            return 0;
+        }
+
         Directory.CreateDirectory(movieDir);
 
         var strmPath = Path.Combine(movieDir, $"{folderName}.strm");
@@ -244,6 +264,32 @@ public sealed class DexterSyncService(
         using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(config.StreamSigningSecret));
         var sig = Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
         return $"{pubBase}{path}&sig={sig}";
+    }
+
+    private static int PurgeRootDirectories(params string[] roots)
+    {
+        var count = 0;
+        foreach (var root in roots)
+        {
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+            {
+                continue;
+            }
+
+            foreach (var dir in Directory.GetDirectories(root))
+            {
+                try
+                {
+                    Directory.Delete(dir, recursive: true);
+                    count++;
+                }
+                catch
+                {
+                    // Ignore transient lock
+                }
+            }
+        }
+        return count;
     }
 
     private static string SanitizeFileName(string name)

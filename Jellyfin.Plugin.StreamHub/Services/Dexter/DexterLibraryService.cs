@@ -72,7 +72,44 @@ public sealed class DexterLibraryService(
             }
         }
 
+        if (config.DexterIntegrateIntoMainLibraries)
+        {
+            AttachToPrimaryLibraries(folders, moviesRoot, tvRoot);
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         return (moviesRoot, tvRoot);
+    }
+
+    private void AttachToPrimaryLibraries(IReadOnlyList<VirtualFolderInfo> folders, string moviesRoot, string tvRoot)
+    {
+        AttachRootToFirstLibrary(folders, "movies", moviesRoot);
+        AttachRootToFirstLibrary(folders, "tvshows", tvRoot);
+    }
+
+    private void AttachRootToFirstLibrary(IReadOnlyList<VirtualFolderInfo> folders, string collectionType, string targetRoot)
+    {
+        var candidates = folders.Where(v =>
+            string.Equals(v.CollectionType?.ToString(), collectionType, StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(v.Name) &&
+            !(v.Locations ?? Array.Empty<string>()).All(l => l.Contains("/emby/", StringComparison.OrdinalIgnoreCase) || l.Contains("mediathek", StringComparison.OrdinalIgnoreCase)));
+
+        var primary = candidates.FirstOrDefault(v =>
+            !(v.Name!.Contains('(', StringComparison.Ordinal))) ?? candidates.FirstOrDefault();
+
+        if (primary is null)
+        {
+            return;
+        }
+
+        var locations = primary.Locations ?? Array.Empty<string>();
+        var alreadyAdded = locations.Any(loc =>
+            !string.IsNullOrWhiteSpace(loc) &&
+            string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(loc)), targetRoot, StringComparison.OrdinalIgnoreCase));
+        if (!alreadyAdded)
+        {
+            libraryManager.AddMediaPath(primary.Name, new MediaPathInfo(targetRoot));
+            logger.LogInformation("Integrated Dexter {Type} path {Path} into primary library '{Library}'", collectionType, targetRoot, primary.Name);
+        }
     }
 }
