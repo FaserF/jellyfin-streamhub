@@ -163,4 +163,19 @@ public partial class PluginConfiguration
     /// Gets or sets an optional full custom HTML template overriding the built-in modern layout.
     /// </summary>
     public string NewsletterCustomHtmlTemplate { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets optional comma-separated library names to strictly include in the newsletter (empty = all non-excluded libraries).
+    /// </summary>
+    public string NewsletterIncludedLibraries { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets optional comma-separated source labels to strictly include in the newsletter (empty = all non-excluded sources).
+    /// </summary>
+    public string NewsletterIncludedSources { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets comma-separated source labels excluded from the newsletter (e.g. "AnimeKai,Dexter").
+    /// </summary>
+    public string NewsletterExcludedSources { get; set; } = string.Empty;
 }

@@ -26,6 +26,7 @@ public class AnimeSyncService : IAnimeSyncService
     private readonly IMediaSegmentManager? _mediaSegmentManager;
     private readonly IEnumerable<IMediaSegmentProvider>? _segmentProviders;
     private readonly IMediaSourceManager? _mediaSourceManager;
+    private readonly AnimeGapFillService? _gapFillService;
     private readonly ILogger<AnimeSyncService> _logger;
 
     /// <summary>
@@ -37,7 +38,8 @@ public class AnimeSyncService : IAnimeSyncService
         ILogger<AnimeSyncService> logger,
         IMediaSegmentManager? mediaSegmentManager = null,
         IEnumerable<IMediaSegmentProvider>? segmentProviders = null,
-        IMediaSourceManager? mediaSourceManager = null)
+        IMediaSourceManager? mediaSourceManager = null,
+        AnimeGapFillService? gapFillService = null)
     {
         _providers = providers;
         _libraryManager = libraryManager;
@@ -45,6 +47,7 @@ public class AnimeSyncService : IAnimeSyncService
         _mediaSegmentManager = mediaSegmentManager;
         _segmentProviders = segmentProviders;
         _mediaSourceManager = mediaSourceManager;
+        _gapFillService = gapFillService;
     }
 
     /// <inheritdoc />
@@ -165,6 +168,11 @@ public class AnimeSyncService : IAnimeSyncService
         }
 
         await AnimeInlineSpecialsLinker.SyncAllInlineSpecialsAndMoviesAsync(storageRoot, tvRoots, _logger, cancellationToken, _libraryManager).ConfigureAwait(false);
+        if (_gapFillService != null)
+        {
+            var gapSummary = await _gapFillService.RunAsync(config, cancellationToken).ConfigureAwait(false);
+            totalEpisodes += gapSummary.AddedFills + gapSummary.AddedEnDubs;
+        }
         await AnimeKaiNfoReader.SyncNfoMetadataToLibraryAsync(_libraryManager, storageRoot, _logger, cancellationToken).ConfigureAwait(false);
 
         if (_mediaSourceManager != null)

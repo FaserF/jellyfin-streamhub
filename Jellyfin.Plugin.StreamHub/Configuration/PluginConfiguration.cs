@@ -376,6 +376,21 @@ public partial class PluginConfiguration : BasePluginConfiguration
     public bool ConsumetEnableSubtitlesByDefault { get; set; } = false;
 
     /// <summary>
+    /// Gets or sets a value indicating whether AnimeKai should scan all Jellyfin TV/Anime libraries and fill missing episodes (default: true).
+    /// </summary>
+    public bool EnableAnimeKaiGlobalGapFill { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether AnimeKai gap-fill also includes Season 0 specials / OVAs (default: true).
+    /// </summary>
+    public bool EnableAnimeKaiSpecialsFill { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether AnimeKai should supplement missing English dubs with [AnimeKai-EN-Dub] .strm files (default: true).
+    /// </summary>
+    public bool EnableAnimeKaiEnDubSupplement { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets a value indicating whether rotating trending/popular anime auto-sync is enabled (default: false).
     /// </summary>
     public bool EnableConsumetTrending { get; set; } = false;

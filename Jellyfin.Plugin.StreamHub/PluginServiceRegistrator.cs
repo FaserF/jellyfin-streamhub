@@ -168,6 +168,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         {
             options.Filters.AddService<AnimeVirtualActionFilter>();
         });
+        serviceCollection.AddSingleton<AnimeGapFillService>();
         serviceCollection.AddSingleton<IAnimeSyncService, AnimeSyncService>();
         serviceCollection.AddSingleton<IMediaSourceProvider, AnimeMediaSourceProvider>();
         serviceCollection.AddSingleton<MediaBrowser.Controller.MediaSegments.IMediaSegmentProvider, AnimeMediaSegmentProvider>();

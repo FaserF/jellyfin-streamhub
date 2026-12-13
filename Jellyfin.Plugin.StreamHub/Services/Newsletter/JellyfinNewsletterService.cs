@@ -154,7 +154,8 @@ public sealed class JellyfinNewsletterService
         {
             var added = movie.DateCreated.ToUniversalTime();
             var folderName = ResolveFolderName(movie, folderMap);
-            if (added < cutoffUtc || IsExcluded(movie, folderName, config, excludedLibraries, excludedPaths, excludedGenres))
+            var sourceLabel = ResolveSourceLabel(movie, folderName);
+            if (added < cutoffUtc || IsExcluded(movie, folderName, sourceLabel, config, excludedLibraries, excludedPaths, excludedGenres))
             {
                 continue;
             }
@@ -162,7 +163,7 @@ public sealed class JellyfinNewsletterService
             result.Add(new NewsletterEntry(
                 movie.Id.ToString("N"),
                 movie.Name ?? "Unbekannter Film",
-                ResolveSourceLabel(movie, folderName),
+                sourceLabel,
                 movie.ProductionYear,
                 movie.CommunityRating,
                 added,
@@ -231,7 +232,8 @@ public sealed class JellyfinNewsletterService
         foreach (var (show, added) in seriesMap.Values)
         {
             var folderName = ResolveFolderName(show, folderMap);
-            if (added < cutoffUtc || IsExcluded(show, folderName, config, excludedLibraries, excludedPaths, excludedGenres))
+            var sourceLabel = ResolveSourceLabel(show, folderName);
+            if (added < cutoffUtc || IsExcluded(show, folderName, sourceLabel, config, excludedLibraries, excludedPaths, excludedGenres))
             {
                 continue;
             }
@@ -239,7 +241,7 @@ public sealed class JellyfinNewsletterService
             result.Add(new NewsletterEntry(
                 show.Id.ToString("N"),
                 show.Name ?? "Unbekannte Serie",
-                ResolveSourceLabel(show, folderName),
+                sourceLabel,
                 show.ProductionYear,
                 show.CommunityRating,
                 added,
@@ -288,25 +290,106 @@ public sealed class JellyfinNewsletterService
         return folderMap.TryGetValue(item.ParentId, out var pName) ? pName : string.Empty;
     }
 
-    private static string ResolveSourceLabel(BaseItem item, string folderName)
+    private static readonly System.Text.RegularExpressions.Regex ProfilePathRegex = new(
+        @"(?:/|\\)profiles(?:/|\\)([^/\\]+)(?:/|\\)",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static readonly System.Text.RegularExpressions.Regex StreamSubfolderRegex = new(
+        @"(?:/|\\)streams(?:/|\\)([^/\\]+)(?:/|\\)",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static readonly System.Text.RegularExpressions.Regex LibraryParenSourceRegex = new(
+        @"\(([^()]+)\)\s*$",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    public static string ResolveSourceLabel(BaseItem item, string folderName)
     {
+        var path = (item.Path ?? string.Empty).Replace('\\', '/');
+
+        // 1. Auto-detect federated profile directory: .../profiles/<slug>/...
+        var profileMatch = ProfilePathRegex.Match(path);
+        if (profileMatch.Success)
+        {
+            return FormatSlugLabel(profileMatch.Groups[1].Value);
+        }
+
+        // 2. Auto-detect dedicated library naming convention: "Movies (Source Name)" / "Serien (Source Name)"
+        if (!string.IsNullOrWhiteSpace(folderName))
+        {
+            var parenMatch = LibraryParenSourceRegex.Match(folderName.Trim());
+            if (parenMatch.Success)
+            {
+                return parenMatch.Groups[1].Value.Trim();
+            }
+        }
+
+        // 3. Auto-detect StreamHub sub-provider folder: .../streams/<provider>/...
+        var streamMatch = StreamSubfolderRegex.Match(path);
+        if (streamMatch.Success)
+        {
+            var sub = streamMatch.Groups[1].Value;
+            if (!sub.Equals("movies", StringComparison.OrdinalIgnoreCase) &&
+                !sub.Equals("tv", StringComparison.OrdinalIgnoreCase))
+            {
+                return FormatSlugLabel(sub);
+            }
+        }
+
+        // 4. Auto-detect generic federated /emby or AnimeKai root
         if (folderName.Contains("Emby", StringComparison.OrdinalIgnoreCase) ||
-            (!string.IsNullOrWhiteSpace(item.Path) && item.Path.Contains("/emby", StringComparison.OrdinalIgnoreCase)))
+            path.Contains("/emby/", StringComparison.OrdinalIgnoreCase))
         {
             return "Emby";
         }
 
-        return "Jellyfin";
+        if (AnimeKaiNfoReader.IsAnimeKaiPath(path))
+        {
+            return "AnimeKai";
+        }
+
+        return "Local";
+    }
+
+    private static string FormatSlugLabel(string slug)
+    {
+        var cleaned = slug.Replace('-', ' ').Replace('_', ' ').Trim();
+        if (string.IsNullOrWhiteSpace(cleaned))
+        {
+            return "Remote";
+        }
+
+        return CultureInfo.InvariantCulture.TextInfo.ToTitleCase(cleaned.ToLowerInvariant());
     }
 
     private bool IsExcluded(
         BaseItem item,
         string folderName,
+        string sourceLabel,
         PluginConfiguration config,
         IReadOnlyList<string> excludedLibraries,
         IReadOnlyList<string> excludedPaths,
         IReadOnlyList<string> excludedGenres)
     {
+        var includedLibraries = SplitCsv(config.NewsletterIncludedLibraries);
+        if (includedLibraries.Count > 0 &&
+            !includedLibraries.Any(lib => folderName.Contains(lib, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        var includedSources = SplitCsv(config.NewsletterIncludedSources);
+        if (includedSources.Count > 0 &&
+            !includedSources.Any(s => string.Equals(s, sourceLabel, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        var excludedSources = SplitCsv(config.NewsletterExcludedSources);
+        if (excludedSources.Any(s => string.Equals(s, sourceLabel, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
         var path = item.Path ?? string.Empty;
         var title = item.Name ?? string.Empty;
         var excludedTitles = SplitCsv(config.NewsletterExcludedTitles);

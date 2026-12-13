@@ -42,6 +42,8 @@ public class ConsumetEpisode
 {
     [JsonPropertyName("id")] public string Id { get; set; } = string.Empty;
     [JsonPropertyName("number")] public int Number { get; set; }
+    [JsonPropertyName("season")] public int? SeasonNumber { get; set; }
+    [JsonPropertyName("isFiller")] public bool? IsFiller { get; set; }
     [JsonPropertyName("title")] public string? Title { get; set; }
     [JsonPropertyName("description")] public string? Description { get; set; }
     [JsonPropertyName("image")] public string? Image { get; set; }

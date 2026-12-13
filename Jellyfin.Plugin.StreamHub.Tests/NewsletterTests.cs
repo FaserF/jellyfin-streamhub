@@ -58,4 +58,62 @@ public class NewsletterTests
         Assert.Contains(grouped, g => g.Title.Contains("Harry Potter Collection-Reihe (4 Filme)", StringComparison.Ordinal));
         Assert.Equal(11, grouped.Count);
     }
+
+    [Fact]
+    public void BuildHtml_ShowsDynamicMultiSourceBadgesAndBreakdown()
+    {
+        var movies = new List<NewsletterEntry>
+        {
+            new("m1", "Movie A", "Blessed Media", 2024, 8.1, DateTime.UtcNow, "Plot A", null, null),
+            new("m2", "Movie B", "VoidMedia", 2023, 7.9, DateTime.UtcNow, "Plot B", null, null),
+            new("m3", "Movie C", "Local", 2025, 8.5, DateTime.UtcNow, "Plot C", null, null)
+        };
+        var series = new List<NewsletterEntry>
+        {
+            new("s1", "Series A", "Silo", 2024, 8.0, DateTime.UtcNow, "Plot S", null, null)
+        };
+
+        var html = NewsletterHtmlBuilder.BuildHtml(movies, series, DateTime.UtcNow.AddDays(-7), DateTime.UtcNow, "https://jf", 12);
+        Assert.Contains("Blessed Media: 1", html);
+        Assert.Contains("VoidMedia: 1", html);
+        Assert.Contains("Local: 1", html);
+        Assert.Contains("Silo: 1", html);
+    }
+
+    [Fact]
+    public void AnimeGapFillService_CleansUpResolvedFillsAndProtectsEnDubUntilEngArrives()
+    {
+        var temp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "gapfill_" + Guid.NewGuid().ToString("N"));
+        var seasonDir = System.IO.Path.Combine(temp, "Season 01");
+        System.IO.Directory.CreateDirectory(seasonDir);
+        try
+        {
+            var fillStrm = System.IO.Path.Combine(seasonDir, "Sasaki - S01E05 - Ep 5 [AnimeKai-Fill].strm");
+            var dubStrm = System.IO.Path.Combine(seasonDir, "Sasaki - S01E01 - Ep 1 [AnimeKai-EN-Dub].strm");
+            var primaryJpn = System.IO.Path.Combine(seasonDir, "Sasaki - S01E01.strm");
+            var primaryJpnNfo = System.IO.Path.Combine(seasonDir, "Sasaki - S01E01.nfo");
+            var primaryEp5 = System.IO.Path.Combine(seasonDir, "Sasaki - S01E05.strm");
+
+            System.IO.File.WriteAllText(fillStrm, "http://consumet/5");
+            System.IO.File.WriteAllText(dubStrm, "http://consumet/1?category=dub");
+            System.IO.File.WriteAllText(primaryJpn, "http://emby/1");
+            System.IO.File.WriteAllText(primaryJpnNfo, "<episodedetails><fileinfo><streamdetails><audio><language>jpn</language></audio></streamdetails></fileinfo></episodedetails>");
+            System.IO.File.WriteAllText(primaryEp5, "http://emby/5");
+
+            var (rf, rd) = Jellyfin.Plugin.StreamHub.Services.AnimeGapFillService.CleanupResolvedFills(temp);
+            Assert.Equal(1, rf);
+            Assert.Equal(0, rd);
+            Assert.False(System.IO.File.Exists(fillStrm));
+            Assert.True(System.IO.File.Exists(dubStrm));
+
+            System.IO.File.WriteAllText(primaryJpnNfo, "<episodedetails><fileinfo><streamdetails><audio><language>eng</language></audio></streamdetails></fileinfo></episodedetails>");
+            var (_, rd2) = Jellyfin.Plugin.StreamHub.Services.AnimeGapFillService.CleanupResolvedFills(temp);
+            Assert.Equal(1, rd2);
+            Assert.False(System.IO.File.Exists(dubStrm));
+        }
+        finally
+        {
+            System.IO.Directory.Delete(temp, recursive: true);
+        }
+    }
 }

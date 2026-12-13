@@ -72,17 +72,18 @@ internal static class NewsletterHtmlBuilder
         var footerText = !string.IsNullOrWhiteSpace(config?.NewsletterEmailFooterText) ? config!.NewsletterEmailFooterText : "Automated Media Newsletter";
 
         var isDe = string.Equals(config?.NewsletterLanguage, "de", StringComparison.OrdinalIgnoreCase);
-        var hasEmby = movieEmbyCount > 0 || seriesEmbyCount > 0;
+        var hasMultipleSources = movies.Concat(series).Select(x => x.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1
+            || movies.Concat(series).Any(x => !string.Equals(x.Source, "Local", StringComparison.OrdinalIgnoreCase));
         var moviesSectionSb = new StringBuilder();
         if (movieHighlights.Count > 0)
         {
-            AppendSection(moviesSectionSb, isDe ? "Film-Highlights" : "Movie Highlights", movieHighlights, remainingMovies, hasEmby, isDe);
+            AppendSection(moviesSectionSb, isDe ? "Film-Highlights" : "Movie Highlights", movieHighlights, remainingMovies, hasMultipleSources, isDe);
         }
 
         var seriesSectionSb = new StringBuilder();
         if (seriesHighlights.Count > 0)
         {
-            AppendSection(seriesSectionSb, isDe ? "Serien-Highlights" : "Series Highlights", seriesHighlights, remainingSeries, hasEmby, isDe);
+            AppendSection(seriesSectionSb, isDe ? "Serien-Highlights" : "Series Highlights", seriesHighlights, remainingSeries, hasMultipleSources, isDe);
         }
 
         var vars = BuildVarMap(
@@ -155,11 +156,20 @@ internal static class NewsletterHtmlBuilder
 </td></tr>
 """);
 
-        var movieSubHtml = hasEmby
-            ? $"<div class=\"jf-muted\" style=\"font-size:12px;color:#64748b;margin-top:4px;\">Jellyfin: {movieJellyfinCount} · Emby: {movieEmbyCount}</div>"
+        var hasOtherSources = movies.Concat(series).Any(x =>
+            !string.Equals(x.Source, "Jellyfin", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(x.Source, "Emby", StringComparison.OrdinalIgnoreCase));
+        var movieBreakdown = hasOtherSources
+            ? FormatSourceBreakdown(movies)
+            : (hasMultipleSources ? $"Jellyfin: {movieJellyfinCount} · Emby: {movieEmbyCount}" : string.Empty);
+        var seriesBreakdown = hasOtherSources
+            ? FormatSourceBreakdown(series)
+            : (hasMultipleSources ? $"Jellyfin: {seriesJellyfinCount} · Emby: {seriesEmbyCount}" : string.Empty);
+        var movieSubHtml = !string.IsNullOrWhiteSpace(movieBreakdown)
+            ? $"<div class=\"jf-muted\" style=\"font-size:12px;color:#64748b;margin-top:4px;\">{movieBreakdown}</div>"
             : string.Empty;
-        var seriesSubHtml = hasEmby
-            ? $"<div class=\"jf-muted\" style=\"font-size:12px;color:#64748b;margin-top:4px;\">Jellyfin: {seriesJellyfinCount} · Emby: {seriesEmbyCount}</div>"
+        var seriesSubHtml = !string.IsNullOrWhiteSpace(seriesBreakdown)
+            ? $"<div class=\"jf-muted\" style=\"font-size:12px;color:#64748b;margin-top:4px;\">{seriesBreakdown}</div>"
             : string.Empty;
         var movieCountLabel = isDe ? "neue Filme" : "new movies";
         var seriesCountLabel = isDe ? "neue Serien" : "new series";
@@ -354,6 +364,20 @@ internal static class NewsletterHtmlBuilder
                 : items.OrderByDescending(x => x.Rating ?? 0).ThenByDescending(x => x.ProductionYear ?? 0).ThenByDescending(x => x.AddedUtc)
         };
         return ordered.Take(maxItems).ToList();
+    }
+
+    private static string FormatSourceBreakdown(IReadOnlyList<NewsletterEntry> items)
+    {
+        if (items.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var counts = items
+            .GroupBy(i => string.IsNullOrWhiteSpace(i.Source) ? "Local" : i.Source, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Count())
+            .Select(g => $"{WebUtility.HtmlEncode(g.Key)}: {g.Count()}");
+        return string.Join(" · ", counts);
     }
 
     private static void AppendSection(StringBuilder sb, string heading, IReadOnlyList<NewsletterEntry> items, int remainingCount, bool showSourceBadge, bool isDe)
