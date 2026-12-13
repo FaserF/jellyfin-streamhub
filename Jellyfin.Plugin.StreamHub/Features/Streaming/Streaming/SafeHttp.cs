@@ -149,9 +149,10 @@ public sealed class SafeHttp : IDisposable
     }
 
     public static bool IsKnownSite(string host) => host is "www.animegg.org" or "animegg.org" or "graphql.anilist.co" or "animeheaven.me"
-        or "zokoanime.video" or "api.themoviedb.org" or "flixhqz.net" or "flixhq.ws" or MusicLyrics.Host
+        or "zokoanime.video" or "api.themoviedb.org" or "flixhqz.net" or "flixhq.ws" or "dexter.pw" or "111477.xyz" or MusicLyrics.Host
         or MusicRadio.MusicBrainzHost or MusicRadio.ListenBrainzHost or MusicRadio.LastFmHost or Deezer.Host or Deezer.ImageHost
-        || host == MusicCatalog.ApiHost;
+        || host == MusicCatalog.ApiHost
+        || host.EndsWith(".111477.xyz", StringComparison.Ordinal);
 
     private static string Host(Uri uri)
     {
