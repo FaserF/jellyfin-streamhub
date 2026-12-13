@@ -303,6 +303,9 @@
                             <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtConsumetTrendingGraceDays">Trending Retention Grace Days</label><input is="emby-input" type="number" id="txtConsumetTrendingGraceDays" min="0" max="90" class="emby-input" /></div>
                             <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtConsumetMaxTrendingEpisodes">Max Episodes for Auto-Trending (0 = Unlimited)</label><input is="emby-input" type="number" id="txtConsumetMaxTrendingEpisodes" min="0" max="5000" class="emby-input" /><div class="fieldDescription">Skips non-subscribed trending series with more than N episodes (e.g. Case Closed) to keep Jellyfin fast.</div></div>
                             <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtConsumetMinYear">Min Release Year for Auto-Trending (0 = Any)</label><input is="emby-input" type="number" id="txtConsumetMinYear" min="0" max="2100" class="emby-input" /><div class="fieldDescription">Skips non-subscribed trending series released before this year (default: 2012).</div></div>
+                            <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="chkEnableAnimeKaiGlobalGapFill" /><span>Global Library Gap-Fill (fill missing episodes across all TV/Anime libraries)</span></label></div>
+                            <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="chkEnableAnimeKaiSpecialsFill" /><span>Include Season 00 Specials &amp; OVAs in Gap-Fill</span></label></div>
+                            <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="chkEnableAnimeKaiEnDubSupplement" /><span>Supplement Missing English Dubs ([AnimeKai-EN-Dub].strm)</span></label></div>
                             <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtConsumetExcludedShows">Excluded / Ignored Shows (comma-separated slugs or titles)</label><input is="emby-input" type="text" id="txtConsumetExcludedShows" class="emby-input" placeholder="elf-17,mad-bull-34,megazone-23" /><div class="fieldDescription">Permanently ignores matching shows during auto-sync.</div></div>
                             <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtConsumetMaxEpisodesPerSeries">Max Episodes per Series (0 = Unlimited)</label><input is="emby-input" type="number" id="txtConsumetMaxEpisodesPerSeries" min="0" max="5000" class="emby-input" /><div class="fieldDescription">Optional hard cap per series; when &gt; 0 only the newest N episodes are synced.</div></div>
                         </div>
@@ -761,7 +764,10 @@
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterMaxItems">Max Highlight Cards per Section</label><input id="txtNewsletterMaxItems" type="number" is="emby-input" min="1" max="50" /></div>
                         <div class="checkboxContainer"><label><input id="chkNewsletterExcludeAnime" type="checkbox" is="emby-checkbox" /><span>Exclude Anime Content</span></label></div>
                         <div class="checkboxContainer"><label><input id="chkNewsletterExcludeYouTube" type="checkbox" is="emby-checkbox" /><span>Exclude YouTube Content</span></label></div>
+                        <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterIncludedLibraries">Included Libraries (comma-separated, empty = all non-excluded)</label><input id="txtNewsletterIncludedLibraries" type="text" is="emby-input" placeholder="e.g. Filme,Serien,Filme (Emby)" /></div>
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterExcludedLibraries">Excluded Libraries (comma-separated)</label><input id="txtNewsletterExcludedLibraries" type="text" is="emby-input" placeholder="YouTube,TV-Mediathek,Mediathek,Bücher und Mangas" /></div>
+                        <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterIncludedSources">Included Sources (comma-separated, empty = all)</label><input id="txtNewsletterIncludedSources" type="text" is="emby-input" placeholder="e.g. Local,Emby,Blessed Media,VoidMedia,Silo" /></div>
+                        <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterExcludedSources">Excluded Sources (comma-separated)</label><input id="txtNewsletterExcludedSources" type="text" is="emby-input" placeholder="e.g. AnimeKai,Dexter" /></div>
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterExcludedPaths">Excluded Path Substrings (comma-separated)</label><input id="txtNewsletterExcludedPaths" type="text" is="emby-input" /></div>
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterExcludedGenres">Excluded Genres / Tags (comma-separated)</label><input id="txtNewsletterExcludedGenres" type="text" is="emby-input" placeholder="Anime" /></div>
                         <h3>SMTP Settings</h3>
@@ -1217,6 +1223,9 @@
                     page.querySelector("#txtConsumetTrendingGraceDays").value = config.ConsumetTrendingGraceDays !== undefined ? config.ConsumetTrendingGraceDays : 7;
                     page.querySelector("#txtConsumetMaxTrendingEpisodes").value = config.ConsumetMaxTrendingEpisodes !== undefined ? config.ConsumetMaxTrendingEpisodes : 150;
                     page.querySelector("#txtConsumetMinYear").value = config.ConsumetMinYear !== undefined ? config.ConsumetMinYear : 2012;
+                    if (page.querySelector("#chkEnableAnimeKaiGlobalGapFill")) page.querySelector("#chkEnableAnimeKaiGlobalGapFill").checked = config.EnableAnimeKaiGlobalGapFill !== false;
+                    if (page.querySelector("#chkEnableAnimeKaiSpecialsFill")) page.querySelector("#chkEnableAnimeKaiSpecialsFill").checked = config.EnableAnimeKaiSpecialsFill !== false;
+                    if (page.querySelector("#chkEnableAnimeKaiEnDubSupplement")) page.querySelector("#chkEnableAnimeKaiEnDubSupplement").checked = config.EnableAnimeKaiEnDubSupplement !== false;
                     page.querySelector("#txtConsumetExcludedShows").value = config.ConsumetExcludedShows || "";
                     page.querySelector("#txtConsumetMaxEpisodesPerSeries").value = config.ConsumetMaxEpisodesPerSeries !== undefined ? config.ConsumetMaxEpisodesPerSeries : 0;
 
@@ -1353,7 +1362,10 @@
                     page.querySelector("#txtNewsletterMaxItems").value = config.NewsletterMaxDisplayedItems || 12;
                     page.querySelector("#chkNewsletterExcludeAnime").checked = config.NewsletterExcludeAnime !== false;
                     page.querySelector("#chkNewsletterExcludeYouTube").checked = config.NewsletterExcludeYouTube !== false;
+                    if (page.querySelector("#txtNewsletterIncludedLibraries")) page.querySelector("#txtNewsletterIncludedLibraries").value = config.NewsletterIncludedLibraries || "";
                     page.querySelector("#txtNewsletterExcludedLibraries").value = config.NewsletterExcludedLibraries || "YouTube,TV-Mediathek,Mediathek,Bücher und Mangas";
+                    if (page.querySelector("#txtNewsletterIncludedSources")) page.querySelector("#txtNewsletterIncludedSources").value = config.NewsletterIncludedSources || "";
+                    if (page.querySelector("#txtNewsletterExcludedSources")) page.querySelector("#txtNewsletterExcludedSources").value = config.NewsletterExcludedSources || "";
                     page.querySelector("#txtNewsletterExcludedPaths").value = config.NewsletterExcludedPaths || "";
                     page.querySelector("#txtNewsletterExcludedGenres").value = config.NewsletterExcludedGenres || "Anime";
                     page.querySelector("#txtNewsletterSmtpHost").value = config.NewsletterSmtpHost || "mail-relay";
@@ -1435,6 +1447,9 @@
                     renderMiscSubs(page);
 
                     Dashboard.hideLoadingMsg();
+                }).catch(function (err) {
+                    Dashboard.hideLoadingMsg();
+                    console.error("Failed to load StreamHub config", err);
                 });
 
                 // Status query
@@ -1583,6 +1598,9 @@
                         config.ConsumetPreferredAudio = page.querySelector("#selectConsumetPreferredAudio").value || "sub";
                         config.ConsumetEnableSubtitlesByDefault = page.querySelector("#chkConsumetDefaultSubtitles").checked;
                         config.ConsumetSubscribedShows = page.querySelector("#txtConsumetAnimeSlugs").value.trim();
+                        if (page.querySelector("#chkEnableAnimeKaiGlobalGapFill")) config.EnableAnimeKaiGlobalGapFill = page.querySelector("#chkEnableAnimeKaiGlobalGapFill").checked;
+                        if (page.querySelector("#chkEnableAnimeKaiSpecialsFill")) config.EnableAnimeKaiSpecialsFill = page.querySelector("#chkEnableAnimeKaiSpecialsFill").checked;
+                        if (page.querySelector("#chkEnableAnimeKaiEnDubSupplement")) config.EnableAnimeKaiEnDubSupplement = page.querySelector("#chkEnableAnimeKaiEnDubSupplement").checked;
                         config.EnableConsumetTrending = page.querySelector("#chkEnableConsumetTrending").checked;
                         config.ConsumetTrendingFeed = page.querySelector("#selectConsumetTrendingFeed").value || "top-airing";
                         config.ConsumetTrendingLimit = parseInt(page.querySelector("#txtConsumetTrendingLimit").value, 10) || 10;
@@ -1729,7 +1747,10 @@
                         config.NewsletterMaxDisplayedItems = parseInt(page.querySelector("#txtNewsletterMaxItems").value, 10) || 12;
                         config.NewsletterExcludeAnime = page.querySelector("#chkNewsletterExcludeAnime").checked;
                         config.NewsletterExcludeYouTube = page.querySelector("#chkNewsletterExcludeYouTube").checked;
+                        if (page.querySelector("#txtNewsletterIncludedLibraries")) config.NewsletterIncludedLibraries = page.querySelector("#txtNewsletterIncludedLibraries").value.trim();
                         config.NewsletterExcludedLibraries = page.querySelector("#txtNewsletterExcludedLibraries").value.trim();
+                        if (page.querySelector("#txtNewsletterIncludedSources")) config.NewsletterIncludedSources = page.querySelector("#txtNewsletterIncludedSources").value.trim();
+                        if (page.querySelector("#txtNewsletterExcludedSources")) config.NewsletterExcludedSources = page.querySelector("#txtNewsletterExcludedSources").value.trim();
                         config.NewsletterExcludedPaths = page.querySelector("#txtNewsletterExcludedPaths").value.trim();
                         config.NewsletterExcludedGenres = page.querySelector("#txtNewsletterExcludedGenres").value.trim();
                         config.NewsletterSmtpHost = page.querySelector("#txtNewsletterSmtpHost").value.trim() || "mail-relay";
