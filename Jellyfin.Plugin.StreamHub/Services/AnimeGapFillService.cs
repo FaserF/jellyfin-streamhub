@@ -31,7 +31,7 @@ public sealed class AnimeGapFillService
     public const string EnDubTag = "[AnimeKai-EN-Dub]";
 
     private static readonly Regex SeasonEpRegex = new(@"S(\d{1,3})E(\d{1,4})", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex AudioLangRegex = new(@"<language>\s*(eng|en)\s*</language>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex AudioLangRegex = new(@"<language>\s*(eng|en|deu|ger|de)\s*</language>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts", ".webm", ".wmv", ".strm"
@@ -342,7 +342,7 @@ public sealed class AnimeGapFillService
         foreach (var group in existing.Keys.Where(k => k.Season > 0).GroupBy(k => k.Season))
         {
             var nums = group.Select(k => k.Episode).OrderBy(n => n).ToList();
-            if (nums[0] > 1 || nums.Count < nums[^1])
+            if (nums[0] > 1 || nums.Count < nums[^1] || (group.Key == 1 && nums.Count < 12))
             {
                 return true;
             }

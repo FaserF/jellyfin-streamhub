@@ -397,6 +397,18 @@ internal static class NewsletterHtmlBuilder
         return string.Join(" · ", counts);
     }
 
+    private static string ResolveSourceBadgeColor(string? source)
+    {
+        var s = (source ?? string.Empty).Trim();
+        if (s.Contains("Emby", StringComparison.OrdinalIgnoreCase)) return "#059669";
+        if (s.Contains("Blessed", StringComparison.OrdinalIgnoreCase)) return "#7c3aed";
+        if (s.Contains("Void", StringComparison.OrdinalIgnoreCase)) return "#4f46e5";
+        if (s.Contains("Silo", StringComparison.OrdinalIgnoreCase)) return "#d97706";
+        if (s.Contains("Dexter", StringComparison.OrdinalIgnoreCase)) return "#e11d48";
+        if (s.Contains("AnimeKai", StringComparison.OrdinalIgnoreCase)) return "#db2777";
+        return "#00a4dc";
+    }
+
     private static void AppendSection(StringBuilder sb, string heading, IReadOnlyList<NewsletterEntry> items, int remainingCount, bool showSourceBadge, bool isDe)
     {
         sb.Append($"""
@@ -407,7 +419,7 @@ internal static class NewsletterHtmlBuilder
         {
             var yearLabel = item.SubtitleDetail ?? (item.ProductionYear is > 1900 ? item.ProductionYear.Value.ToString(CultureInfo.InvariantCulture) : "k. A.");
             var addedDe = item.AddedUtc.ToLocalTime().ToString("dd.MM.yyyy", GermanCulture);
-            var badgeBg = item.Source.Contains("Emby", StringComparison.OrdinalIgnoreCase) ? "#059669" : "#00a4dc";
+            var badgeBg = ResolveSourceBadgeColor(item.Source);
             var extUrl = !string.IsNullOrWhiteSpace(item.ExternalInfoUrl) ? WebUtility.HtmlEncode(item.ExternalInfoUrl) : null;
             var yearBadgeInner = $"<span style=\"background:#334155;color:#e2e8f0;padding:2px 7px;border-radius:4px;font-size:11px;\">{WebUtility.HtmlEncode(yearLabel)}</span>";
             var yearHtml = extUrl != null
