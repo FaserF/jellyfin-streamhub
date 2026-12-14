@@ -786,6 +786,11 @@
                         <div class="selectContainer"><label class="selectLabel" for="selectNewsletterLanguage">Newsletter Language</label><select is="emby-select" id="selectNewsletterLanguage" class="emby-select-withcolor emby-select"><option value="en">English (Default)</option><option value="de">Deutsch</option></select></div>
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterExcludedTitles">Excluded Titles (CSV, case-insensitive substring)</label><input id="txtNewsletterExcludedTitles" type="text" is="emby-input" placeholder="Title 1, Title 2" /></div>
                         <div class="selectContainer"><label class="selectLabel" for="selectNewsletterHighlightSortMode">Highlight Sorting &amp; Weighting</label><select is="emby-select" id="selectNewsletterHighlightSortMode" class="emby-select-withcolor emby-select"><option value="rating_newest">Best Rated + Newest (Default)</option><option value="newest">Newest First</option><option value="rating">Highest Rated First</option><option value="title">Alphabetical (Title)</option></select></div>
+                        <div class="checkboxContainer checkboxContainer-withDescription"><label class="emby-checkbox-label"><input id="chkNewsletterEnableAiPersonalization" type="checkbox" is="emby-checkbox" /><span>Enable AI-Personalized Newsletter Ranking &amp; Match % (0–100%)</span></label><div class="fieldDescription">Optional: Uses the connected AI (OmniRoute) + each recipient's Jellyfin watch history, play counts &amp; favorite genres (matched via Seerr email) to add a 0–100% match badge per item.</div></div>
+                        <div class="checkboxContainer checkboxContainer-withDescription"><label class="emby-checkbox-label"><input id="chkNewsletterAiSortByMatch" type="checkbox" is="emby-checkbox" /><span>Sort Newsletter Items by AI Match % (Highest First)</span></label><div class="fieldDescription">When enabled, reorders highlights per recipient by their personal AI match score instead of the global sort mode.</div></div>
+                        <div class="checkboxContainer checkboxContainer-withDescription"><label class="emby-checkbox-label"><input id="chkNewsletterAutoFetchSeerrRecipients" type="checkbox" is="emby-checkbox" /><span>Auto-Include Seerr User Emails as Recipients</span></label><div class="fieldDescription">Fetches user emails and Jellyfin user links automatically from Seerr (/api/v1/user).</div></div>
+                        <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterAiModel">Newsletter AI Model Override (optional, e.g. fast/lightweight model)</label><input id="txtNewsletterAiModel" type="text" is="emby-input" placeholder="Leave empty to use default OmniRoute model" /></div>
+                        <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterAiMaxCandidates">Max AI Candidates per Recipient (6–40, saves tokens)</label><input id="txtNewsletterAiMaxCandidates" type="number" min="6" max="40" is="emby-input" placeholder="24" /></div>
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterEmailSubject">Email Subject Template</label><input id="txtNewsletterEmailSubject" type="text" is="emby-input" placeholder="{{Title}} · {{PeriodEnd}}" /></div>
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterEmailSubtitle">Email Subtitle Template</label><input id="txtNewsletterEmailSubtitle" type="text" is="emby-input" placeholder="New additions from {{PeriodStart}} to {{PeriodEnd}}" /></div>
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterCtaLabel">CTA Button Label</label><input id="txtNewsletterCtaLabel" type="text" is="emby-input" placeholder="Discover now" /></div>
@@ -1387,6 +1392,11 @@
                     page.querySelector("#txtNewsletterSeerrUrl").value = config.NewsletterSeerrUrl || "";
                     page.querySelector("#txtNewsletterEmailFooterText").value = config.NewsletterEmailFooterText || "Automated Media Newsletter";
                     page.querySelector("#txtNewsletterCustomHtmlTemplate").value = config.NewsletterCustomHtmlTemplate || "";
+                    page.querySelector("#chkNewsletterEnableAiPersonalization").checked = config.NewsletterEnableAiPersonalization === true;
+                    page.querySelector("#chkNewsletterAiSortByMatch").checked = config.NewsletterAiSortByMatch !== false;
+                    page.querySelector("#chkNewsletterAutoFetchSeerrRecipients").checked = config.NewsletterAutoFetchSeerrRecipients === true;
+                    page.querySelector("#txtNewsletterAiModel").value = config.NewsletterAiModel || "";
+                    page.querySelector("#txtNewsletterAiMaxCandidates").value = config.NewsletterAiMaxCandidates || 24;
 
                     toggleSection("chkEnableRezero", "sectionRezeroSettings");
                     toggleSection("chkEnableOnePace", "sectionOnePaceSettings");
@@ -1772,6 +1782,11 @@
                         config.NewsletterSeerrUrl = page.querySelector("#txtNewsletterSeerrUrl").value.trim();
                         config.NewsletterEmailFooterText = page.querySelector("#txtNewsletterEmailFooterText").value.trim() || "Automated Media Newsletter";
                         config.NewsletterCustomHtmlTemplate = page.querySelector("#txtNewsletterCustomHtmlTemplate").value;
+                        config.NewsletterEnableAiPersonalization = page.querySelector("#chkNewsletterEnableAiPersonalization").checked;
+                        config.NewsletterAiSortByMatch = page.querySelector("#chkNewsletterAiSortByMatch").checked;
+                        config.NewsletterAutoFetchSeerrRecipients = page.querySelector("#chkNewsletterAutoFetchSeerrRecipients").checked;
+                        config.NewsletterAiModel = page.querySelector("#txtNewsletterAiModel").value.trim();
+                        config.NewsletterAiMaxCandidates = parseInt(page.querySelector("#txtNewsletterAiMaxCandidates").value, 10) || 24;
 
                         config.Mediathek = config.Mediathek || {};
                         config.Mediathek.EnableMediathek = page.querySelector("#chkEnableMediathek").checked;

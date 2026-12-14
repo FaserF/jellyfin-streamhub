@@ -178,4 +178,33 @@ public partial class PluginConfiguration
     /// Gets or sets comma-separated source labels excluded from the newsletter (e.g. "AnimeKai,Dexter").
     /// </summary>
     public string NewsletterExcludedSources { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether to personalize each recipient's newsletter using the connected AI (OmniRoute)
+    /// based on their Jellyfin watch history, play counts, and favorite genres, adding a 0-100% AI match score per item.
+    /// </summary>
+    public bool NewsletterEnableAiPersonalization { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether AI-personalized newsletters should sort items by AI match score descending.
+    /// When false, keeps <see cref="NewsletterHighlightSortMode"/> ordering while still showing AI match badges.
+    /// </summary>
+    public bool NewsletterAiSortByMatch { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets an optional lightweight/fast model name override for newsletter AI scoring
+    /// (empty = uses <see cref="OmniRouteModel"/>).
+    /// </summary>
+    public string NewsletterAiModel { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets the maximum total number of candidate items (movies + series) sent to the AI per recipient
+    /// to strictly bound token usage (clamped to 6..40, default 24).
+    /// </summary>
+    public int NewsletterAiMaxCandidates { get; set; } = 24;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether to automatically include Seerr / Jellyseerr user email addresses as newsletter recipients.
+    /// </summary>
+    public bool NewsletterAutoFetchSeerrRecipients { get; set; }
 }

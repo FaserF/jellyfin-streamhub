@@ -39,7 +39,10 @@ public class OmniRouteChatClient
         PluginConfiguration config,
         string systemPrompt,
         string userPrompt,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? modelOverride = null,
+        int? maxTokensOverride = null,
+        double? temperatureOverride = null)
     {
         var baseUrl = string.IsNullOrWhiteSpace(config.OmniRouteBaseUrl)
             ? "http://omniroute:20128/v1"
@@ -49,9 +52,12 @@ public class OmniRouteChatClient
             ? baseUrl
             : $"{baseUrl}/chat/completions";
 
-        var model = string.IsNullOrWhiteSpace(config.OmniRouteModel)
-            ? "chat-cascade"
-            : config.OmniRouteModel.Trim();
+        var model = !string.IsNullOrWhiteSpace(modelOverride)
+            ? modelOverride.Trim()
+            : (string.IsNullOrWhiteSpace(config.OmniRouteModel) ? "chat-cascade" : config.OmniRouteModel.Trim());
+
+        var maxTokens = maxTokensOverride is > 0 ? maxTokensOverride.Value : DefaultMaxTokens;
+        var temperature = temperatureOverride ?? 0.7;
 
         var cacheKey = $"{endpoint}|{model}";
         var useMaxCompletionTokens = UseMaxCompletionTokensCache.GetValueOrDefault(cacheKey, false);
@@ -62,7 +68,7 @@ public class OmniRouteChatClient
 
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            var payload = BuildPayload(model, systemPrompt, userPrompt, useMaxCompletionTokens);
+            var payload = BuildPayload(model, systemPrompt, userPrompt, useMaxCompletionTokens, maxTokens, temperature);
             using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
             if (!string.IsNullOrWhiteSpace(apiKey))
             {
@@ -101,7 +107,7 @@ public class OmniRouteChatClient
         throw new InvalidOperationException("OmniRoute chat completion failed after retry.");
     }
 
-    private static string BuildPayload(string model, string systemPrompt, string userPrompt, bool useMaxCompletionTokens)
+    private static string BuildPayload(string model, string systemPrompt, string userPrompt, bool useMaxCompletionTokens, int maxTokens, double temperature)
     {
         var messages = new object[]
         {
@@ -115,8 +121,8 @@ public class OmniRouteChatClient
             {
                 model,
                 messages,
-                max_completion_tokens = DefaultMaxTokens,
-                temperature = 0.7
+                max_completion_tokens = maxTokens,
+                temperature
             });
         }
 
@@ -124,8 +130,8 @@ public class OmniRouteChatClient
         {
             model,
             messages,
-            max_tokens = DefaultMaxTokens,
-            temperature = 0.7
+            max_tokens = maxTokens,
+            temperature
         });
     }
 

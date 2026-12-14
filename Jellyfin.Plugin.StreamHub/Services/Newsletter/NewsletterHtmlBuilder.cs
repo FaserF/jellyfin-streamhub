@@ -19,7 +19,10 @@ internal sealed record NewsletterEntry(
     string? PosterUrl,
     string? MediaUrl,
     string? CollectionName = null,
-    string? SubtitleDetail = null);
+    string? SubtitleDetail = null,
+    string? ExternalInfoUrl = null,
+    IReadOnlyList<string>? Genres = null,
+    int? AiMatchPercent = null);
 
 internal static class NewsletterHtmlBuilder
 {
@@ -60,8 +63,9 @@ internal static class NewsletterHtmlBuilder
 
         var groupedMovies = GroupMovieFranchises(movies);
         var sortMode = config?.NewsletterHighlightSortMode ?? "rating_newest";
-        var movieHighlights = SelectHighlights(groupedMovies, maxItems, sortMode);
-        var seriesHighlights = SelectHighlights(series, maxItems, sortMode);
+        var sortByAiMatch = config?.NewsletterEnableAiPersonalization == true && config.NewsletterAiSortByMatch;
+        var movieHighlights = SelectHighlights(groupedMovies, maxItems, sortMode, sortByAiMatch);
+        var seriesHighlights = SelectHighlights(series, maxItems, sortMode, sortByAiMatch);
 
         var remainingMovies = Math.Max(0, groupedMovies.Count - movieHighlights.Count);
         var remainingSeries = Math.Max(0, series.Count - seriesHighlights.Count);
@@ -346,14 +350,27 @@ internal static class NewsletterHtmlBuilder
                 best.PosterUrl,
                 best.MediaUrl,
                 key,
-                yearRange));
+                yearRange,
+                best.ExternalInfoUrl,
+                best.Genres,
+                ordered.Max(x => x.AiMatchPercent)));
         }
 
         return result;
     }
 
-    internal static IReadOnlyList<NewsletterEntry> SelectHighlights(IReadOnlyList<NewsletterEntry> items, int maxItems, string sortMode = "rating_newest")
+    internal static IReadOnlyList<NewsletterEntry> SelectHighlights(IReadOnlyList<NewsletterEntry> items, int maxItems, string sortMode = "rating_newest", bool sortByAiMatch = false)
     {
+        if (sortByAiMatch && items.Any(x => x.AiMatchPercent.HasValue))
+        {
+            return items
+                .OrderByDescending(x => x.AiMatchPercent ?? -1)
+                .ThenByDescending(x => x.Rating ?? 0)
+                .ThenByDescending(x => x.AddedUtc)
+                .Take(maxItems)
+                .ToList();
+        }
+
         IEnumerable<NewsletterEntry> ordered = sortMode.ToLowerInvariant() switch
         {
             "newest" => items.OrderByDescending(x => x.AddedUtc).ThenByDescending(x => x.ProductionYear ?? 0),
@@ -391,9 +408,27 @@ internal static class NewsletterHtmlBuilder
             var yearLabel = item.SubtitleDetail ?? (item.ProductionYear is > 1900 ? item.ProductionYear.Value.ToString(CultureInfo.InvariantCulture) : "k. A.");
             var addedDe = item.AddedUtc.ToLocalTime().ToString("dd.MM.yyyy", GermanCulture);
             var badgeBg = item.Source.Contains("Emby", StringComparison.OrdinalIgnoreCase) ? "#059669" : "#00a4dc";
-            var ratingHtml = item.Rating is > 0
-                ? $"<span style=\"background:#334155;color:#fbbf24;padding:2px 6px;border-radius:4px;font-size:11px;margin-left:6px;\">★ {item.Rating.Value.ToString("0.0", GermanCulture)}</span>"
-                : string.Empty;
+            var extUrl = !string.IsNullOrWhiteSpace(item.ExternalInfoUrl) ? WebUtility.HtmlEncode(item.ExternalInfoUrl) : null;
+            var yearBadgeInner = $"<span style=\"background:#334155;color:#e2e8f0;padding:2px 7px;border-radius:4px;font-size:11px;\">{WebUtility.HtmlEncode(yearLabel)}</span>";
+            var yearHtml = extUrl != null
+                ? $"<a href=\"{extUrl}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"text-decoration:none;\">{yearBadgeInner}</a>"
+                : yearBadgeInner;
+            var ratingHtml = string.Empty;
+            if (item.Rating is > 0)
+            {
+                var ratingBadgeInner = $"<span style=\"background:#334155;color:#fbbf24;padding:2px 6px;border-radius:4px;font-size:11px;margin-left:6px;\">★ {item.Rating.Value.ToString("0.0", GermanCulture)}</span>";
+                ratingHtml = extUrl != null
+                    ? $"<a href=\"{extUrl}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"text-decoration:none;\">{ratingBadgeInner}</a>"
+                    : ratingBadgeInner;
+            }
+            var aiMatchHtml = string.Empty;
+            if (item.AiMatchPercent.HasValue)
+            {
+                var pct = Math.Clamp(item.AiMatchPercent.Value, 0, 100);
+                var matchBg = pct >= 85 ? "#059669" : pct >= 65 ? "#0284c7" : pct >= 45 ? "#d97706" : "#475569";
+                var matchText = isDe ? $"{pct}% Match" : $"{pct}% Match";
+                aiMatchHtml = $"<span style=\"background:{matchBg};color:#ffffff;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:bold;margin-left:6px;\">🎯 {matchText}</span>";
+            }
             var overview = string.IsNullOrWhiteSpace(item.Overview)
                 ? (isDe ? "Keine Beschreibung verfügbar." : "No description available.")
                 : (item.Overview.Length > 200 ? item.Overview[..197] + "..." : item.Overview);
@@ -408,8 +443,9 @@ internal static class NewsletterHtmlBuilder
       {posterCell}
       <td valign="top" style="padding:12px 14px;">
         <div style="margin-bottom:6px;">
-          {(showSourceBadge ? $"<span style=\"background:{badgeBg};color:#ffffff;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:bold;margin-right:6px;\">{WebUtility.HtmlEncode(item.Source)}</span>" : string.Empty)}<span style="background:#334155;color:#e2e8f0;padding:2px 7px;border-radius:4px;font-size:11px;">{WebUtility.HtmlEncode(yearLabel)}</span>
+          {(showSourceBadge ? $"<span style=\"background:{badgeBg};color:#ffffff;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:bold;margin-right:6px;\">{WebUtility.HtmlEncode(item.Source)}</span>" : string.Empty)}{yearHtml}
           {ratingHtml}
+          {aiMatchHtml}
         </div>
         <div style="font-size:16px;font-weight:bold;margin-bottom:4px;">
           <a href="{link}" class="jf-title" style="color:#0f172a;text-decoration:none;">{WebUtility.HtmlEncode(item.Title)}</a>

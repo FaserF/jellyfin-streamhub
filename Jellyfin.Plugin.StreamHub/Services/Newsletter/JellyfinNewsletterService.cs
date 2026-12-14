@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Providers;
+using Jellyfin.Plugin.StreamHub.Services.Recommendations;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
@@ -30,6 +31,8 @@ public sealed class JellyfinNewsletterService
     private readonly ILibraryManager _libraryManager;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<JellyfinNewsletterService> _logger;
+    private readonly NewsletterAiPersonalizer _aiPersonalizer;
+    private readonly IUserManager? _userManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="JellyfinNewsletterService"/> class.
@@ -37,25 +40,48 @@ public sealed class JellyfinNewsletterService
     public JellyfinNewsletterService(
         ILibraryManager libraryManager,
         IHttpClientFactory httpClientFactory,
-        ILogger<JellyfinNewsletterService> logger)
+        ILogger<JellyfinNewsletterService> logger,
+        IUserManager? userManager = null,
+        IUserDataManager? userDataManager = null,
+        UserTasteProfileService? tasteService = null,
+        OmniRouteChatClient? chatClient = null)
     {
         _libraryManager = libraryManager;
         _httpClientFactory = httpClientFactory;
         _logger = logger;
+        _userManager = userManager;
+        _aiPersonalizer = new NewsletterAiPersonalizer(
+            libraryManager,
+            userManager,
+            userDataManager,
+            tasteService,
+            chatClient,
+            httpClientFactory,
+            logger);
     }
 
     /// <summary>
     /// Collects newly added movies/series and builds the newsletter preview without sending.
     /// </summary>
-    public Task<(string Subject, string Html, int MovieCount, int SeriesCount, DateTime PeriodStartUtc, DateTime PeriodEndUtc)> PreviewNewsletterAsync(
+    public async Task<(string Subject, string Html, int MovieCount, int SeriesCount, DateTime PeriodStartUtc, DateTime PeriodEndUtc)> PreviewNewsletterAsync(
         PluginConfiguration config,
         int? observedDaysOverride = null,
         DateTime? sinceUtcOverride = null,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var (cutoffUtc, nowUtc, movies, series, subject, html) = PrepareNewsletter(config, observedDaysOverride, sinceUtcOverride);
-        return Task.FromResult((subject, html, movies.Count, series.Count, cutoffUtc, nowUtc));
+        var (cutoffUtc, nowUtc, movies, series, subject, html, jfUrl) = PrepareNewsletter(config, observedDaysOverride, sinceUtcOverride);
+        if (config.NewsletterEnableAiPersonalization && (movies.Count > 0 || series.Count > 0))
+        {
+            var previewUser = _userManager?.GetUsers().FirstOrDefault();
+            if (previewUser != null)
+            {
+                var (pMovies, pSeries) = await _aiPersonalizer.PersonalizeAsync(previewUser, movies, series, config, cancellationToken).ConfigureAwait(false);
+                html = NewsletterHtmlBuilder.BuildHtml(pMovies, pSeries, cutoffUtc, nowUtc, jfUrl, config.NewsletterMaxDisplayedItems, config);
+            }
+        }
+
+        return (subject, html, movies.Count, series.Count, cutoffUtc, nowUtc);
     }
 
     /// <summary>
@@ -71,32 +97,70 @@ public sealed class JellyfinNewsletterService
     {
         _logger.LogInformation("Newsletter run started (recipientOverride={Recipient}, daysOverride={Days}, sinceOverride={Since:O}).",
             recipientOverride ?? "(configured)", observedDaysOverride, sinceUtcOverride);
-        var (_, nowUtc, movies, series, subject, html) = PrepareNewsletter(config, observedDaysOverride, sinceUtcOverride);
+        var (cutoffUtc, nowUtc, movies, series, subject, html, jfUrl) = PrepareNewsletter(config, observedDaysOverride, sinceUtcOverride);
         if (movies.Count == 0 && series.Count == 0)
         {
             return (false, 0, 0, "No new non-excluded movies or series found in the observed period.");
         }
 
+        Dictionary<string, SeerrRecipientInfo>? seerrMap = null;
+        if (config.NewsletterEnableAiPersonalization || config.NewsletterAutoFetchSeerrRecipients)
+        {
+            seerrMap = await _aiPersonalizer.FetchSeerrUserMapAsync(config, cancellationToken).ConfigureAwait(false);
+        }
+
         var recipients = !string.IsNullOrWhiteSpace(recipientOverride)
             ? SplitCsv(recipientOverride)
             : SplitCsv(config.NewsletterRecipients);
+        if (string.IsNullOrWhiteSpace(recipientOverride) && config.NewsletterAutoFetchSeerrRecipients && seerrMap != null)
+        {
+            var merged = new HashSet<string>(recipients, StringComparer.OrdinalIgnoreCase);
+            foreach (var email in seerrMap.Keys)
+            {
+                merged.Add(email);
+            }
+
+            recipients = merged.ToList();
+        }
+
         if (recipients.Count == 0)
         {
             return (false, movies.Count, series.Count, "No newsletter recipients configured.");
         }
 
-        await SendEmailAsync(config, recipients, subject, html, cancellationToken).ConfigureAwait(false);
+        if (config.NewsletterEnableAiPersonalization)
+        {
+            var effectiveMap = seerrMap ?? new Dictionary<string, SeerrRecipientInfo>(StringComparer.OrdinalIgnoreCase);
+            foreach (var recipient in recipients)
+            {
+                var jfUser = _aiPersonalizer.ResolveJellyfinUser(recipient, effectiveMap);
+                var recipientHtml = html;
+                if (jfUser != null)
+                {
+                    var (pMovies, pSeries) = await _aiPersonalizer.PersonalizeAsync(jfUser, movies, series, config, cancellationToken).ConfigureAwait(false);
+                    recipientHtml = NewsletterHtmlBuilder.BuildHtml(pMovies, pSeries, cutoffUtc, nowUtc, jfUrl, config.NewsletterMaxDisplayedItems, config);
+                }
+
+                await SendEmailAsync(config, new[] { recipient }, subject, recipientHtml, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        else
+        {
+            await SendEmailAsync(config, recipients, subject, html, cancellationToken).ConfigureAwait(false);
+        }
+
         if (updateLastSent && string.IsNullOrWhiteSpace(recipientOverride) && Plugin.Instance != null)
         {
             Plugin.Instance.Configuration.NewsletterLastSentUtc = nowUtc;
             Plugin.Instance.SaveConfiguration();
         }
 
-        _logger.LogInformation("Newsletter sent to {Count} recipient(s): {Movies} movies, {Series} series.", recipients.Count, movies.Count, series.Count);
+        _logger.LogInformation("Newsletter sent to {Count} recipient(s): {Movies} movies, {Series} series (AI personalized={Ai}).",
+            recipients.Count, movies.Count, series.Count, config.NewsletterEnableAiPersonalization);
         return (true, movies.Count, series.Count, $"Newsletter sent to {string.Join(", ", recipients)} ({movies.Count} movies, {series.Count} series).");
     }
 
-    private (DateTime CutoffUtc, DateTime NowUtc, List<NewsletterEntry> Movies, List<NewsletterEntry> Series, string Subject, string Html) PrepareNewsletter(
+    private (DateTime CutoffUtc, DateTime NowUtc, List<NewsletterEntry> Movies, List<NewsletterEntry> Series, string Subject, string Html, string? JellyfinUrl) PrepareNewsletter(
         PluginConfiguration config,
         int? observedDaysOverride,
         DateTime? sinceUtcOverride)
@@ -129,7 +193,7 @@ public sealed class JellyfinNewsletterService
         var sJf = series.Count(s => string.Equals(s.Source, "Jellyfin", StringComparison.OrdinalIgnoreCase));
         var sEm = series.Count(s => string.Equals(s.Source, "Emby", StringComparison.OrdinalIgnoreCase));
         var subject = NewsletterHtmlBuilder.BuildSubject(config, movies.Count, series.Count, mJf, mEm, sJf, sEm, cutoffUtc, nowUtc);
-        return (cutoffUtc, nowUtc, movies, series, subject, html);
+        return (cutoffUtc, nowUtc, movies, series, subject, html, jfUrl);
     }
 
     private List<NewsletterEntry> CollectMovies(
@@ -170,10 +234,47 @@ public sealed class JellyfinNewsletterService
                 movie.Overview ?? string.Empty,
                 BuildPosterUrl(jfUrl, movie.Id),
                 BuildItemUrl(jfUrl, movie.Id),
-                movie.CollectionName));
+                movie.CollectionName,
+                null,
+                BuildExternalInfoUrl(movie, isMovie: true),
+                movie.Genres));
         }
 
         return result;
+    }
+
+    internal static string? BuildExternalInfoUrl(BaseItem item, bool isMovie)
+    {
+        if (item.ProviderIds != null)
+        {
+            if (item.ProviderIds.TryGetValue("Imdb", out var imdbId) && !string.IsNullOrWhiteSpace(imdbId))
+            {
+                var cleanImdb = imdbId.Trim();
+                if (!cleanImdb.StartsWith("tt", StringComparison.OrdinalIgnoreCase))
+                {
+                    cleanImdb = "tt" + cleanImdb;
+                }
+
+                return $"https://www.imdb.com/title/{Uri.EscapeDataString(cleanImdb)}/";
+            }
+
+            if (item.ProviderIds.TryGetValue("Tmdb", out var tmdbId) && !string.IsNullOrWhiteSpace(tmdbId))
+            {
+                return $"https://www.themoviedb.org/{(isMovie ? "movie" : "tv")}/{Uri.EscapeDataString(tmdbId.Trim())}";
+            }
+
+            if (!isMovie && item.ProviderIds.TryGetValue("Tvdb", out var tvdbId) && !string.IsNullOrWhiteSpace(tvdbId))
+            {
+                return $"https://thetvdb.com/dereferrer/series/{Uri.EscapeDataString(tvdbId.Trim())}";
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.Name))
+        {
+            return $"https://www.themoviedb.org/search?query={Uri.EscapeDataString(item.Name.Trim())}";
+        }
+
+        return null;
     }
 
     private List<NewsletterEntry> CollectSeries(
@@ -247,7 +348,11 @@ public sealed class JellyfinNewsletterService
                 added,
                 show.Overview ?? string.Empty,
                 BuildPosterUrl(jfUrl, show.Id),
-                BuildItemUrl(jfUrl, show.Id)));
+                BuildItemUrl(jfUrl, show.Id),
+                null,
+                null,
+                BuildExternalInfoUrl(show, isMovie: false),
+                show.Genres));
         }
 
         return result;
