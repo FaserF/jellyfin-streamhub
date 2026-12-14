@@ -17,6 +17,8 @@ public class ConsumetAnimeInfo
     [JsonPropertyName("cover")] public string? Cover { get; set; }
     [JsonPropertyName("genres")] public List<string>? Genres { get; set; }
     [JsonPropertyName("totalEpisodes")] public int TotalEpisodes { get; set; }
+    [JsonPropertyName("hasDub")] public bool? HasDub { get; set; }
+    [JsonPropertyName("subOrDub")] public string? SubOrDub { get; set; }
     [JsonPropertyName("episodes")] public List<ConsumetEpisode>? Episodes { get; set; }
 
     public string GetPrimaryTitle()

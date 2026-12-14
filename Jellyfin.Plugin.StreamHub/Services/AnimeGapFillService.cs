@@ -38,6 +38,7 @@ public sealed class AnimeGapFillService
     };
 
     private static readonly ConcurrentDictionary<string, (DateTime FetchedUtc, ConsumetAnimeInfo? Info)> InfoCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, (DateTime FetchedUtc, bool HasDub)> DubProbeCache = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly ILibraryManager _libraryManager;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -114,6 +115,26 @@ public sealed class AnimeGapFillService
                 }
 
                 var safeSeriesName = SanitizeFileName(series.Name ?? "Anime");
+                bool? seriesHasDub = null;
+                if (config.EnableAnimeKaiEnDubSupplement)
+                {
+                    if (info.HasDub.HasValue)
+                    {
+                        seriesHasDub = info.HasDub.Value;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(info.SubOrDub) &&
+                             (info.SubOrDub.Equals("both", StringComparison.OrdinalIgnoreCase) ||
+                              info.SubOrDub.Equals("dub", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        seriesHasDub = true;
+                    }
+                    else if (DubProbeCache.TryGetValue(info.Id, out var cachedDub) &&
+                             (DateTime.UtcNow - cachedDub.FetchedUtc) < TimeSpan.FromHours(6))
+                    {
+                        seriesHasDub = cachedDub.HasDub;
+                    }
+                }
+
                 foreach (var ep in info.Episodes)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -153,7 +174,7 @@ public sealed class AnimeGapFillService
                             Interlocked.Increment(ref addedFills);
                         }
                     }
-                    else if (config.EnableAnimeKaiEnDubSupplement && !existingInfo.HasEnglishAudio)
+                    else if (config.EnableAnimeKaiEnDubSupplement && !existingInfo.HasEnglishAudio && seriesHasDub != false)
                     {
                         var dubStrmPath = Path.Combine(seasonDir, $"{safeSeriesName} - S{seasonNum:D2}E{epNum:D2} - {epTitle} {EnDubTag}.strm");
                         if (File.Exists(dubStrmPath))
@@ -161,17 +182,25 @@ public sealed class AnimeGapFillService
                             continue;
                         }
 
-                        var watch = await ConsumetMetadataEnricher.FetchWatchMetadataAsync(http, baseStrmUrl, config.ConsumetApiUrl, _logger, cancellationToken).ConfigureAwait(false);
-                        if (!string.IsNullOrWhiteSpace(watch?.DubUrl))
+                        // Probe at most ONCE per series (cached 6h) instead of hitting Consumet for every episode
+                        if (!seriesHasDub.HasValue)
                         {
-                            Directory.CreateDirectory(seasonDir);
-                            var sep = baseStrmUrl.Contains('?', StringComparison.Ordinal) ? "&" : "?";
-                            var dubUrl = $"{baseStrmUrl}{sep}category=dub";
-                            if (await AnimeStorageLinker.WriteIfChangedAsync(dubStrmPath, dubUrl, cancellationToken).ConfigureAwait(false))
+                            var watch = await ConsumetMetadataEnricher.FetchWatchMetadataAsync(http, baseStrmUrl, config.ConsumetApiUrl, _logger, cancellationToken).ConfigureAwait(false);
+                            seriesHasDub = !string.IsNullOrWhiteSpace(watch?.DubUrl);
+                            DubProbeCache[info.Id] = (DateTime.UtcNow, seriesHasDub.Value);
+                            if (!seriesHasDub.Value)
                             {
-                                await WriteEpisodeNfoIfMissingAsync(Path.ChangeExtension(dubStrmPath, ".nfo"), $"{epTitle} (EN Dub)", seasonNum, epNum, ep.Description, cancellationToken).ConfigureAwait(false);
-                                Interlocked.Increment(ref addedDubs);
+                                continue;
                             }
+                        }
+
+                        Directory.CreateDirectory(seasonDir);
+                        var sep = baseStrmUrl.Contains('?', StringComparison.Ordinal) ? "&" : "?";
+                        var dubUrl = $"{baseStrmUrl}{sep}category=dub";
+                        if (await AnimeStorageLinker.WriteIfChangedAsync(dubStrmPath, dubUrl, cancellationToken).ConfigureAwait(false))
+                        {
+                            await WriteEpisodeNfoIfMissingAsync(Path.ChangeExtension(dubStrmPath, ".nfo"), $"{epTitle} (EN Dub)", seasonNum, epNum, ep.Description, cancellationToken).ConfigureAwait(false);
+                            Interlocked.Increment(ref addedDubs);
                         }
                     }
                 }
