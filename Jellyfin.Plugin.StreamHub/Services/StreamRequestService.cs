@@ -262,7 +262,7 @@ public class StreamRequestService
         var client = _httpClientFactory!.CreateClient();
         client.Timeout = TimeSpan.FromSeconds(15);
 
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/v1/request?take=25&filter=pending");
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/v1/request?take=50&filter=unavailable");
         req.Headers.Add("X-Api-Key", config.SeerrApiKey);
         using var resp = await client.SendAsync(req, cancellationToken).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
@@ -281,6 +281,12 @@ public class StreamRequestService
         foreach (var item in results.EnumerateArray())
         {
             if (!item.TryGetProperty("media", out var media))
+            {
+                continue;
+            }
+
+            // Skip items already marked Available (5) in Seerr
+            if (media.TryGetProperty("status", out var statusEl) && statusEl.TryGetInt32(out var mediaStatus) && mediaStatus == 5)
             {
                 continue;
             }

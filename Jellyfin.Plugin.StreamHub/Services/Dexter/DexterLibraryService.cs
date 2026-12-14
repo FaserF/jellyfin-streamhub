@@ -38,6 +38,19 @@ public sealed class DexterLibraryService(
         var folders = libraryManager.GetVirtualFolders() ?? new List<VirtualFolderInfo>();
         var existing = folders.FirstOrDefault(v => string.Equals(v.Name, libraryName, StringComparison.OrdinalIgnoreCase));
 
+        if (config.DexterIntegrateIntoMainLibraries)
+        {
+            if (existing is not null)
+            {
+                await libraryManager.RemoveVirtualFolder(existing.Name, refreshLibrary: false).ConfigureAwait(false);
+                logger.LogInformation("Removed dedicated Dexter library '{Library}' because DexterIntegrateIntoMainLibraries is enabled.", existing.Name);
+            }
+
+            AttachToPrimaryLibraries(folders, moviesRoot, tvRoot);
+            cancellationToken.ThrowIfCancellationRequested();
+            return (moviesRoot, tvRoot);
+        }
+
         if (existing is null)
         {
             var options = new LibraryOptions
@@ -70,11 +83,6 @@ public sealed class DexterLibraryService(
                     logger.LogInformation("Added storage path {Path} to Dexter library '{Library}'", target, existing.Name);
                 }
             }
-        }
-
-        if (config.DexterIntegrateIntoMainLibraries)
-        {
-            AttachToPrimaryLibraries(folders, moviesRoot, tvRoot);
         }
 
         cancellationToken.ThrowIfCancellationRequested();

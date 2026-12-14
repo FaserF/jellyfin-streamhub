@@ -110,4 +110,42 @@ public class DexterSourceTests
         Assert.True(VpnRoutingService.IsLegallyUncertain(config, "dexter", "https://dexter.pw/api/downloads/movie/278"));
         Assert.True(VpnRoutingService.IsLegallyUncertain(config, "dexter", "https://a.111477.xyz/movies/Test/"));
     }
+
+    [Fact]
+    public async Task DexterLibraryService_IntegrateIntoMainLibraries_RemovesDedicatedAndAttachesToPrimary()
+    {
+        var temp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dexter_lib_" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(temp);
+        try
+        {
+            var libMgr = new Moq.Mock<MediaBrowser.Controller.Library.ILibraryManager>();
+            var folders = new System.Collections.Generic.List<MediaBrowser.Model.Entities.VirtualFolderInfo>
+            {
+                new() { Name = "Dexter", Locations = new[] { System.IO.Path.Combine(temp, "movies") } },
+                new() { Name = "Filme", CollectionType = MediaBrowser.Model.Entities.CollectionTypeOptions.movies, Locations = new[] { "/data/movies" } },
+                new() { Name = "Serien", CollectionType = MediaBrowser.Model.Entities.CollectionTypeOptions.tvshows, Locations = new[] { "/data/tv" } }
+            };
+            libMgr.Setup(m => m.GetVirtualFolders()).Returns(folders);
+            libMgr.Setup(m => m.RemoveVirtualFolder("Dexter", false)).Returns(System.Threading.Tasks.Task.CompletedTask);
+
+            var svc = new DexterLibraryService(libMgr.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<DexterLibraryService>.Instance);
+            var cfg = new Jellyfin.Plugin.StreamHub.Features.Streaming.Configuration.StreamingConfiguration
+            {
+                DexterStoragePath = temp,
+                DexterLibraryName = "Dexter",
+                DexterIntegrateIntoMainLibraries = true
+            };
+
+            var (moviesRoot, tvRoot) = await svc.EnsureDedicatedLibraryAsync(cfg, System.Threading.CancellationToken.None);
+
+            libMgr.Verify(m => m.RemoveVirtualFolder("Dexter", false), Moq.Times.Once);
+            libMgr.Verify(m => m.AddVirtualFolder(Moq.It.IsAny<string>(), Moq.It.IsAny<MediaBrowser.Model.Entities.CollectionTypeOptions?>(), Moq.It.IsAny<MediaBrowser.Model.Configuration.LibraryOptions>(), Moq.It.IsAny<bool>()), Moq.Times.Never);
+            libMgr.Verify(m => m.AddMediaPath("Filme", Moq.It.Is<MediaBrowser.Model.Configuration.MediaPathInfo>(p => p.Path == moviesRoot)), Moq.Times.Once);
+            libMgr.Verify(m => m.AddMediaPath("Serien", Moq.It.Is<MediaBrowser.Model.Configuration.MediaPathInfo>(p => p.Path == tvRoot)), Moq.Times.Once);
+        }
+        finally
+        {
+            System.IO.Directory.Delete(temp, recursive: true);
+        }
+    }
 }
