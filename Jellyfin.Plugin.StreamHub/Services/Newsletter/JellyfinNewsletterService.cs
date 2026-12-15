@@ -211,7 +211,10 @@ public sealed class JellyfinNewsletterService
             IncludeItemTypes = new[] { BaseItemKind.Movie },
             Recursive = true,
             IsVirtualItem = false,
-            MinDateCreated = cutoffUtc
+            MinDateCreated = cutoffUtc,
+            OrderBy = new[] { (ItemSortBy.DateCreated, Jellyfin.Database.Implementations.Enums.SortOrder.Descending) },
+            Limit = 1000,
+            DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
         }).OfType<Movie>();
 
         var result = new List<NewsletterEntry>();
@@ -298,7 +301,10 @@ public sealed class JellyfinNewsletterService
             IncludeItemTypes = new[] { BaseItemKind.Series },
             Recursive = true,
             IsVirtualItem = false,
-            MinDateCreated = cutoffUtc
+            MinDateCreated = cutoffUtc,
+            OrderBy = new[] { (ItemSortBy.DateCreated, Jellyfin.Database.Implementations.Enums.SortOrder.Descending) },
+            Limit = 500,
+            DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
         }).OfType<Series>();
 
         var recentEpisodes = _libraryManager.GetItemList(new InternalItemsQuery
@@ -306,7 +312,10 @@ public sealed class JellyfinNewsletterService
             IncludeItemTypes = new[] { BaseItemKind.Episode },
             Recursive = true,
             IsVirtualItem = false,
-            MinDateCreated = cutoffUtc
+            MinDateCreated = cutoffUtc,
+            OrderBy = new[] { (ItemSortBy.DateCreated, Jellyfin.Database.Implementations.Enums.SortOrder.Descending) },
+            Limit = 1500,
+            DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
         }).OfType<Episode>();
 
         var seriesMap = new Dictionary<Guid, (Series Show, DateTime AddedUtc)>();
