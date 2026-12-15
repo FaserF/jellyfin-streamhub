@@ -43,4 +43,3 @@
 
 - External provider media and site requests made through SafeHttp are HTTPS-only (port 443) and restricted to allowed hosts.
 - When EnableVpn is set and VpnProxyUrl is configured, these requests are routed through the VPN proxy. Metadata hosts (AniList, TMDB, MusicBrainz, etc.) stay direct.
-
