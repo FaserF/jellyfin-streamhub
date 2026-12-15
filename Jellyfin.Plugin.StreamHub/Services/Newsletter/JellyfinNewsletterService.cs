@@ -181,9 +181,9 @@ public sealed class JellyfinNewsletterService
             ? config.NewsletterJellyfinUrl.TrimEnd('/')
             : config.PublicServerUrl?.TrimEnd('/');
 
-        var folderMap = BuildCollectionFolderMap();
-        var movies = CollectMovies(cutoffUtc, config, folderMap, excludedLibraries, excludedPaths, excludedGenres, jfUrl);
-        var series = CollectSeries(cutoffUtc, config, folderMap, excludedLibraries, excludedPaths, excludedGenres, jfUrl);
+        var (folderMap, locationPrefixes) = BuildCollectionFolderMap();
+        var movies = CollectMovies(cutoffUtc, config, folderMap, locationPrefixes, excludedLibraries, excludedPaths, excludedGenres, jfUrl);
+        var series = CollectSeries(cutoffUtc, config, folderMap, locationPrefixes, excludedLibraries, excludedPaths, excludedGenres, jfUrl);
         _logger.LogInformation("Newsletter collected {Movies} movies and {Series} series since {Cutoff:O} in {ElapsedMs}ms.",
             movies.Count, series.Count, cutoffUtc, sw.ElapsedMilliseconds);
 
@@ -200,6 +200,7 @@ public sealed class JellyfinNewsletterService
         DateTime cutoffUtc,
         PluginConfiguration config,
         IReadOnlyDictionary<Guid, string> folderMap,
+        IReadOnlyList<(string Prefix, string Name)> locationPrefixes,
         IReadOnlyList<string> excludedLibraries,
         IReadOnlyList<string> excludedPaths,
         IReadOnlyList<string> excludedGenres,
@@ -217,9 +218,14 @@ public sealed class JellyfinNewsletterService
         foreach (var movie in items)
         {
             var added = movie.DateCreated.ToUniversalTime();
-            var folderName = ResolveFolderName(movie, folderMap);
+            if (added < cutoffUtc)
+            {
+                continue;
+            }
+
+            var folderName = ResolveFolderName(movie, folderMap, locationPrefixes);
             var sourceLabel = ResolveSourceLabel(movie, folderName);
-            if (added < cutoffUtc || IsExcluded(movie, folderName, sourceLabel, config, excludedLibraries, excludedPaths, excludedGenres))
+            if (IsExcluded(movie, folderName, sourceLabel, config, excludedLibraries, excludedPaths, excludedGenres))
             {
                 continue;
             }
@@ -281,6 +287,7 @@ public sealed class JellyfinNewsletterService
         DateTime cutoffUtc,
         PluginConfiguration config,
         IReadOnlyDictionary<Guid, string> folderMap,
+        IReadOnlyList<(string Prefix, string Name)> locationPrefixes,
         IReadOnlyList<string> excludedLibraries,
         IReadOnlyList<string> excludedPaths,
         IReadOnlyList<string> excludedGenres,
@@ -308,14 +315,25 @@ public sealed class JellyfinNewsletterService
             seriesMap[show.Id] = (show, show.DateCreated.ToUniversalTime());
         }
 
+        var missingSeriesIds = new HashSet<Guid>();
         foreach (var ep in recentEpisodes)
         {
-            if (ep.SeriesId == Guid.Empty)
+            if (ep.SeriesId == Guid.Empty || missingSeriesIds.Contains(ep.SeriesId))
             {
                 continue;
             }
 
             var epAdded = ep.DateCreated.ToUniversalTime();
+            if (epAdded < cutoffUtc)
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrEmpty(ep.Path) && excludedPaths.Any(p => ep.Path.Contains(p, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
             if (seriesMap.TryGetValue(ep.SeriesId, out var existing))
             {
                 if (epAdded > existing.AddedUtc)
@@ -327,14 +345,23 @@ public sealed class JellyfinNewsletterService
             {
                 seriesMap[ep.SeriesId] = (parentShow, epAdded);
             }
+            else
+            {
+                missingSeriesIds.Add(ep.SeriesId);
+            }
         }
 
         var result = new List<NewsletterEntry>();
         foreach (var (show, added) in seriesMap.Values)
         {
-            var folderName = ResolveFolderName(show, folderMap);
+            if (added < cutoffUtc)
+            {
+                continue;
+            }
+
+            var folderName = ResolveFolderName(show, folderMap, locationPrefixes);
             var sourceLabel = ResolveSourceLabel(show, folderName);
-            if (added < cutoffUtc || IsExcluded(show, folderName, sourceLabel, config, excludedLibraries, excludedPaths, excludedGenres))
+            if (IsExcluded(show, folderName, sourceLabel, config, excludedLibraries, excludedPaths, excludedGenres))
             {
                 continue;
             }
@@ -358,14 +385,27 @@ public sealed class JellyfinNewsletterService
         return result;
     }
 
-    private Dictionary<Guid, string> BuildCollectionFolderMap()
+    private (Dictionary<Guid, string> FolderMap, List<(string Prefix, string Name)> LocationPrefixes) BuildCollectionFolderMap()
     {
         var map = new Dictionary<Guid, string>();
+        var prefixes = new List<(string Prefix, string Name)>();
         foreach (var vf in _libraryManager.GetVirtualFolders())
         {
             if (string.IsNullOrWhiteSpace(vf.Name))
             {
                 continue;
+            }
+
+            if (vf.Locations != null)
+            {
+                foreach (var loc in vf.Locations)
+                {
+                    if (!string.IsNullOrWhiteSpace(loc))
+                    {
+                        var norm = loc.Replace('\\', '/').TrimEnd('/') + "/";
+                        prefixes.Add((norm, vf.Name));
+                    }
+                }
             }
 
             if (Guid.TryParse(vf.ItemId, out var vfId))
@@ -381,18 +421,39 @@ public sealed class JellyfinNewsletterService
             }
         }
 
-        return map;
+        prefixes.Sort((a, b) => b.Prefix.Length.CompareTo(a.Prefix.Length));
+        return (map, prefixes);
     }
 
-    private string ResolveFolderName(BaseItem item, IReadOnlyDictionary<Guid, string> folderMap)
+    private static string ResolveFolderName(
+        BaseItem item,
+        IReadOnlyDictionary<Guid, string> folderMap,
+        IReadOnlyList<(string Prefix, string Name)> locationPrefixes)
     {
+        if (folderMap.TryGetValue(item.ParentId, out var pName))
+        {
+            return pName;
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.Path))
+        {
+            var normPath = item.Path.Replace('\\', '/');
+            foreach (var (prefix, name) in locationPrefixes)
+            {
+                if (normPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return name;
+                }
+            }
+        }
+
         var top = item.GetTopParent();
         if (top != null && folderMap.TryGetValue(top.Id, out var topName))
         {
             return topName;
         }
 
-        return folderMap.TryGetValue(item.ParentId, out var pName) ? pName : string.Empty;
+        return string.Empty;
     }
 
     private static readonly System.Text.RegularExpressions.Regex ProfilePathRegex = new(

@@ -23,8 +23,7 @@ internal static class AnimeNfoBuilder
         string? tmdbId = null,
         int? year = null)
     {
-        var hasValidPlot = !string.IsNullOrWhiteSpace(plot) &&
-            !plot.StartsWith("Streamed via ", StringComparison.OrdinalIgnoreCase);
+        var hasValidPlot = IsValidPlot(plot);
         var hasProviderId = !string.IsNullOrWhiteSpace(tvdbId) ||
             !string.IsNullOrWhiteSpace(imdbId) ||
             !string.IsNullOrWhiteSpace(tmdbId);
@@ -113,8 +112,7 @@ internal static class AnimeNfoBuilder
         int? year = null,
         int? runtimeMinutes = null)
     {
-        var hasValidPlot = !string.IsNullOrWhiteSpace(plot) &&
-            !plot.StartsWith("Streamed via ", StringComparison.OrdinalIgnoreCase);
+        var hasValidPlot = IsValidPlot(plot);
         var elements = new List<object>
         {
             new XElement("title", title),
@@ -182,6 +180,22 @@ internal static class AnimeNfoBuilder
         return doc.Declaration + Environment.NewLine + doc;
     }
 
+    internal static bool IsValidPlot(string? plot)
+    {
+        if (string.IsNullOrWhiteSpace(plot))
+        {
+            return false;
+        }
+
+        var trimmed = plot.Trim();
+        return !trimmed.StartsWith("Streamed via ", StringComparison.OrdinalIgnoreCase) &&
+               !trimmed.Contains("Created by FileFlows", StringComparison.OrdinalIgnoreCase) &&
+               !trimmed.Contains("fileflows.com", StringComparison.OrdinalIgnoreCase) &&
+               !trimmed.StartsWith("Encoded by ", StringComparison.OrdinalIgnoreCase) &&
+               !trimmed.StartsWith("Converted by ", StringComparison.OrdinalIgnoreCase) &&
+               !trimmed.StartsWith("Muxed by ", StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static bool IsGenericOrBrokenEpisodeTitle(string? title, string? showTitle = null)
     {
         if (string.IsNullOrWhiteSpace(title))
@@ -238,7 +252,7 @@ internal static class AnimeNfoBuilder
         }
 
         var isGenericTitle = IsGenericOrBrokenEpisodeTitle(title, showTitle);
-        var hasValidPlot = !string.IsNullOrWhiteSpace(plot) && !plot.StartsWith("Streamed via ", StringComparison.OrdinalIgnoreCase);
+        var hasValidPlot = IsValidPlot(plot);
         var elements = new List<object>();
         if (!isGenericTitle)
         {

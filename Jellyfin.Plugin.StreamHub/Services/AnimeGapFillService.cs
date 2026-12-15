@@ -67,12 +67,19 @@ public sealed class AnimeGapFillService
 
         var removedFills = 0;
         var removedDubs = 0;
+        var tvRoots = seriesList
+            .Select(s => Path.GetDirectoryName(s.Path!))
+            .Where(d => !string.IsNullOrWhiteSpace(d) && Directory.Exists(d))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
         foreach (var series in seriesList)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var (rf, rd) = CleanupResolvedFills(series.Path!);
             removedFills += rf;
             removedDubs += rd;
+            removedFills += CleanupCrossRootDuplicateStrms(series, tvRoots, config);
         }
 
         if ((!config.EnableAnimeKaiGlobalGapFill && !config.EnableAnimeKaiEnDubSupplement) ||
@@ -268,6 +275,101 @@ public sealed class AnimeGapFillService
         }
 
         return (removedFills, removedDubs);
+    }
+
+    internal static int CleanupCrossRootDuplicateStrms(
+        Series series,
+        IReadOnlyList<string?> tvRoots,
+        PluginConfiguration config)
+    {
+        if (string.IsNullOrWhiteSpace(series.Path) || !Directory.Exists(series.Path))
+        {
+            return 0;
+        }
+
+        var existing = IndexNonFillEpisodes(series.Path);
+        if (existing.Count == 0)
+        {
+            return 0;
+        }
+
+        var animekaiRoot = AnimeStorageLinker.ResolveTvStorageRoot(
+            !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai");
+        var candidateRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (Directory.Exists(animekaiRoot))
+        {
+            candidateRoots.Add(animekaiRoot);
+        }
+
+        foreach (var r in tvRoots)
+        {
+            if (!string.IsNullOrWhiteSpace(r) && Directory.Exists(r))
+            {
+                candidateRoots.Add(r);
+            }
+        }
+
+        var seriesFolderName = Path.GetFileName(series.Path);
+        var cleanSeriesKey = NormalizeShowKey(series.Name ?? seriesFolderName);
+        var removed = 0;
+
+        foreach (var root in candidateRoots)
+        {
+            string? siblingDir = null;
+            var directMatch = Path.Combine(root, seriesFolderName);
+            if (Directory.Exists(directMatch) && !string.Equals(directMatch, series.Path, StringComparison.OrdinalIgnoreCase))
+            {
+                siblingDir = directMatch;
+            }
+            else if (!string.IsNullOrWhiteSpace(cleanSeriesKey))
+            {
+                foreach (var dir in Directory.EnumerateDirectories(root))
+                {
+                    if (!string.Equals(dir, series.Path, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(NormalizeShowKey(Path.GetFileName(dir)), cleanSeriesKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        siblingDir = dir;
+                        break;
+                    }
+                }
+            }
+
+            if (siblingDir == null)
+            {
+                continue;
+            }
+
+            foreach (var strm in Directory.EnumerateFiles(siblingDir, "*.strm", SearchOption.AllDirectories))
+            {
+                var fileName = Path.GetFileName(strm);
+                if (fileName.Contains(EnDubTag, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var match = SeasonEpRegex.Match(fileName);
+                if (!match.Success ||
+                    !int.TryParse(match.Groups[1].Value, out var s) ||
+                    !int.TryParse(match.Groups[2].Value, out var e))
+                {
+                    continue;
+                }
+
+                if (existing.ContainsKey((s, e)))
+                {
+                    DeleteFileAndNfo(strm);
+                    removed++;
+                }
+            }
+        }
+
+        return removed;
+    }
+
+    private static string NormalizeShowKey(string raw)
+    {
+        var stripped = Regex.Replace(raw, @"\s*\(\d{4}\)\s*$", string.Empty);
+        return new string(stripped.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
     }
 
     public static Dictionary<(int Season, int Episode), (string FilePath, bool HasEnglishAudio)> IndexNonFillEpisodes(string seriesDir)

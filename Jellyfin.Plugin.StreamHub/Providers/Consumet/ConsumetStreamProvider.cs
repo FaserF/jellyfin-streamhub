@@ -139,7 +139,8 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                 // be synced as its own multi-episode show or dumped into Season 00 (e.g. Arifureta picture drama).
                 if (!subscribedSet.Contains(showSlug) &&
                     (showSlug.Contains("picture-drama", StringComparison.OrdinalIgnoreCase) ||
-                     showSlug.Contains("recap", StringComparison.OrdinalIgnoreCase)))
+                     showSlug.Contains("recap", StringComparison.OrdinalIgnoreCase) ||
+                     showSlug.Contains("how-to-get-stronger", StringComparison.OrdinalIgnoreCase)))
                 {
                     _logger.LogInformation("Skipping companion special slug {Slug} (picture drama/recap companion).", showSlug);
                     return;
@@ -1024,9 +1025,21 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
 
     internal static string RewriteToSeekableMkvUrl(string streamUrl, string? publicServerUrl)
     {
-        if (string.IsNullOrWhiteSpace(publicServerUrl) || string.IsNullOrWhiteSpace(streamUrl)) return streamUrl;
+        var effectivePublic = !string.IsNullOrWhiteSpace(publicServerUrl)
+            ? publicServerUrl
+            : ResolveFallbackPublicServerUrl();
+        if (string.IsNullOrWhiteSpace(effectivePublic) || string.IsNullOrWhiteSpace(streamUrl)) return streamUrl;
         var match = System.Text.RegularExpressions.Regex.Match(streamUrl, @"^https?://[^/]+/anime/([^/]+)/stream/([^/]+)/master\.m3u8", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        return match.Success ? $"{publicServerUrl.Trim().TrimEnd('/')}/AnimeKai/Stream/consumet/{match.Groups[1].Value}/{match.Groups[2].Value}.mkv" : streamUrl;
+        return match.Success ? $"{effectivePublic.Trim().TrimEnd('/')}/AnimeKai/Stream/consumet/{match.Groups[1].Value}/{match.Groups[2].Value}.mkv" : streamUrl;
+    }
+
+    private static string? ResolveFallbackPublicServerUrl()
+    {
+        var cfg = Plugin.Instance?.Configuration;
+        if (!string.IsNullOrWhiteSpace(cfg?.PublicServerUrl)) return cfg.PublicServerUrl;
+        if (!string.IsNullOrWhiteSpace(cfg?.NewsletterJellyfinUrl)) return cfg.NewsletterJellyfinUrl;
+        var envUrl = Environment.GetEnvironmentVariable("JELLYFIN_PublishedServerUrl");
+        return string.IsNullOrWhiteSpace(envUrl) ? null : envUrl.Trim();
     }
 
     private string ResolveTargetDirectory(PluginConfiguration config, string storageRoot)
