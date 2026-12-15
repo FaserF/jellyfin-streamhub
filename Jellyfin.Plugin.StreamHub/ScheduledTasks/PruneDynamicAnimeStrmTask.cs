@@ -4,7 +4,9 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
+using Jellyfin.Plugin.StreamHub.Services;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Tasks;
 using Microsoft.Extensions.Logging;
 
@@ -27,12 +29,14 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
     };
 
     private readonly ILibraryManager _libraryManager;
+    private readonly IDirectoryService? _directoryService;
     private readonly ILogger<PruneDynamicAnimeStrmTask> _logger;
 
-    public PruneDynamicAnimeStrmTask(ILibraryManager libraryManager, ILogger<PruneDynamicAnimeStrmTask> logger)
+    public PruneDynamicAnimeStrmTask(ILibraryManager libraryManager, ILogger<PruneDynamicAnimeStrmTask> logger, IDirectoryService? directoryService = null)
     {
         _libraryManager = libraryManager;
         _logger = logger;
+        _directoryService = directoryService;
     }
 
     public string Name => "Prune Dynamic AnimeKai .strm Catalogs (Preserve Fan-Edits)";
@@ -42,7 +46,7 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
 
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => Array.Empty<TaskTriggerInfo>();
 
-    public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
+    public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
         progress.Report(10);
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
@@ -83,10 +87,9 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
         _logger.LogInformation("Pruned {Count} dynamic AnimeKai .strm/.nfo files (Fan-Edits preserved)", removed);
         if (removed > 0)
         {
-            _libraryManager.QueueLibraryScan();
+            await AnimeSyncService.QueueTargetedRefreshAsync(_libraryManager, _directoryService, _logger, roots, cancellationToken).ConfigureAwait(false);
         }
 
         progress.Report(100);
-        return Task.CompletedTask;
     }
 }

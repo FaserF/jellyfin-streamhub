@@ -7,10 +7,12 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Providers;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaSegments;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model;
 using Microsoft.Extensions.Logging;
 
@@ -27,6 +29,7 @@ public class AnimeSyncService : IAnimeSyncService
     private readonly IEnumerable<IMediaSegmentProvider>? _segmentProviders;
     private readonly IMediaSourceManager? _mediaSourceManager;
     private readonly AnimeGapFillService? _gapFillService;
+    private readonly IDirectoryService? _directoryService;
     private readonly ILogger<AnimeSyncService> _logger;
 
     /// <summary>
@@ -39,7 +42,8 @@ public class AnimeSyncService : IAnimeSyncService
         IMediaSegmentManager? mediaSegmentManager = null,
         IEnumerable<IMediaSegmentProvider>? segmentProviders = null,
         IMediaSourceManager? mediaSourceManager = null,
-        AnimeGapFillService? gapFillService = null)
+        AnimeGapFillService? gapFillService = null,
+        IDirectoryService? directoryService = null)
     {
         _providers = providers;
         _libraryManager = libraryManager;
@@ -48,6 +52,7 @@ public class AnimeSyncService : IAnimeSyncService
         _segmentProviders = segmentProviders;
         _mediaSourceManager = mediaSourceManager;
         _gapFillService = gapFillService;
+        _directoryService = directoryService;
     }
 
     /// <inheritdoc />
@@ -275,11 +280,65 @@ public class AnimeSyncService : IAnimeSyncService
 
         if (totalEpisodes > 0)
         {
-            _logger.LogInformation("Triggering Jellyfin media library scan for synced anime...");
-            _libraryManager.QueueLibraryScan();
+            _logger.LogInformation("Triggering targeted Jellyfin folder refresh for synced anime...");
+            var tvRoot = AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
+            var moviesRoot = AnimeStorageLinker.ResolveMoviesStorageRoot(storageRoot);
+            await QueueTargetedRefreshAsync(_libraryManager, _directoryService, _logger, new[] { tvRoot, moviesRoot }, cancellationToken).ConfigureAwait(false);
         }
 
         return new OverallSyncResult(!hasFailures, totalEpisodes, results, config.LastSyncStatus);
+    }
+
+    internal static async Task QueueTargetedRefreshAsync(
+        ILibraryManager? libraryManager,
+        IDirectoryService? directoryService,
+        ILogger logger,
+        IEnumerable<string> targetPaths,
+        CancellationToken cancellationToken = default)
+    {
+        if (libraryManager == null || libraryManager.IsScanRunning)
+        {
+            return;
+        }
+
+        if (directoryService == null)
+        {
+            libraryManager.QueueLibraryScan();
+            return;
+        }
+
+        var refreshed = 0;
+        foreach (var path in targetPaths.Where(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (libraryManager.FindByPath(path, true) is Folder folder)
+            {
+                try
+                {
+                    var opts = new MetadataRefreshOptions(directoryService)
+                    {
+                        MetadataRefreshMode = MetadataRefreshMode.Default,
+                        ImageRefreshMode = MetadataRefreshMode.Default,
+                        ReplaceAllMetadata = false
+                    };
+                    await folder.ValidateChildren(new Progress<double>(), opts, recursive: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    refreshed++;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogDebug(ex, "Targeted folder refresh failed for {Path}", path);
+                }
+            }
+        }
+
+        if (refreshed > 0)
+        {
+            logger.LogInformation("Completed targeted refresh across {Count} StreamHub folder(s) without full global scan.", refreshed);
+        }
+        else
+        {
+            libraryManager.QueueLibraryScan();
+        }
     }
 
     /// <inheritdoc />
