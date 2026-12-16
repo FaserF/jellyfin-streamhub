@@ -105,7 +105,7 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
         var isLocalProxy = baseUrl.Contains("consumet-proxy", StringComparison.OrdinalIgnoreCase) ||
                            baseUrl.Contains("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
                            baseUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase);
-        using var gate = new SemaphoreSlim(isLocalProxy ? 6 : 2, isLocalProxy ? 6 : 2);
+        using var gate = new SemaphoreSlim(isLocalProxy ? 3 : 2, isLocalProxy ? 3 : 2);
         var completed = 0;
 
         var tasks = shows.Select(async (showSlug, i) =>
