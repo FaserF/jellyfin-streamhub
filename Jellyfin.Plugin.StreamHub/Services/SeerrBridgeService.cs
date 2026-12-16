@@ -542,4 +542,61 @@ public class SeerrBridgeService
             return null;
         }
     }
+
+    private static DateTimeOffset _lastLibraryRecentSyncUtc = DateTimeOffset.MinValue;
+    private static DateTimeOffset _lastLibraryAvailabilitySyncUtc = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// Triggers throttled Seerr library/availability sync jobs after StreamHub adds or prunes media.
+    /// </summary>
+    public async Task TriggerLibrarySyncAsync(
+        PluginConfiguration config,
+        bool includeFullAndAvailability,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(config.SeerrUrl) || string.IsNullOrWhiteSpace(config.SeerrApiKey))
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var baseUrl = config.SeerrUrl.TrimEnd('/');
+        var apiKey = config.SeerrApiKey.Trim();
+
+        try
+        {
+            if ((now - _lastLibraryRecentSyncUtc) >= TimeSpan.FromMinutes(3))
+            {
+                _lastLibraryRecentSyncUtc = now;
+                using var recentReq = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/jellyfin-recently-added-scan/run");
+                recentReq.Headers.TryAddWithoutValidation("X-Api-Key", apiKey);
+                using var recentResp = await _httpClient.SendAsync(recentReq, cancellationToken).ConfigureAwait(false);
+                _logger.LogDebug("Triggered Seerr jellyfin-recently-added-scan (HTTP {Status})", (int)recentResp.StatusCode);
+            }
+
+            if (includeFullAndAvailability && (now - _lastLibraryAvailabilitySyncUtc) >= TimeSpan.FromMinutes(15))
+            {
+                _lastLibraryAvailabilitySyncUtc = now;
+                using var fullReq = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/jellyfin-full-scan/run");
+                fullReq.Headers.TryAddWithoutValidation("X-Api-Key", apiKey);
+                using var fullResp = await _httpClient.SendAsync(fullReq, cancellationToken).ConfigureAwait(false);
+
+                using var availReq = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/availability-sync/run");
+                availReq.Headers.TryAddWithoutValidation("X-Api-Key", apiKey);
+                using var availResp = await _httpClient.SendAsync(availReq, cancellationToken).ConfigureAwait(false);
+                _logger.LogInformation(
+                    "Triggered Seerr full-scan ({FullStatus}) and availability-sync ({AvailStatus}) after StreamHub changes.",
+                    (int)fullResp.StatusCode,
+                    (int)availResp.StatusCode);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not trigger Seerr library sync after StreamHub run");
+        }
+    }
 }

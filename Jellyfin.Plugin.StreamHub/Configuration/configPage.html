@@ -3,6 +3,9 @@
 <head>
     <meta charset="utf-8">
     <title>StreamHub</title>
+    <link rel="stylesheet" href="/AnimeKai/ui/faserf-tokens.css">
+    <link rel="stylesheet" href="/AnimeKai/ui/faserf-jellyfin-ui.css">
+    <script src="/AnimeKai/ui/jellyfin-ui.js"></script>
 </head>
 <body>
     <div id="AnimeKaiConfigurationPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-select,emby-checkbox">
@@ -308,6 +311,7 @@
                             <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="chkEnableAnimeKaiEnDubSupplement" /><span>Supplement Missing English Dubs ([AnimeKai-EN-Dub].strm)</span></label></div>
                             <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtConsumetExcludedShows">Excluded / Ignored Shows (comma-separated slugs or titles)</label><input is="emby-input" type="text" id="txtConsumetExcludedShows" class="emby-input" placeholder="elf-17,mad-bull-34,megazone-23" /><div class="fieldDescription">Permanently ignores matching shows during auto-sync.</div></div>
                             <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtConsumetMaxEpisodesPerSeries">Max Episodes per Series (0 = Unlimited)</label><input is="emby-input" type="number" id="txtConsumetMaxEpisodesPerSeries" min="0" max="5000" class="emby-input" /><div class="fieldDescription">Optional hard cap per series; when &gt; 0 only the newest N episodes are synced.</div></div>
+                        <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtConsumetMaxSyncEpisodes">Max Total Series Episode Count Allowed (0 = Unlimited, e.g. 400)</label><input is="emby-input" type="number" id="txtConsumetMaxSyncEpisodes" min="0" max="10000" class="emby-input" /><div class="fieldDescription">Skips and auto-prunes .strm series whose total episode count exceeds this limit.</div></div>
                         </div>
                     </div>
                     <!-- Sync Status & Manual Action -->
@@ -1233,6 +1237,7 @@
                     if (page.querySelector("#chkEnableAnimeKaiEnDubSupplement")) page.querySelector("#chkEnableAnimeKaiEnDubSupplement").checked = config.EnableAnimeKaiEnDubSupplement !== false;
                     page.querySelector("#txtConsumetExcludedShows").value = config.ConsumetExcludedShows || "";
                     page.querySelector("#txtConsumetMaxEpisodesPerSeries").value = config.ConsumetMaxEpisodesPerSeries !== undefined ? config.ConsumetMaxEpisodesPerSeries : 0;
+                    page.querySelector("#txtConsumetMaxSyncEpisodes").value = config.ConsumetMaxSyncEpisodes !== undefined ? config.ConsumetMaxSyncEpisodes : 0;
 
                     // Seerr
                     page.querySelector("#txtSeerrUrl").value = config.SeerrUrl || "";
@@ -1623,6 +1628,8 @@
                         config.ConsumetExcludedShows = page.querySelector("#txtConsumetExcludedShows").value.trim();
                         var maxEpVal = parseInt(page.querySelector("#txtConsumetMaxEpisodesPerSeries").value, 10);
                         config.ConsumetMaxEpisodesPerSeries = isNaN(maxEpVal) ? 0 : maxEpVal;
+                        var maxSyncEpVal = parseInt(page.querySelector("#txtConsumetMaxSyncEpisodes").value, 10);
+                        config.ConsumetMaxSyncEpisodes = isNaN(maxSyncEpVal) ? 0 : maxSyncEpVal;
 
                         // Seerr
                         config.SeerrUrl = page.querySelector("#txtSeerrUrl").value.trim();

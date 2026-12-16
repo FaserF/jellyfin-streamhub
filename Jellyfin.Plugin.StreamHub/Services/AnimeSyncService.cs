@@ -30,6 +30,7 @@ public class AnimeSyncService : IAnimeSyncService
     private readonly IMediaSourceManager? _mediaSourceManager;
     private readonly AnimeGapFillService? _gapFillService;
     private readonly IDirectoryService? _directoryService;
+    private readonly SeerrBridgeService? _seerrBridge;
     private readonly ILogger<AnimeSyncService> _logger;
 
     /// <summary>
@@ -43,7 +44,8 @@ public class AnimeSyncService : IAnimeSyncService
         IEnumerable<IMediaSegmentProvider>? segmentProviders = null,
         IMediaSourceManager? mediaSourceManager = null,
         AnimeGapFillService? gapFillService = null,
-        IDirectoryService? directoryService = null)
+        IDirectoryService? directoryService = null,
+        SeerrBridgeService? seerrBridge = null)
     {
         _providers = providers;
         _libraryManager = libraryManager;
@@ -53,6 +55,7 @@ public class AnimeSyncService : IAnimeSyncService
         _mediaSourceManager = mediaSourceManager;
         _gapFillService = gapFillService;
         _directoryService = directoryService;
+        _seerrBridge = seerrBridge;
     }
 
     /// <inheritdoc />
@@ -284,6 +287,10 @@ public class AnimeSyncService : IAnimeSyncService
             var tvRoot = AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
             var moviesRoot = AnimeStorageLinker.ResolveMoviesStorageRoot(storageRoot);
             await QueueTargetedRefreshAsync(_libraryManager, _directoryService, _logger, new[] { tvRoot, moviesRoot }, cancellationToken).ConfigureAwait(false);
+            if (_seerrBridge != null)
+            {
+                await _seerrBridge.TriggerLibrarySyncAsync(config, includeFullAndAvailability: false, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         return new OverallSyncResult(!hasFailures, totalEpisodes, results, config.LastSyncStatus);

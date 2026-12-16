@@ -95,6 +95,57 @@ internal static class ConsumetLibraryHygieneHelper
         return removed;
     }
 
+    internal static int PruneOversizedSeries(IEnumerable<string> roots, int maxEpisodes, ILogger logger)
+    {
+        if (maxEpisodes <= 0)
+        {
+            return 0;
+        }
+
+        var removed = 0;
+        foreach (var root in roots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                foreach (var dir in Directory.EnumerateDirectories(root))
+                {
+                    try
+                    {
+                        var strmCount = Directory.EnumerateFiles(dir, "*.strm", SearchOption.AllDirectories)
+                            .Count(f => !string.Equals(Path.GetFileName(f), "trailer.strm", StringComparison.OrdinalIgnoreCase));
+                        if (strmCount <= maxEpisodes)
+                        {
+                            continue;
+                        }
+
+                        var hasRealVideo = Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories)
+                            .Any(f => f.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) ||
+                                      f.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ||
+                                      f.EndsWith(".avi", StringComparison.OrdinalIgnoreCase));
+                        if (hasRealVideo)
+                        {
+                            continue;
+                        }
+
+                        Directory.Delete(dir, recursive: true);
+                        removed++;
+                        logger.LogInformation("Pruned oversized .strm series {Dir} ({Count} > {Max} episodes).", dir, strmCount, maxEpisodes);
+                    }
+                    catch (IOException ex)
+                    {
+                        logger.LogDebug(ex, "Could not delete oversized series {Dir}", dir);
+                    }
+                }
+            }
+            catch (IOException)
+            {
+                // Ignore transient filesystem errors
+            }
+        }
+
+        return removed;
+    }
+
     internal static int DeduplicateSeasonAndMovieStrms(
         IEnumerable<string> tvRoots,
         IEnumerable<string> movieRoots,

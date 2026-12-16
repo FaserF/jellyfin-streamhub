@@ -176,6 +176,16 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                         return;
                     }
 
+                    if (config.ConsumetMaxSyncEpisodes > 0 && info.Episodes.Count > config.ConsumetMaxSyncEpisodes)
+                    {
+                        _logger.LogInformation(
+                            "Skipping series {Slug} ({Count} episodes > ConsumetMaxSyncEpisodes {Limit})",
+                            showSlug,
+                            info.Episodes.Count,
+                            config.ConsumetMaxSyncEpisodes);
+                        return;
+                    }
+
                     if (!subscribedSet.Contains(showSlug) &&
                         config.ConsumetMaxTrendingEpisodes > 0 &&
                         info.Episodes.Count > config.ConsumetMaxTrendingEpisodes)
@@ -198,7 +208,9 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
 
                     var rawShowTitle = StripCrypticHexSuffix(info.GetPrimaryTitle());
                     if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, rawShowTitle, showSlug) ||
-                        (!subscribedSet.Contains(showSlug) && IsDismissedByAnyUser(rawShowTitle)))
+                        (!subscribedSet.Contains(showSlug) &&
+                         (IsDismissedByAnyUser(rawShowTitle) ||
+                          System.Text.RegularExpressions.Regex.IsMatch(rawShowTitle.Trim(), @"^\d+$"))))
                     {
                         _logger.LogInformation("Skipping excluded/dismissed show {Title} ({Slug}).", rawShowTitle, showSlug);
                         return;
@@ -217,6 +229,16 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                     if (specialSynced >= 0)
                     {
                         Interlocked.Add(ref totalSynced, specialSynced);
+                        return;
+                    }
+
+                    if (!subscribedSet.Contains(showSlug) &&
+                        (string.Equals(info.Type, "MOVIE", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(info.Type, "OVA", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(info.Type, "SPECIAL", StringComparison.OrdinalIgnoreCase) ||
+                         System.Text.RegularExpressions.Regex.IsMatch(showSlug, @"(?:^|-)ova(?:-\d+|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase)))
+                    {
+                        _logger.LogInformation("Skipping non-TV {Type} entry {Title} ({Slug}) without matching parent series.", info.Type ?? "OVA", rawShowTitle, showSlug);
                         return;
                     }
 
@@ -692,6 +714,7 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
         var hygieneTvRoots = new[] { AnimeStorageLinker.ResolveTvStorageRoot(targetBaseDir), targetBaseDir, "/data/tv" };
         var hygieneMovieRoots = new[] { AnimeStorageLinker.ResolveMoviesStorageRoot(context.StorageRoot), "/data/movies" };
         ConsumetLibraryHygieneHelper.PruneExcludedFolders(hygieneTvRoots.Concat(hygieneMovieRoots), globalExcluded, _logger);
+        ConsumetLibraryHygieneHelper.PruneOversizedSeries(hygieneTvRoots, config.ConsumetMaxSyncEpisodes, _logger);
         ConsumetLibraryHygieneHelper.DeduplicateSeasonAndMovieStrms(hygieneTvRoots, hygieneMovieRoots, config.EnableMultiVersionFiles, _logger);
 
         if (config.EnableConsumetTrending && trendingSet.Count > 0)

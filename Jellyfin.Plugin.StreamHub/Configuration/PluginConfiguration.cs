@@ -430,6 +430,11 @@ public partial class PluginConfiguration : BasePluginConfiguration
     /// </summary>
     public int ConsumetMaxEpisodesPerSeries { get; set; }
 
+    /// <summary>
+    /// Gets or sets the maximum total episode count allowed for a series to be synced or kept (0 = unlimited, e.g. 400).
+    /// </summary>
+    public int ConsumetMaxSyncEpisodes { get; set; }
+
     // ==========================================
     // Seerr Integration & User Request Portal
     // ==========================================

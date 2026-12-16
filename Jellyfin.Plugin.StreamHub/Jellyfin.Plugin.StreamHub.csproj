@@ -67,6 +67,7 @@
   <ItemGroup>
     <None Remove="Configuration\configPage.html" />
     <EmbeddedResource Include="Configuration\configPage.html" />
+    <EmbeddedResource Include="Configuration\ui\*" />
     <None Remove="Web\animeRequestPage.html" />
     <EmbeddedResource Include="Web\animeRequestPage.html" />
     <None Remove="Features\AiSearch\Web\ai-search.js" />
