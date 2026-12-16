@@ -332,24 +332,35 @@ public class AnimeDownloadEmulationService
     private static string ResolveShowDirectory(string root, string showTitle, string? showSlug)
     {
         var direct = Path.Combine(root, Sanitize(showTitle));
-        if (Directory.Exists(direct) || !Directory.Exists(root))
+        if (Directory.Exists(direct))
         {
             return direct;
         }
 
-        static string Normalize(string value) =>
-            new string(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        static string Normalize(string value)
+        {
+            var noYear = System.Text.RegularExpressions.Regex.Replace(value, @"\s*\(\d{4}\)\s*$", string.Empty);
+            return new string(noYear.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        }
 
         var targetTitle = Normalize(showTitle);
         var targetSlug = string.IsNullOrWhiteSpace(showSlug) ? string.Empty : Normalize(showSlug);
 
-        foreach (var dir in Directory.EnumerateDirectories(root))
+        foreach (var candidateRoot in new[] { root, "/data/tv" }.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            var normDir = Normalize(Path.GetFileName(dir));
-            if ((!string.IsNullOrEmpty(targetTitle) && normDir == targetTitle) ||
-                (!string.IsNullOrEmpty(targetSlug) && normDir == targetSlug))
+            if (!Directory.Exists(candidateRoot))
             {
-                return dir;
+                continue;
+            }
+
+            foreach (var dir in Directory.EnumerateDirectories(candidateRoot))
+            {
+                var normDir = Normalize(Path.GetFileName(dir));
+                if ((!string.IsNullOrEmpty(targetTitle) && normDir == targetTitle) ||
+                    (!string.IsNullOrEmpty(targetSlug) && normDir == targetSlug))
+                {
+                    return dir;
+                }
             }
         }
 
