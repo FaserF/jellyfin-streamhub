@@ -545,21 +545,29 @@ app.get('/anime/:provider/stream/:episodeId/variant.m3u8', async (req, res) => {
     }
 });
 
-function fetchSegmentBuffer(segUrl, referer, retriesLeft = 3) {
+function fetchSegmentBuffer(segUrl, referer, retriesLeft = 3, provider = 'hianime') {
     return new Promise((resolve, reject) => {
         const u = new URL(segUrl);
         const client = u.protocol === 'https:' ? https : http;
+        const agent = u.protocol === 'https:' ? (vpnClient.getHttpsAgent(provider) || httpsAgent) : httpAgent;
         const retryOrFail = (err) => {
             if (retriesLeft > 0) {
                 const delay = 300 * (4 - retriesLeft);
-                return setTimeout(() => fetchSegmentBuffer(segUrl, referer, retriesLeft - 1).then(resolve, reject), delay);
+                return setTimeout(() => fetchSegmentBuffer(segUrl, referer, retriesLeft - 1, provider).then(resolve, reject), delay);
             }
             reject(err);
         };
+        let origin = '';
+        try { origin = referer ? new URL(referer).origin : ''; } catch (_) {}
+        const reqHeaders = {
+            'Referer': referer || '',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+        };
+        if (origin) reqHeaders['Origin'] = origin;
         const upstreamReq = client.get(segUrl, {
-            agent: u.protocol === 'https:' ? httpsAgent : httpAgent,
+            agent,
             timeout: 15000,
-            headers: { 'Referer': referer, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+            headers: reqHeaders
         }, (upstreamRes) => {
             const code = upstreamRes.statusCode || 502;
             if (code === 408 || code === 429 || code >= 500) {
