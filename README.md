@@ -1,10 +1,10 @@
 <!-- readme:header-start -->
-# repo
+# jellyfin-streamhub
 
 <!-- ha-marketplace:exclude-start -->
-[![CI](https://github.com/FaserF/repo-template/actions/workflows/ci.yml/badge.svg)](https://github.com/FaserF/repo-template/actions/workflows/ci.yml)
-[![GitHub Release](https://img.shields.io/github/v/release/FaserF/repo-template?style=flat-square)](https://github.com/FaserF/repo-template/releases)
-[![License](https://img.shields.io/github/license/FaserF/repo-template.svg?style=flat-square)](LICENSE)
+[![CI](https://github.com/FaserF/jellyfin-streamhub/actions/workflows/ci.yml/badge.svg)](https://github.com/FaserF/jellyfin-streamhub/actions/workflows/ci.yml)
+[![GitHub Release](https://img.shields.io/github/v/release/FaserF/jellyfin-streamhub?style=flat-square)](https://github.com/FaserF/jellyfin-streamhub/releases)
+[![License](https://img.shields.io/github/license/FaserF/jellyfin-streamhub.svg?style=flat-square)](LICENSE)
 [![Hermes Agent](https://img.shields.io/badge/managed_by-Hermes_Fleet_AI-blue.svg)](https://github.com/apps/faserf-hermes-agent)
 <!-- ha-marketplace:exclude-end -->
 
@@ -12,7 +12,7 @@
 
 | | | | |
 | :--- | :--- | :--- | :--- |
-| [📖 Repository](https://github.com/FaserF/repo-template) | [✨ Features](#-features) | [📦 Installation](#-installation) | [🐛 Issues](https://github.com/FaserF/repo-template/issues) |
+| [📖 Repository](https://github.com/FaserF/jellyfin-streamhub) | [✨ Features](#-features) | [📦 Installation](#-installation) | [🐛 Issues](https://github.com/FaserF/jellyfin-streamhub/issues) |
 | [🛡️ Security](SECURITY.md) | [🤝 Contributing](#-contributing) | [❤️ Support](#-support-this-project) | [📄 License](#-license) |
 <!-- readme:header-end -->
 
@@ -101,7 +101,7 @@ Built with ❤️ on [Jellyfin](https://jellyfin.org/), [Consumet](https://githu
 ## 📦 Installation
 
 ```bash
-git clone https://github.com/FaserF/repo-template.git
+git clone https://github.com/FaserF/jellyfin-streamhub.git
 cd repo
 ```
 <!-- readme:install-end -->
@@ -130,7 +130,7 @@ Interact with `faserf-hermes-agent[bot]` in issues and pull requests:
 
 ## 🤝 Contributing
 
-Contributions, issues, and feature requests are welcome via the [issues page](https://github.com/FaserF/repo-template/issues).
+Contributions, issues, and feature requests are welcome via the [issues page](https://github.com/FaserF/jellyfin-streamhub/issues).
 
 ## 📄 License
 
