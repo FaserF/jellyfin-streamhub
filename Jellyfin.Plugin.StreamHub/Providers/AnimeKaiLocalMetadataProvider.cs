@@ -252,7 +252,8 @@ internal static class AnimeKaiNfoReader
         }
 
         var lockText = root.Element("lockdata")?.Value?.Trim();
-        var shouldLock = string.Equals(lockText, "true", StringComparison.OrdinalIgnoreCase) &&
+        var shouldLock = IsFanEditPath(item.Path) &&
+                         string.Equals(lockText, "true", StringComparison.OrdinalIgnoreCase) &&
                          !isPlaceholderPlot &&
                          !(item is Episode && isGenericEpisodeTitle);
         if (shouldLock && !item.IsLocked)

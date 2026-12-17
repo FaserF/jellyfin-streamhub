@@ -48,6 +48,8 @@ public class StreamRequestService
     private readonly IMediathekViewApiClient? _mediathekClient;
     private readonly MovieTvConsumetClient? _movieTvClient;
     private readonly DexterSyncService? _dexterSyncService;
+    private readonly AniListCatalog? _aniListCatalog;
+    private readonly SourceRegistry? _sourceRegistry;
     private readonly ConcurrentDictionary<string, StreamRequestRecord> _requests = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -60,7 +62,9 @@ public class StreamRequestService
         IHttpClientFactory? httpClientFactory = null,
         IMediathekViewApiClient? mediathekClient = null,
         MovieTvConsumetClient? movieTvClient = null,
-        DexterSyncService? dexterSyncService = null)
+        DexterSyncService? dexterSyncService = null,
+        AniListCatalog? aniListCatalog = null,
+        SourceRegistry? sourceRegistry = null)
     {
         _syncService = syncService;
         _seerrBridge = seerrBridge;
@@ -69,6 +73,8 @@ public class StreamRequestService
         _mediathekClient = mediathekClient;
         _movieTvClient = movieTvClient;
         _dexterSyncService = dexterSyncService;
+        _aniListCatalog = aniListCatalog;
+        _sourceRegistry = sourceRegistry;
         LoadPersistedPendingRequests();
     }
 
@@ -404,7 +410,18 @@ public class StreamRequestService
                 int totalEpisodes;
                 bool syncSuccess;
                 string syncMsg;
-                if (string.Equals(matchedProvider, "dexter", StringComparison.OrdinalIgnoreCase) && _dexterSyncService is not null)
+                if (string.Equals(matchedProvider, "direct-anime", StringComparison.OrdinalIgnoreCase)
+                    && _aniListCatalog != null && _sourceRegistry != null
+                    && int.TryParse(resolvedSlugs.FirstOrDefault(), out var directAniListId) && directAniListId > 0)
+                {
+                    var storageRoot = !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai";
+                    var (_, epsWritten) = await DirectArrHelper.FulfillDirectAnimeAsync(
+                        directAniListId, title, 1, null, storageRoot, _aniListCatalog, _sourceRegistry, config, _logger, CancellationToken.None).ConfigureAwait(false);
+                    totalEpisodes = epsWritten;
+                    syncSuccess = epsWritten > 0;
+                    syncMsg = epsWritten > 0 ? "Native DirectStream fulfillment completed." : "No native DirectStream episodes found.";
+                }
+                else if (string.Equals(matchedProvider, "dexter", StringComparison.OrdinalIgnoreCase) && _dexterSyncService is not null)
                 {
                     totalEpisodes = await _dexterSyncService.SyncAsync(CancellationToken.None).ConfigureAwait(false);
                     syncSuccess = true;
@@ -481,6 +498,29 @@ public class StreamRequestService
 
         if (!isBuiltIn)
         {
+            if (config.PreferNativeDirectOverConsumet
+                && config.Streaming.EnableStreamingChannels
+                && SourceRegistry.AnyEnabled
+                && _aniListCatalog != null
+                && !string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var aniPage = await _aniListCatalog.BrowseAsync("search", 1, cancellationToken, title).ConfigureAwait(false);
+                    var hit = aniPage.Items.FirstOrDefault(a => a.AvailableEpisodes is > 0);
+                    if (hit is not null)
+                    {
+                        resolvedSlugs.Clear();
+                        resolvedSlugs.Add(hit.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        return "direct-anime";
+                    }
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    _logger.LogDebug(ex, "Native AniList lookup failed for request '{Title}'", title);
+                }
+            }
+
             var franchiseSlugs = await ResolveConsumetFranchiseSlugsAsync(title, config, cancellationToken).ConfigureAwait(false);
             if (franchiseSlugs.Count > 0)
             {

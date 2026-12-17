@@ -48,7 +48,7 @@ public sealed class StreamingConfiguration
     public string DexterLibraryName { get; set; } = "Dexter";
     public string DexterStoragePath { get; set; } = "/data/streams/dexter";
     public string DexterSubscribedItems { get; set; } = string.Empty;
-    public bool EnableDexterTrending { get; set; } = true;
+    public bool EnableDexterTrending { get; set; } = false;
     public int DexterTrendingLimit { get; set; } = 25;
     public bool DexterSyncMovies { get; set; } = true;
     public bool DexterSyncTv { get; set; } = true;

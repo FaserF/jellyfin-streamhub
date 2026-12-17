@@ -51,9 +51,16 @@ public sealed class DirectStrmMigrationService(
         var converted = 0;
         var kept = 0;
 
-        if (Directory.Exists(tvRoot))
+        var tvRoots = new[] { tvRoot, "/data/tv", string.IsNullOrWhiteSpace(config.TvStoragePath) ? null : config.TvStoragePath }
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .Select(r => r!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(Directory.Exists)
+            .ToList();
+
+        foreach (var currentTvRoot in tvRoots)
         {
-            foreach (var showDir in Directory.EnumerateDirectories(tvRoot).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+            foreach (var showDir in Directory.EnumerateDirectories(currentTvRoot).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var showName = Path.GetFileName(showDir);
@@ -246,7 +253,10 @@ public sealed class DirectStrmMigrationService(
 
     internal static bool IsConsumetStrmUrl(string url) =>
         url.Contains("/AnimeKai/Stream/consumet/", StringComparison.OrdinalIgnoreCase)
-        || url.Contains("/StreamHub/Stream/consumet/", StringComparison.OrdinalIgnoreCase);
+        || url.Contains("/StreamHub/Stream/consumet/", StringComparison.OrdinalIgnoreCase)
+        || url.Contains("consumet-proxy", StringComparison.OrdinalIgnoreCase)
+        || url.Contains("/anime/hianime/watch", StringComparison.OrdinalIgnoreCase)
+        || url.Contains("/anime/hianime/stream/", StringComparison.OrdinalIgnoreCase);
 
     internal static decimal? ExtractEpisodeNumber(string filename)
     {

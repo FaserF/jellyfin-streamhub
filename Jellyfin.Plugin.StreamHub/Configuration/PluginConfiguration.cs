@@ -341,6 +341,16 @@ public partial class PluginConfiguration : BasePluginConfiguration
     public bool EnableConsumet { get; set; } = false;
 
     /// <summary>
+    /// Gets or sets a value indicating whether native zero-proxy Direct Anime/Film sources are preferred over Consumet for Seerr/*Arr requests (default: true).
+    /// </summary>
+    public bool PreferNativeDirectOverConsumet { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether AniSkip/HiAnime intro and outro markers are also written as Jellyfin timeline chapters (default: false; skip markers only).
+    /// </summary>
+    public bool WriteMediaSegmentChapters { get; set; } = false;
+
+    /// <summary>
     /// Gets or sets the Consumet integration mode ("DedicatedLibrary" [Default] or "Integrated").
     /// </summary>
     public string ConsumetIntegrationMode { get; set; } = "DedicatedLibrary";

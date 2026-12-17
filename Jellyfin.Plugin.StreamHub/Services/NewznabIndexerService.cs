@@ -156,6 +156,8 @@ public class NewznabIndexerService
                 requestBaseUrl, apiKey, config, _aniListCatalog, _tmdbCatalog, BuildRssItem, _logger, cancellationToken).ConfigureAwait(false);
             items.AddRange(directItems);
 
+            if (!config.PreferNativeDirectOverConsumet || directItems.Count == 0)
+            {
             using var animeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             animeCts.CancelAfter(TimeSpan.FromSeconds(25));
             var animeTask = Task.Run(async () =>
@@ -380,6 +382,7 @@ public class NewznabIndexerService
             {
                 int? parsedTmdb = int.TryParse(tmdbId, out var tid) ? tid : null;
                 _requestService?.RememberUpcomingRequest(resolvedQuery, parsedTmdb, "Newznab/Arr");
+            }
             }
         }
 

@@ -1,0 +1,36 @@
+using FluentAssertions;
+using Jellyfin.Plugin.StreamHub.Configuration;
+using Jellyfin.Plugin.StreamHub.Services;
+using Xunit;
+
+namespace Jellyfin.Plugin.StreamHub.Tests;
+
+public class DirectNativeAndSegmentsTests
+{
+    [Fact]
+    public void PluginConfiguration_ShouldDefaultToNativeDirectAndSkipMarkersOnlyAndDexterOnDemand()
+    {
+        var cfg = new PluginConfiguration();
+        cfg.PreferNativeDirectOverConsumet.Should().BeTrue();
+        cfg.WriteMediaSegmentChapters.Should().BeFalse();
+        cfg.Streaming.EnableDexterTrending.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("https://stream.fabiseitz.de/AnimeKai/Stream/consumet/hianime/2928.mkv", true)]
+    [InlineData("https://stream.fabiseitz.de/StreamHub/Stream/consumet/hianime/123.mkv", true)]
+    [InlineData("http://consumet-proxy:3000/anime/hianime/watch/abc", true)]
+    [InlineData("http://consumet-proxy:3000/anime/hianime/stream/55105", true)]
+    [InlineData("https://stream.fabiseitz.de/StreamHub/DirectStream/anime?aniListId=1&ep=1", false)]
+    public void DirectStrmMigrationService_ShouldDetectAllConsumetUrlVariants(string url, bool expected)
+    {
+        DirectStrmMigrationService.IsConsumetStrmUrl(url).Should().Be(expected);
+    }
+
+    [Fact]
+    public void AnimeKaiNfoReader_ShouldOnlyIdentifyFanEditsForLocking()
+    {
+        Jellyfin.Plugin.StreamHub.Providers.AbstractAnimeKaiLocalProvider<MediaBrowser.Controller.Entities.TV.Episode>.IsFanEditPath("/data/tv/One Pace/Season 01/ep1.strm").Should().BeTrue();
+        Jellyfin.Plugin.StreamHub.Providers.AbstractAnimeKaiLocalProvider<MediaBrowser.Controller.Entities.TV.Episode>.IsFanEditPath("/data/tv/The Ramparts of Ice (2026)/Season 01/ep1.strm").Should().BeFalse();
+    }
+}

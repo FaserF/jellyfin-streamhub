@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Plugin.StreamHub.Features.Streaming;
 using Jellyfin.Plugin.StreamHub.Providers.Consumet;
 using Jellyfin.Plugin.StreamHub.Services;
 using MediaBrowser.Controller;
@@ -30,11 +31,14 @@ namespace Jellyfin.Plugin.StreamHub.Providers;
 public class AnimeMediaSegmentProvider : IMediaSegmentProvider
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid SeriesId, int Season), int> MalIdCache = new();
+    private static readonly System.Text.RegularExpressions.Regex DirectAniListRx = new(@"aniListId=(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
     private readonly AniSkipService _aniSkipService;
     private readonly ILibraryManager _libraryManager;
     private readonly IChapterRepository _chapterRepository;
     private readonly HttpClient _httpClient;
     private readonly ILogger<AnimeMediaSegmentProvider> _logger;
+    private readonly AniListCatalog? _aniListCatalog;
+    private readonly HiAnimeSource? _hiAnimeSource;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AnimeMediaSegmentProvider"/> class.
@@ -44,13 +48,17 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
         ILibraryManager libraryManager,
         IChapterRepository chapterRepository,
         IHttpClientFactory httpClientFactory,
-        ILogger<AnimeMediaSegmentProvider> logger)
+        ILogger<AnimeMediaSegmentProvider> logger,
+        AniListCatalog? aniListCatalog = null,
+        HiAnimeSource? hiAnimeSource = null)
     {
         _aniSkipService = aniSkipService;
         _libraryManager = libraryManager;
         _chapterRepository = chapterRepository;
         _httpClient = httpClientFactory.CreateClient(nameof(AnimeMediaSegmentProvider));
         _logger = logger;
+        _aniListCatalog = aniListCatalog;
+        _hiAnimeSource = hiAnimeSource;
     }
 
     /// <inheritdoc />
@@ -82,7 +90,29 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
         var isAnimeSeries = ep.Series?.Genres?.Any(g =>
             g.Contains("Anime", StringComparison.OrdinalIgnoreCase) ||
             g.Contains("Animation", StringComparison.OrdinalIgnoreCase)) == true;
-        return ValueTask.FromResult(isAnimeSeries);
+        if (isAnimeSeries)
+        {
+            return ValueTask.FromResult(true);
+        }
+
+        if (ep.Path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase) && File.Exists(ep.Path))
+        {
+            try
+            {
+                var content = File.ReadAllText(ep.Path);
+                if (content.Contains("/StreamHub/DirectStream/anime", StringComparison.OrdinalIgnoreCase) ||
+                    content.Contains("/AnimeKai/Stream/", StringComparison.OrdinalIgnoreCase))
+                {
+                    return ValueTask.FromResult(true);
+                }
+            }
+            catch
+            {
+                // Ignore unreadable .strm
+            }
+        }
+
+        return ValueTask.FromResult(false);
     }
 
     /// <inheritdoc />
@@ -131,6 +161,28 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
                 if (MalIdCache.TryGetValue(cacheKey, out var cachedMal) && cachedMal > 0)
                 {
                     resolvedMalId = cachedMal;
+                }
+            }
+
+            if (resolvedMalId is null && _aniListCatalog != null && episode.Path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase) && File.Exists(episode.Path))
+            {
+                try
+                {
+                    var strmText = (await File.ReadAllTextAsync(episode.Path, cancellationToken).ConfigureAwait(false)).Trim();
+                    var m = DirectAniListRx.Match(strmText);
+                    if (m.Success && int.TryParse(m.Groups[1].Value, out var aniListId) && aniListId > 0)
+                    {
+                        var anime = await _aniListCatalog.GetAsync(aniListId, cancellationToken).ConfigureAwait(false);
+                        if (anime.MalId is > 0)
+                        {
+                            resolvedMalId = anime.MalId.Value;
+                            MalIdCache[(episode.SeriesId, seasonNum)] = resolvedMalId.Value;
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogDebug(ex, "Could not resolve MAL ID from DirectStream .strm for {Path}", episode.Path);
                 }
             }
 
@@ -208,6 +260,22 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
                         EndTicks = TimeSpan.FromSeconds(seg.EndTime).Ticks
                     });
                 }
+
+                if (_hiAnimeSource != null && (!segments.Any(s => s.Type == MediaSegmentType.Intro) || !segments.Any(s => s.Type == MediaSegmentType.Outro)))
+                {
+                    var hiSkip = await _hiAnimeSource.TryGetSkipTimesAsync(resolvedMalId.Value, episode.IndexNumber.Value, cancellationToken).ConfigureAwait(false);
+                    if (hiSkip is { } hs)
+                    {
+                        if (!segments.Any(s => s.Type == MediaSegmentType.Intro) && hs.IntroEnd > hs.IntroStart)
+                        {
+                            segments.Add(new MediaSegmentDto { ItemId = episode.Id, Type = MediaSegmentType.Intro, StartTicks = TimeSpan.FromSeconds(hs.IntroStart).Ticks, EndTicks = TimeSpan.FromSeconds(hs.IntroEnd).Ticks });
+                        }
+                        if (!segments.Any(s => s.Type == MediaSegmentType.Outro) && hs.OutroEnd > hs.OutroStart)
+                        {
+                            segments.Add(new MediaSegmentDto { ItemId = episode.Id, Type = MediaSegmentType.Outro, StartTicks = TimeSpan.FromSeconds(hs.OutroStart).Ticks, EndTicks = TimeSpan.FromSeconds(hs.OutroEnd).Ticks });
+                        }
+                    }
+                }
             }
         }
 
@@ -248,7 +316,7 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
             }
         }
 
-        if (segments.Count > 0)
+        if (segments.Count > 0 && Plugin.Instance?.Configuration?.WriteMediaSegmentChapters == true)
         {
             SaveChaptersFromSegments(episode, segments);
         }

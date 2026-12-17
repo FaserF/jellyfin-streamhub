@@ -111,6 +111,33 @@ public sealed class HiAnimeSource(SafeHttp http) : IDirectAnimeSource
         if (requireEnglishSubtitles && !subtitles.Any(s => s.Language == "en")) throw new ProviderException("HiAnime has no English subtitles for this episode. Try another provider.");
         return [new ResolvedVideo(url, "up to 1080p", Headers, false, Hls: true, Subtitles: Languages.Arrange(subtitles))];
     }
+
+    public async Task<(double IntroStart, double IntroEnd, double OutroStart, double OutroEnd)?> TryGetSkipTimesAsync(int malId, int episodeNumber, CancellationToken ct)
+    {
+        if (malId <= 0 || episodeNumber <= 0) return null;
+        try
+        {
+            var html = await http.TextAsync(new Uri(Origin, $"stream/mal/{malId}/{episodeNumber}/sub"), ct).ConfigureAwait(false);
+            var blob = Regex.Match(html, "window\\.__P\\s*=\\s*\"([A-Za-z0-9+/=]{16,})\"", RegexOptions.None, TimeSpan.FromSeconds(2));
+            if (!blob.Success) return null;
+            using var doc = JsonDocument.Parse(Decode(blob.Groups[1].Value, key));
+            if (!doc.RootElement.TryGetProperty("skip", out var skip) || skip.ValueKind != JsonValueKind.Object) return null;
+            static (double Start, double End) ReadSpan(JsonElement parent, string name)
+            {
+                if (!parent.TryGetProperty(name, out var el) || el.ValueKind != JsonValueKind.Object) return (0, 0);
+                var s = el.TryGetProperty("start", out var sv) && sv.TryGetDouble(out var sd) ? sd : 0;
+                var e = el.TryGetProperty("end", out var ev) && ev.TryGetDouble(out var ed) ? ed : 0;
+                return e > s ? (s, e) : (0, 0);
+            }
+            var (is1, ie1) = ReadSpan(skip, "intro");
+            var (os1, oe1) = ReadSpan(skip, "outro");
+            return (ie1 > is1 || oe1 > os1) ? (is1, ie1, os1, oe1) : null;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
 }
 
 public static class Languages
