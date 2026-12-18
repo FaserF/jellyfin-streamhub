@@ -154,31 +154,32 @@ internal sealed class NewsletterAiPersonalizer
             u.Username.Contains(localPart, StringComparison.OrdinalIgnoreCase));
     }
 
-    public async Task<(List<NewsletterEntry> Movies, List<NewsletterEntry> Series)> PersonalizeAsync(
+    public async Task<(List<NewsletterEntry> Movies, List<NewsletterEntry> Series, List<NewsletterRecommendation> Recommendations)> PersonalizeAsync(
         User user,
         IReadOnlyList<NewsletterEntry> movies,
         IReadOnlyList<NewsletterEntry> series,
         PluginConfiguration config,
-        CancellationToken cancellationToken)
+        string? jellyfinUrl = null,
+        Func<BaseItem, bool, CancellationToken, Task<string?>>? resolvePosterAsync = null,
+        CancellationToken cancellationToken = default)
     {
-        if (_chatClient == null || (movies.Count == 0 && series.Count == 0))
+        if (_chatClient == null || string.IsNullOrWhiteSpace(config.OmniRouteBaseUrl) || (movies.Count == 0 && series.Count == 0))
         {
-            return (movies.ToList(), series.ToList());
+            return (movies.ToList(), series.ToList(), new List<NewsletterRecommendation>());
         }
-
-        var maxTotal = Math.Clamp(config.NewsletterAiMaxCandidates > 0 ? config.NewsletterAiMaxCandidates : 24, 6, 40);
-        var maxMovies = series.Count == 0 ? maxTotal : Math.Min(movies.Count, Math.Max(4, maxTotal / 2));
-        var maxSeries = movies.Count == 0 ? maxTotal : Math.Min(series.Count, Math.Max(4, maxTotal - maxMovies));
-
-        var sortMode = config.NewsletterHighlightSortMode ?? "rating_newest";
-        var movieCandidates = NewsletterHtmlBuilder.SelectHighlights(movies, maxMovies, sortMode);
-        var seriesCandidates = NewsletterHtmlBuilder.SelectHighlights(series, maxSeries, sortMode);
 
         var (tasteSummary, topGenres) = BuildCompactTasteSummary(user, config);
         if (string.IsNullOrWhiteSpace(tasteSummary))
         {
-            return (movies.ToList(), series.ToList());
+            return (movies.ToList(), series.ToList(), new List<NewsletterRecommendation>());
         }
+
+        var maxTotal = Math.Clamp(config.NewsletterAiMaxCandidates > 0 ? config.NewsletterAiMaxCandidates : 40, 12, 60);
+        var maxMovies = series.Count == 0 ? maxTotal : Math.Min(movies.Count, Math.Max(6, maxTotal / 2));
+        var maxSeries = movies.Count == 0 ? maxTotal : Math.Min(series.Count, Math.Max(6, maxTotal - maxMovies));
+
+        var movieCandidates = PreRankForTaste(movies, topGenres, maxMovies);
+        var seriesCandidates = PreRankForTaste(series, topGenres, maxSeries);
 
         var candidateSb = new StringBuilder();
         var indexToId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -215,24 +216,192 @@ internal sealed class NewsletterAiPersonalizer
                 userPrompt,
                 cancellationToken,
                 modelOverride: modelOverride,
-                maxTokensOverride: 512,
+                maxTokensOverride: 768,
                 temperatureOverride: 0.2).ConfigureAwait(false);
             scoresById = ParseScores(raw, indexToId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Newsletter AI scoring failed for user {User}; falling back to genre/rating heuristic.", user.Username);
-            scoresById = BuildFallbackScores(movieCandidates.Concat(seriesCandidates), topGenres);
+            _logger.LogWarning(ex, "Newsletter AI scoring failed for user {User}; falling back to standard sorting.", user.Username);
+            return (movies.ToList(), series.ToList(), new List<NewsletterRecommendation>());
         }
 
         if (scoresById.Count == 0)
         {
-            scoresById = BuildFallbackScores(movieCandidates.Concat(seriesCandidates), topGenres);
+            _logger.LogWarning("Newsletter AI returned empty scores for user {User}; falling back to standard sorting.", user.Username);
+            return (movies.ToList(), series.ToList(), new List<NewsletterRecommendation>());
         }
 
         var updatedMovies = movies.Select(m => scoresById.TryGetValue(m.Id, out var sc) ? m with { AiMatchPercent = sc } : m).ToList();
         var updatedSeries = series.Select(s => scoresById.TryGetValue(s.Id, out var sc) ? s with { AiMatchPercent = sc } : s).ToList();
-        return (updatedMovies, updatedSeries);
+
+        var existingIds = movies.Select(m => m.Id).Concat(series.Select(s => s.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var recommendations = await GenerateWatchNextRecommendationsAsync(
+            user,
+            tasteSummary,
+            topGenres,
+            existingIds,
+            config,
+            jellyfinUrl,
+            resolvePosterAsync,
+            cancellationToken).ConfigureAwait(false);
+
+        return (updatedMovies, updatedSeries, recommendations);
+    }
+
+    private static List<NewsletterEntry> PreRankForTaste(
+        IReadOnlyList<NewsletterEntry> items,
+        HashSet<string> topGenres,
+        int limit)
+    {
+        if (items.Count <= limit)
+        {
+            return items.ToList();
+        }
+
+        return items
+            .OrderByDescending(i =>
+            {
+                var overlap = i.Genres != null ? i.Genres.Count(g => topGenres.Contains(g)) : 0;
+                var rating = i.Rating ?? 0.0;
+                return (overlap * 15.0) + (rating * 2.0);
+            })
+            .ThenByDescending(i => i.AddedUtc)
+            .Take(limit)
+            .ToList();
+    }
+
+    private async Task<List<NewsletterRecommendation>> GenerateWatchNextRecommendationsAsync(
+        User user,
+        string tasteSummary,
+        HashSet<string> topGenres,
+        HashSet<string> excludeIds,
+        PluginConfiguration config,
+        string? jellyfinUrl,
+        Func<BaseItem, bool, CancellationToken, Task<string?>>? resolvePosterAsync,
+        CancellationToken cancellationToken)
+    {
+        var result = new List<NewsletterRecommendation>();
+        if (_chatClient == null || _userDataManager == null)
+        {
+            return result;
+        }
+
+        try
+        {
+            var isDe = string.Equals(config.NewsletterLanguage, "de", StringComparison.OrdinalIgnoreCase);
+            var excludedGenres = (config.NewsletterExcludedGenres ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var excludedPaths = (config.NewsletterExcludedPaths ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+            var pool = _libraryManager.GetItemList(new InternalItemsQuery(user)
+            {
+                IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
+                Recursive = true,
+                IsVirtualItem = false,
+                IsPlayed = false,
+                DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
+            });
+
+            var candidates = pool
+                .Where(item => !excludeIds.Contains(item.Id.ToString("N")))
+                .Where(item => !string.IsNullOrWhiteSpace(item.Name))
+                .Where(item => item.Genres == null || !item.Genres.Any(g => excludedGenres.Contains(g)))
+                .Where(item => string.IsNullOrWhiteSpace(item.Path) || !excludedPaths.Any(p => item.Path.Contains(p, StringComparison.OrdinalIgnoreCase)))
+                .Select(item =>
+                {
+                    var overlap = item.Genres?.Count(g => topGenres.Contains(g)) ?? 0;
+                    var score = (overlap * 15.0) + (item.CommunityRating ?? 0.0) * 2.0;
+                    return (Item: item, Score: score);
+                })
+                .OrderByDescending(x => x.Score)
+                .ThenByDescending(x => x.Item.ProductionYear ?? 0)
+                .Take(24)
+                .Select(x => x.Item)
+                .ToList();
+
+            if (candidates.Count == 0)
+            {
+                return result;
+            }
+
+            var sb = new StringBuilder();
+            var keyMap = new Dictionary<string, BaseItem>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                var c = candidates[i];
+                var key = $"r{i + 1}";
+                keyMap[key] = c;
+                var kind = c is MediaBrowser.Controller.Entities.Movies.Movie ? "M" : "S";
+                var genres = c.Genres is { Length: > 0 } ? string.Join("/", c.Genres.Take(3)) : "-";
+                var rating = c.CommunityRating is > 0 ? c.CommunityRating.Value.ToString("0.0", CultureInfo.InvariantCulture) : "-";
+                sb.AppendLine($"{key}|{kind}|{c.Name}|{c.ProductionYear?.ToString(CultureInfo.InvariantCulture) ?? "-"}|{genres}|{rating}");
+            }
+
+            var langInstr = isDe ? "German (Deutsch)" : "English";
+            var sys = $"Pick 4 to 6 unwatched movies/series that best fit this viewer's taste. Return ONLY compact JSON: {{\"picks\":[{{\"k\":\"r1\",\"why\":\"1 short sentence in {langInstr}\"}}]}}. No markdown.";
+            var usr = $"Viewer: {user.Username}\n{tasteSummary}\nLibrary candidates:\n{sb}";
+            var modelOverride = !string.IsNullOrWhiteSpace(config.NewsletterAiModel) ? config.NewsletterAiModel.Trim() : null;
+            var raw = await _chatClient.CompleteAsync(
+                config,
+                sys,
+                usr,
+                cancellationToken,
+                modelOverride: modelOverride,
+                maxTokensOverride: 600,
+                temperatureOverride: 0.4).ConfigureAwait(false);
+
+            var match = Regex.Match(raw ?? string.Empty, @"\{[\s\S]*\}");
+            if (!match.Success)
+            {
+                return result;
+            }
+
+            using var doc = JsonDocument.Parse(match.Value);
+            if (!doc.RootElement.TryGetProperty("picks", out var picksEl) || picksEl.ValueKind != JsonValueKind.Array)
+            {
+                return result;
+            }
+
+            foreach (var p in picksEl.EnumerateArray())
+            {
+                var k = p.TryGetProperty("k", out var kel) && kel.ValueKind == JsonValueKind.String ? kel.GetString()?.Trim() : null;
+                var why = p.TryGetProperty("why", out var wel) && wel.ValueKind == JsonValueKind.String ? wel.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(k) || !keyMap.TryGetValue(k, out var item))
+                {
+                    continue;
+                }
+
+                var isMovie = item is MediaBrowser.Controller.Entities.Movies.Movie;
+                var posterUrl = resolvePosterAsync != null
+                    ? await resolvePosterAsync(item, isMovie, cancellationToken).ConfigureAwait(false)
+                    : null;
+                var mediaUrl = string.IsNullOrWhiteSpace(jellyfinUrl) ? null : $"{jellyfinUrl.TrimEnd('/')}/web/#/details?id={item.Id:N}";
+                var extUrl = JellyfinNewsletterService.BuildExternalInfoUrl(item, isMovie);
+                result.Add(new NewsletterRecommendation(
+                    item.Name ?? "Unknown",
+                    isMovie ? "Movie" : "Series",
+                    item.ProductionYear,
+                    item.CommunityRating,
+                    posterUrl,
+                    mediaUrl,
+                    extUrl,
+                    !string.IsNullOrWhiteSpace(why) ? why : (isDe ? "Passt zu deinem Geschmack." : "Matches your taste.")));
+                if (result.Count >= 6)
+                {
+                    break;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Newsletter watch-next AI recommendations failed for user {User}; skipping section.", user.Username);
+            return new List<NewsletterRecommendation>();
+        }
+
+        return result;
     }
 
     private (string Summary, HashSet<string> TopGenres) BuildCompactTasteSummary(User user, PluginConfiguration config)
@@ -363,29 +532,6 @@ internal sealed class NewsletterAiPersonalizer
         catch (JsonException)
         {
             // Fall through to regex extraction
-        }
-
-        return result;
-    }
-
-    private static Dictionary<string, int> BuildFallbackScores(IEnumerable<NewsletterEntry> entries, HashSet<string> topGenres)
-    {
-        var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var e in entries)
-        {
-            var score = 50;
-            if (e.Rating is > 0)
-            {
-                score += (int)Math.Round((e.Rating.Value - 6.0) * 8.0);
-            }
-
-            if (e.Genres is { Count: > 0 } && topGenres.Count > 0)
-            {
-                var overlap = e.Genres.Count(g => topGenres.Contains(g));
-                score += overlap * 12;
-            }
-
-            result[e.Id] = Math.Clamp(score, 15, 98);
         }
 
         return result;

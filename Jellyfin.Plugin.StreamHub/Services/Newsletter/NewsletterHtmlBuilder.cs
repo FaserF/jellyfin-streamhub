@@ -24,6 +24,16 @@ internal sealed record NewsletterEntry(
     IReadOnlyList<string>? Genres = null,
     int? AiMatchPercent = null);
 
+internal sealed record NewsletterRecommendation(
+    string Title,
+    string MediaType,
+    int? Year,
+    double? Rating,
+    string? PosterUrl,
+    string? MediaUrl,
+    string? ExternalInfoUrl,
+    string Reason);
+
 internal static class NewsletterHtmlBuilder
 {
     private static readonly CultureInfo GermanCulture = CultureInfo.GetCultureInfo("de-DE");
@@ -53,7 +63,9 @@ internal static class NewsletterHtmlBuilder
         DateTime periodEndUtc,
         string? jellyfinUrl,
         int maxDisplayedItems,
-        Configuration.PluginConfiguration? config = null)
+        Configuration.PluginConfiguration? config = null,
+        IReadOnlyList<NewsletterRecommendation>? recommendations = null,
+        string? recipientUsername = null)
     {
         var maxItems = maxDisplayedItems > 0 ? maxDisplayedItems : 12;
         var movieJellyfinCount = movies.Count(m => string.Equals(m.Source, "Jellyfin", StringComparison.OrdinalIgnoreCase));
@@ -115,6 +127,11 @@ internal static class NewsletterHtmlBuilder
         }
 
         var resolvedSubtitle = ApplyVariables(subtitleTmpl, vars, htmlEncodeValues: false);
+        if (!string.IsNullOrWhiteSpace(recipientUsername))
+        {
+            var prefix = isDe ? $"Für {recipientUsername.Trim()}" : $"For {recipientUsername.Trim()}";
+            resolvedSubtitle = $"{prefix} · {resolvedSubtitle}";
+        }
         var resolvedFooter = ApplyVariables(footerText, vars, htmlEncodeValues: false);
 
         var sb = new StringBuilder();
@@ -200,6 +217,10 @@ internal static class NewsletterHtmlBuilder
 
         sb.Append(moviesSectionSb);
         sb.Append(seriesSectionSb);
+        if (recommendations is { Count: > 0 })
+        {
+            AppendRecommendationsSection(sb, recommendations, isDe);
+        }
 
         var safeUrl = !string.IsNullOrWhiteSpace(jellyfinUrl) ? WebUtility.HtmlEncode(jellyfinUrl.TrimEnd('/')) : "#";
         var seerrRaw = !string.IsNullOrWhiteSpace(config?.NewsletterSeerrUrl)
@@ -478,6 +499,60 @@ internal static class NewsletterHtmlBuilder
             sb.Append($"<p class=\"jf-muted\" style=\"margin:4px 0 12px;font-size:13px;color:#64748b;text-align:center;\">{moreText}</p>");
         }
 
+        sb.Append("</td></tr>");
+    }
+
+    private static void AppendRecommendationsSection(StringBuilder sb, IReadOnlyList<NewsletterRecommendation> recommendations, bool isDe)
+    {
+        var heading = isDe
+            ? "🎯 Empfehlungen für dich — Was du als Nächstes schauen solltest"
+            : "🎯 Recommended for you — What to watch next";
+        sb.Append($"""
+<tr><td style="padding:20px 24px 8px;">
+  <h2 class="jf-heading" style="margin:0 0 12px;font-size:18px;color:#0f172a;border-bottom:1px solid #e2e8f0;padding-bottom:8px;">{WebUtility.HtmlEncode(heading)}</h2>
+""");
+        foreach (var rec in recommendations)
+        {
+            var link = !string.IsNullOrWhiteSpace(rec.MediaUrl) ? WebUtility.HtmlEncode(rec.MediaUrl) : "#";
+            var extUrl = !string.IsNullOrWhiteSpace(rec.ExternalInfoUrl) ? WebUtility.HtmlEncode(rec.ExternalInfoUrl) : null;
+            var yearLabel = rec.Year is > 1900 ? rec.Year.Value.ToString(CultureInfo.InvariantCulture) : "k. A.";
+            var yearBadgeInner = $"<span style=\"background:#334155;color:#e2e8f0;padding:2px 7px;border-radius:4px;font-size:11px;\">{WebUtility.HtmlEncode(yearLabel)}</span>";
+            var yearHtml = extUrl != null
+                ? $"<a href=\"{extUrl}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"text-decoration:none;\">{yearBadgeInner}</a>"
+                : yearBadgeInner;
+            var ratingHtml = string.Empty;
+            if (rec.Rating is > 0)
+            {
+                var ratingInner = $"<span style=\"background:#334155;color:#fbbf24;padding:2px 6px;border-radius:4px;font-size:11px;margin-left:6px;\">★ {rec.Rating.Value.ToString("0.0", GermanCulture)}</span>";
+                ratingHtml = extUrl != null
+                    ? $"<a href=\"{extUrl}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"text-decoration:none;\">{ratingInner}</a>"
+                    : ratingInner;
+            }
+            var typeLabel = string.Equals(rec.MediaType, "Series", StringComparison.OrdinalIgnoreCase)
+                ? (isDe ? "Serie" : "Series")
+                : (isDe ? "Film" : "Movie");
+            var typeBadge = $"<span style=\"background:#7c3aed;color:#ffffff;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:bold;margin-right:6px;\">{typeLabel}</span>";
+            var posterCell = !string.IsNullOrWhiteSpace(rec.PosterUrl)
+                ? $"<td width=\"76\" valign=\"top\" style=\"padding:12px 0 12px 12px;\"><a href=\"{link}\"><img src=\"{WebUtility.HtmlEncode(rec.PosterUrl)}\" alt=\"{WebUtility.HtmlEncode(rec.Title)}\" width=\"64\" height=\"96\" style=\"display:block;border-radius:6px;object-fit:cover;background:#1e293b;\" /></a></td>"
+                : string.Empty;
+
+            sb.Append($"""
+  <table role="presentation" class="jf-item" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:12px;">
+    <tr>
+      {posterCell}
+      <td valign="top" style="padding:12px 14px;">
+        <div style="margin-bottom:6px;">
+          {typeBadge}{yearHtml}{ratingHtml}
+        </div>
+        <div style="font-size:16px;font-weight:bold;margin-bottom:6px;">
+          <a href="{link}" class="jf-title" style="color:#0f172a;text-decoration:none;">{WebUtility.HtmlEncode(rec.Title)}</a>
+        </div>
+        <div class="jf-text" style="font-size:13px;color:#334155;line-height:1.4;">{WebUtility.HtmlEncode(rec.Reason)}</div>
+      </td>
+    </tr>
+  </table>
+""");
+        }
         sb.Append("</td></tr>");
     }
 }
