@@ -233,12 +233,14 @@ internal static class ConsumetLibraryHygieneHelper
                     continue;
                 }
 
-                // Prefer unsuffixed canonical .strm, else [Japanese (Sub)], else first
-                var keep = files.FirstOrDefault(f =>
-                        !f.EndsWith(" - [English (Dub)].strm", StringComparison.OrdinalIgnoreCase) &&
-                        !f.EndsWith(" - [Japanese (Sub)].strm", StringComparison.OrdinalIgnoreCase))
-                    ?? files.FirstOrDefault(f => f.EndsWith(" - [Japanese (Sub)].strm", StringComparison.OrdinalIgnoreCase))
-                    ?? files[0];
+                // Prefer unsuffixed canonical .strm, non-generic episode title, existing .nfo, else [Japanese (Sub)], else first
+                var keep = files
+                    .OrderBy(f => f.EndsWith(" - [English (Dub)].strm", StringComparison.OrdinalIgnoreCase) ||
+                                  f.EndsWith(" - [Japanese (Sub)].strm", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+                    .ThenBy(f => Regex.IsMatch(Path.GetFileName(f), @"-\s*Episode\s+\d+(?:\s*-\s*\[.*\])?\.strm$", RegexOptions.IgnoreCase) ? 1 : 0)
+                    .ThenBy(f => File.Exists(Path.ChangeExtension(f, ".nfo")) ? 0 : 1)
+                    .ThenBy(f => f.EndsWith(" - [Japanese (Sub)].strm", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                    .First();
 
                 var targetPath = keep
                     .Replace(" - [English (Dub)].strm", ".strm", StringComparison.OrdinalIgnoreCase)
