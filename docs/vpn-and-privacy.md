@@ -1,36 +1,33 @@
-# VPN & Privacy Routing (Features, Architecture & Risks)
+# VPN & Privacy Best Practices
 
-`Jellyfin.Plugin.StreamHub` and `consumet-proxy` include universal VPN proxy routing compatible with any HTTP, HTTPS, or SOCKS5 proxy (such as **Gluetun**, WireGuard/OpenVPN proxy containers, or external VPN gateways).
-
----
-
-## 1. Routing Modes & Scope
-
-### Modes (`VpnMode` / `VPN_MODE`)
-
-- **`Off` *(default)*:** All requests connect directly over HTTPS.
-- **`Always`:** Routes matching traffic through `VpnProxyUrl` at all times.
-- **`OnDemand`:** Activates proxy routing only when streaming/scraping requests occur.
-- **`KomodoOnDemand`:** Automatically wakes an idle VPN Docker stack via Komodo Core API (`VpnKomodoUrl`, `VpnKomodoApiKey`, `VpnKomodoApiSecret`, `VpnKomodoStackId`) when a stream/scrape request arrives, and waits until the proxy is reachable.
-
-### Route Scope (`VpnRouteScope` / `VPN_ROUTE_SCOPE`)
-
-- **`UncertainOnly` *(default, recommended)*:** Routes third-party scraping and streaming hosts (`hianime`, `zoro`, `animepahe`, `flixhq`, `sflix`, `himovies`, `goku`, `dramacool`, `narutokai`, `bleachkai`) through the VPN tunnel while keeping official metadata APIs (`AniList`, `AniSkip`, `Jikan`, `TVMaze`, `Seerr`) direct for minimal latency.
-- **`All`:** Routes all outbound HTTP requests from the plugin and `consumet-proxy` through the VPN proxy.
-
-### Streaming-Optimized Tunneling
-
-- Persistent `CONNECT` keep-alive agents (`consumet-proxy/vpnClient.js`) and `SocketsHttpHandler.Proxy` (`VpnRoutingService.cs`) minimize TLS handshake overhead when proxying short HLS `.ts` video segments.
-- **Control Endpoints:**
-  - Jellyfin: `GET /StreamHub/Vpn/Status`, `POST /StreamHub/Vpn/Start`
-  - `consumet-proxy`: `GET /vpn/status`, `POST /vpn/start`
+`Jellyfin.Plugin.StreamHub` supports routing outbound HTTP and HLS stream traffic through an HTTP or SOCKS5 VPN proxy (for example [Gluetun](https://github.com/qdm12/gluetun)) with **on-demand Komodo VPN wake** (`VpnRoutingService`) and zero-downtime transport isolation.
 
 ---
 
-## 2. Privacy & Security Risks (Important)
+## Configuration Reference
 
-> [!WARNING]
-> **Direct HTTPS is NOT anonymity.** While AnimeKai strictly enforces a **Zero-Torrent / Zero-P2P policy** (no BitTorrent swarms, no DHT, no seeding, no public swarm IP exposure), direct HTTPS streaming still carries distinct privacy and operational risks that you must understand:
+| Setting | Default | Purpose |
+|---|---|---|
+| `VpnMode` | `Off` | Proxy mode: `Off`, `HttpProxy`, `Socks5Proxy`, or `KomodoOnDemand`. |
+| `VpnProxyUrl` | `http://gluetun:8888` | HTTP (`:8888`) or SOCKS5 (`socks5://gluetun:1080`) proxy endpoint. |
+| `VpnRouteScope` | `UncertainOnly` | `UncertainOnly` (routes scraper & stream traffic via VPN while keeping AniList/Jikan/TVMaze direct) or `AllExternal`. |
+| `VpnAutoStartKomodoUrl` | `""` | Optional Komodo Core API URL for on-demand VPN stack wake. |
+| `VpnAutoStartKomodoApiKey` / `Secret` | `""` | Komodo API credentials (`X-Api-Key` / `X-Api-Secret`). |
+| `VpnAutoStartKomodoStackName` | `"vpn"` | Komodo stack name to deploy on demand (`KomodoOnDemand`). |
+| `VpnIdleShutdownMinutes` | `15` | Automatically stops the on-demand VPN stack after `N` minutes without active streams (`0` = never auto-stop). |
+
+---
+
+## `consumet-proxy` Privacy Hardening
+
+For maximum DNS/TLS privacy on the bundled `consumet-proxy` container:
+
+1. **Attach to Gluetun (`network_mode: service:gluetun`):** Guarantees all scraper requests exit through the VPN tunnel with a firewall kill-switch.
+2. **DNS-over-HTTPS (`DOH_ENABLED=true`):** Forces Node.js DNS lookups over DoH (`1.1.1.1` / `9.9.9.9`) so plaintext UDP port-53 DNS leaks cannot occur inside the container.
+
+---
+
+## Security & Privacy Risks
 
 1. **Upstream IP Visibility:** Without a VPN proxy (`VpnMode = Off`), third-party streaming CDNs and scraper targets see your server's public IP address.
 2. **ISP / DNS Metadata:** Even with HTTPS, unencrypted DNS queries and TLS SNI headers reveal the domains contacted to your ISP or local network operator. Enable `DOH_ENABLED=true` in `consumet-proxy` and route through a trusted VPN proxy (e.g., Gluetun with built-in kill-switch) if you require transport-level privacy.
@@ -43,4 +40,3 @@
 
 - External provider media and site requests made through SafeHttp are HTTPS-only (port 443) and restricted to allowed hosts.
 - When EnableVpn is set and VpnProxyUrl is configured, these requests are routed through the VPN proxy. Metadata hosts (AniList, TMDB, MusicBrainz, etc.) stay direct.
-

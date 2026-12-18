@@ -17,8 +17,8 @@
 | **[AniList](https://anilist.co/)** | GraphQL anime metadata, artwork, and ID mapping API. |
 | **[Jikan (MyAnimeList)](https://jikan.moe/)** | Unofficial MyAnimeList REST API used for episode/discovery fallback. |
 | **[TVMaze](https://www.tvmaze.com/)** | Episode title and air-date fallback API. |
-| **[ani.zip](https://api.ani.zip/)** | Cross-database anime ID mappings (AniList ↔ MAL ↔ TVDB ↔ IMDB). |
-| **[AniSkip](https://aniskip.com/)** | Crowdsourced anime OP/ED/recap skip timestamps (`api.aniskip.com/v2`). |
+| **[ani.zip](https://github.com/Fribb/anime-lists)** | Cross-database anime ID mappings (AniList ↔ MAL ↔ TVDB ↔ IMDB). |
+| **[AniSkip](https://github.com/lexesjan/aniskip-extension)** | Crowdsourced anime OP/ED/recap skip timestamps (`api.aniskip.com/v2`). |
 | **[Jellyseerr](https://github.com/Fallenbagel/jellyseerr) / [Overseerr](https://overseerr.dev/)** | Media discovery and user request management integration. |
 | **[Gluetun](https://github.com/qdm12/gluetun)** | Lightweight VPN client container recommended for HTTP/SOCKS5 proxy routing. |
 | **[Jellyfin.Plugin.YouTube (FaserF)](https://github.com/FaserF/youtube-jellyfin)** | Companion plugin providing YouTube Fan-Dub audio muxing & standalone playback. |
