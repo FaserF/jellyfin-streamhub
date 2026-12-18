@@ -204,9 +204,17 @@ public class AnimeDownloadEmulationService
                 var specificEp = payload.Episode > 0 ? payload.Episode : (int?)null;
                 var (targetDir, _) = await DirectArrHelper.FulfillDirectAnimeAsync(
                     aniListId, payload.ShowTitle, payload.Season, specificEp, root, _aniListCatalog, _sourceRegistry, config, _logger, CancellationToken.None).ConfigureAwait(false);
-                TriggerTargetedScan(targetDir);
-                job.StoragePath = targetDir;
-                job.Status = "Completed";
+                if (!string.IsNullOrWhiteSpace(targetDir))
+                {
+                    TriggerTargetedScan(targetDir);
+                    job.StoragePath = targetDir;
+                    job.Status = "Completed";
+                }
+                else
+                {
+                    job.Status = "Failed";
+                }
+
                 job.CompletedUtc = DateTime.UtcNow;
                 return;
             }
@@ -214,9 +222,17 @@ public class AnimeDownloadEmulationService
             if (string.Equals(payload.Source, "direct-film", StringComparison.OrdinalIgnoreCase))
             {
                 var targetDir = await DirectArrHelper.FulfillDirectFilmAsync(payload, _tmdbCatalog, config, CancellationToken.None).ConfigureAwait(false);
-                TriggerTargetedScan(targetDir);
-                job.StoragePath = targetDir;
-                job.Status = "Completed";
+                if (!string.IsNullOrWhiteSpace(targetDir))
+                {
+                    TriggerTargetedScan(targetDir);
+                    job.StoragePath = targetDir;
+                    job.Status = "Completed";
+                }
+                else
+                {
+                    job.Status = "Failed";
+                }
+
                 job.CompletedUtc = DateTime.UtcNow;
                 return;
             }
@@ -250,9 +266,17 @@ public class AnimeDownloadEmulationService
                 }
 
                 await File.WriteAllTextAsync(strmFile, streamUrl, CancellationToken.None).ConfigureAwait(false);
-                TriggerTargetedScan(targetDir);
-                job.StoragePath = targetDir;
-                job.Status = "Completed";
+                if (!string.IsNullOrWhiteSpace(targetDir))
+                {
+                    TriggerTargetedScan(targetDir);
+                    job.StoragePath = targetDir;
+                    job.Status = "Completed";
+                }
+                else
+                {
+                    job.Status = "Failed";
+                }
+
                 job.CompletedUtc = DateTime.UtcNow;
                 return;
             }

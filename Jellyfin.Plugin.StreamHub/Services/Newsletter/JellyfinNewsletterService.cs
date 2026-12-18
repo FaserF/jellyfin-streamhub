@@ -85,7 +85,8 @@ public sealed class JellyfinNewsletterService
                     jfUrl,
                     (item, isMovie, ct) => ResolvePosterUrlAsync(item, isMovie, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, ct),
                     cancellationToken).ConfigureAwait(false);
-                html = NewsletterHtmlBuilder.BuildHtml(pMovies, pSeries, cutoffUtc, nowUtc, jfUrl, config.NewsletterMaxDisplayedItems, config, recs, previewUser.Username);
+                var (finalMovies, finalSeries) = await EnrichDisplayedPostersAsync(pMovies, pSeries, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
+                html = NewsletterHtmlBuilder.BuildHtml(finalMovies, finalSeries, cutoffUtc, nowUtc, jfUrl, config.NewsletterMaxDisplayedItems, config, recs, previewUser.Username);
             }
         }
 
@@ -154,7 +155,8 @@ public sealed class JellyfinNewsletterService
                         jfUrl,
                         (item, isMovie, ct) => ResolvePosterUrlAsync(item, isMovie, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, ct),
                         cancellationToken).ConfigureAwait(false);
-                    recipientHtml = NewsletterHtmlBuilder.BuildHtml(pMovies, pSeries, cutoffUtc, nowUtc, jfUrl, config.NewsletterMaxDisplayedItems, config, recs, jfUser.Username);
+                    var (finalMovies, finalSeries) = await EnrichDisplayedPostersAsync(pMovies, pSeries, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
+                    recipientHtml = NewsletterHtmlBuilder.BuildHtml(finalMovies, finalSeries, cutoffUtc, nowUtc, jfUrl, config.NewsletterMaxDisplayedItems, config, recs, jfUser.Username);
                 }
 
                 await SendEmailAsync(config, new[] { recipient }, subject, recipientHtml, cancellationToken).ConfigureAwait(false);
@@ -200,12 +202,13 @@ public sealed class JellyfinNewsletterService
             : config.PublicServerUrl?.TrimEnd('/');
 
         var (folderMap, locationPrefixes) = BuildCollectionFolderMap();
-        var movies = await CollectMoviesAsync(cutoffUtc, config, folderMap, locationPrefixes, excludedLibraries, excludedPaths, excludedGenres, jfUrl, tmdbCache, cancellationToken).ConfigureAwait(false);
-        var series = await CollectSeriesAsync(cutoffUtc, config, folderMap, locationPrefixes, excludedLibraries, excludedPaths, excludedGenres, jfUrl, tmdbCache, cancellationToken).ConfigureAwait(false);
+        var movies = CollectMoviesLocal(cutoffUtc, config, folderMap, locationPrefixes, excludedLibraries, excludedPaths, excludedGenres, jfUrl);
+        var series = CollectSeriesLocal(cutoffUtc, config, folderMap, locationPrefixes, excludedLibraries, excludedPaths, excludedGenres, jfUrl);
         _logger.LogInformation("Newsletter collected {Movies} movies and {Series} series since {Cutoff:O} in {ElapsedMs}ms.",
             movies.Count, series.Count, cutoffUtc, sw.ElapsedMilliseconds);
 
-        var html = NewsletterHtmlBuilder.BuildHtml(movies, series, cutoffUtc, nowUtc, jfUrl, config.NewsletterMaxDisplayedItems, config);
+        var (enrichedMovies, enrichedSeries) = await EnrichDisplayedPostersAsync(movies, series, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
+        var html = NewsletterHtmlBuilder.BuildHtml(enrichedMovies, enrichedSeries, cutoffUtc, nowUtc, jfUrl, config.NewsletterMaxDisplayedItems, config);
         var mJf = movies.Count(m => string.Equals(m.Source, "Jellyfin", StringComparison.OrdinalIgnoreCase));
         var mEm = movies.Count(m => string.Equals(m.Source, "Emby", StringComparison.OrdinalIgnoreCase));
         var sJf = series.Count(s => string.Equals(s.Source, "Jellyfin", StringComparison.OrdinalIgnoreCase));
@@ -214,7 +217,7 @@ public sealed class JellyfinNewsletterService
         return (cutoffUtc, nowUtc, movies, series, subject, html, jfUrl);
     }
 
-    private async Task<List<NewsletterEntry>> CollectMoviesAsync(
+    private List<NewsletterEntry> CollectMoviesLocal(
         DateTime cutoffUtc,
         PluginConfiguration config,
         IReadOnlyDictionary<Guid, string> folderMap,
@@ -222,9 +225,7 @@ public sealed class JellyfinNewsletterService
         IReadOnlyList<string> excludedLibraries,
         IReadOnlyList<string> excludedPaths,
         IReadOnlyList<string> excludedGenres,
-        string? jfUrl,
-        Dictionary<string, string?> tmdbCache,
-        CancellationToken cancellationToken)
+        string? jfUrl)
     {
         var items = _libraryManager.GetItemList(new InternalItemsQuery
         {
@@ -251,7 +252,7 @@ public sealed class JellyfinNewsletterService
                 continue;
             }
 
-            var posterUrl = await ResolvePosterUrlAsync(movie, isMovie: true, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, cancellationToken).ConfigureAwait(false);
+            var posterUrl = ResolveLocalPosterUrl(movie, jfUrl);
             result.Add(new NewsletterEntry(
                 movie.Id.ToString("N"),
                 movie.Name ?? "Unbekannter Film",
@@ -305,7 +306,7 @@ public sealed class JellyfinNewsletterService
         return null;
     }
 
-    private async Task<List<NewsletterEntry>> CollectSeriesAsync(
+    private List<NewsletterEntry> CollectSeriesLocal(
         DateTime cutoffUtc,
         PluginConfiguration config,
         IReadOnlyDictionary<Guid, string> folderMap,
@@ -313,9 +314,7 @@ public sealed class JellyfinNewsletterService
         IReadOnlyList<string> excludedLibraries,
         IReadOnlyList<string> excludedPaths,
         IReadOnlyList<string> excludedGenres,
-        string? jfUrl,
-        Dictionary<string, string?> tmdbCache,
-        CancellationToken cancellationToken)
+        string? jfUrl)
     {
         var recentSeries = _libraryManager.GetItemList(new InternalItemsQuery
         {
@@ -350,7 +349,7 @@ public sealed class JellyfinNewsletterService
                 continue;
             }
 
-            var posterUrl = await ResolvePosterUrlAsync(show, isMovie: false, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, cancellationToken).ConfigureAwait(false);
+            var posterUrl = ResolveLocalPosterUrl(show, jfUrl);
             result.Add(new NewsletterEntry(
                 show.Id.ToString("N"),
                 show.Name ?? "Unbekannte Serie",
@@ -457,6 +456,29 @@ public sealed class JellyfinNewsletterService
     {
         var path = (item.Path ?? string.Empty).Replace('\\', '/');
 
+        // 0. Prefer explicit "Remote Source: <Name>" tag on item or sidecar NFO (survives merging into main Filme/Serien libraries).
+        if (item.Tags != null)
+        {
+            foreach (var tag in item.Tags)
+            {
+                if (!string.IsNullOrWhiteSpace(tag) &&
+                    tag.StartsWith("Remote Source:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var label = tag["Remote Source:".Length..].Trim();
+                    if (!string.IsNullOrWhiteSpace(label))
+                    {
+                        return label;
+                    }
+                }
+            }
+        }
+
+        var nfoSource = ReadRemoteSourceFromNfo(path, item is Movie);
+        if (!string.IsNullOrWhiteSpace(nfoSource))
+        {
+            return nfoSource;
+        }
+
         // 1. Auto-detect federated profile directory: .../profiles/<slug>/...
         var profileMatch = ProfilePathRegex.Match(path);
         if (profileMatch.Success)
@@ -486,9 +508,12 @@ public sealed class JellyfinNewsletterService
             }
         }
 
-        // 4. Auto-detect generic federated /emby or AnimeKai root
+        // 4. Auto-detect generic federated /emby or AnimeKai root or tags/tags in merged libraries
         if (folderName.Contains("Emby", StringComparison.OrdinalIgnoreCase) ||
-            path.Contains("/emby/", StringComparison.OrdinalIgnoreCase))
+            path.Contains("/emby/", StringComparison.OrdinalIgnoreCase) ||
+            path.Contains("[EmbySeries-", StringComparison.OrdinalIgnoreCase) ||
+            path.Contains("[EmbyMovie-", StringComparison.OrdinalIgnoreCase) ||
+            (item.Tags?.Any(t => string.Equals(t, "Emby-Federated", StringComparison.OrdinalIgnoreCase)) == true))
         {
             return "Emby";
         }
@@ -498,7 +523,87 @@ public sealed class JellyfinNewsletterService
             return "AnimeKai";
         }
 
+        if (path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
+        {
+            try
+            {
+                var strmUrl = File.ReadAllText(path).Trim();
+                if (strmUrl.Contains("/StreamHub/DirectStream/", StringComparison.OrdinalIgnoreCase) ||
+                    strmUrl.Contains("/AnimeKai/Stream/consumet/", StringComparison.OrdinalIgnoreCase))
+                {
+                    return "AnimeKai";
+                }
+
+                if (strmUrl.Contains("/emby/", StringComparison.OrdinalIgnoreCase) ||
+                    strmUrl.Contains("/Emby/", StringComparison.OrdinalIgnoreCase))
+                {
+                    return "Emby";
+                }
+            }
+            catch (IOException)
+            {
+                // Ignore transient mount error
+            }
+        }
+
         return "Local";
+    }
+
+    private static string? ReadRemoteSourceFromNfo(string itemPath, bool isMovie)
+    {
+        if (string.IsNullOrWhiteSpace(itemPath))
+        {
+            return null;
+        }
+
+        string? nfoPath = null;
+        if (isMovie)
+        {
+            var dir = Path.GetDirectoryName(itemPath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                var sidecar = Path.ChangeExtension(itemPath, ".nfo");
+                var movieNfo = Path.Combine(dir, "movie.nfo");
+                nfoPath = File.Exists(sidecar) ? sidecar : (File.Exists(movieNfo) ? movieNfo : null);
+            }
+        }
+        else if (Directory.Exists(itemPath))
+        {
+            var showNfo = Path.Combine(itemPath, "tvshow.nfo");
+            if (File.Exists(showNfo))
+            {
+                nfoPath = showNfo;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(nfoPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            var doc = System.Xml.Linq.XDocument.Load(nfoPath);
+            var tagVal = doc.Root?.Elements("tag")
+                .Select(e => e.Value?.Trim())
+                .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v) &&
+                                     v.StartsWith("Remote Source:", StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrWhiteSpace(tagVal))
+            {
+                return tagVal["Remote Source:".Length..].Trim();
+            }
+
+            if (doc.Root?.Elements("tag").Any(e => string.Equals(e.Value?.Trim(), "Emby-Federated", StringComparison.OrdinalIgnoreCase)) == true)
+            {
+                return "Emby";
+            }
+        }
+        catch (Exception ex) when (ex is IOException or System.Xml.XmlException)
+        {
+            return null;
+        }
+
+        return null;
     }
 
     private static string FormatSlugLabel(string slug)
@@ -803,6 +908,78 @@ public sealed class JellyfinNewsletterService
         }
 
         return null;
+    }
+
+    private string? ResolveLocalPosterUrl(BaseItem item, string? jfUrl)
+    {
+        if (string.IsNullOrWhiteSpace(jfUrl))
+        {
+            return null;
+        }
+
+        if (item.HasImage(MediaBrowser.Model.Entities.ImageType.Primary))
+        {
+            return $"{jfUrl}/Items/{item.Id:N}/Images/Primary?maxWidth=300&quality=90";
+        }
+
+        if (item.HasImage(MediaBrowser.Model.Entities.ImageType.Thumb))
+        {
+            return $"{jfUrl}/Items/{item.Id:N}/Images/Thumb?maxWidth=300&quality=90";
+        }
+
+        if (item.HasImage(MediaBrowser.Model.Entities.ImageType.Backdrop))
+        {
+            return $"{jfUrl}/Items/{item.Id:N}/Images/Backdrop?maxWidth=300&quality=90";
+        }
+
+        return null;
+    }
+
+    private async Task<(List<NewsletterEntry> Movies, List<NewsletterEntry> Series)> EnrichDisplayedPostersAsync(
+        List<NewsletterEntry> movies,
+        List<NewsletterEntry> series,
+        string? jfUrl,
+        PluginConfiguration config,
+        Dictionary<string, string?> tmdbCache,
+        CancellationToken cancellationToken)
+    {
+        var maxDisplayed = config.NewsletterMaxDisplayedItems > 0 ? config.NewsletterMaxDisplayedItems : 25;
+        var outMovies = new List<NewsletterEntry>(movies.Count);
+        var outSeries = new List<NewsletterEntry>(series.Count);
+
+        for (var i = 0; i < movies.Count; i++)
+        {
+            var entry = movies[i];
+            if (i < maxDisplayed && string.IsNullOrWhiteSpace(entry.PosterUrl) && Guid.TryParse(entry.Id, out var id))
+            {
+                var item = _libraryManager.GetItemById(id);
+                if (item != null)
+                {
+                    var poster = await ResolvePosterUrlAsync(item, isMovie: true, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, cancellationToken).ConfigureAwait(false);
+                    entry = entry with { PosterUrl = poster };
+                }
+            }
+
+            outMovies.Add(entry);
+        }
+
+        for (var i = 0; i < series.Count; i++)
+        {
+            var entry = series[i];
+            if (i < maxDisplayed && string.IsNullOrWhiteSpace(entry.PosterUrl) && Guid.TryParse(entry.Id, out var id))
+            {
+                var item = _libraryManager.GetItemById(id);
+                if (item != null)
+                {
+                    var poster = await ResolvePosterUrlAsync(item, isMovie: false, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, cancellationToken).ConfigureAwait(false);
+                    entry = entry with { PosterUrl = poster };
+                }
+            }
+
+            outSeries.Add(entry);
+        }
+
+        return (outMovies, outSeries);
     }
 
     private static List<string> SplitCsv(string? csv) =>

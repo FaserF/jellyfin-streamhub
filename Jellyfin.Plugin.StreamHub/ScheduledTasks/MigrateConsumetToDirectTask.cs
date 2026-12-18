@@ -40,12 +40,45 @@ public sealed class MigrateConsumetToDirectTask : IScheduledTask
     {
         progress.Report(5);
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
+        var tvRoots = CanonicalTvRootHelper.GetAllTvRoots(config);
+        var excludedTokens = (config.ConsumetExcludedShows ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        var prunedExcluded = Providers.Consumet.ConsumetLibraryHygieneHelper.PruneExcludedFolders(tvRoots, excludedTokens, _logger);
+        progress.Report(15);
+
+        var relocatedSequels = Providers.Consumet.ConsumetLibraryHygieneHelper.RelocateMisfiledSequelEpisodes(tvRoots, _logger);
+        progress.Report(25);
+
+        var (mergedFiles, removedCrossDups, removedDirs) = CanonicalTvRootHelper.ConsolidateDuplicateSeriesFolders(tvRoots, _logger);
+        progress.Report(40);
+
+        var brokenNfosRemoved = Providers.Consumet.ConsumetLibraryHygieneHelper.RepairOrRemoveBrokenEpisodeNfos(tvRoots, _logger);
+        progress.Report(55);
+
         var report = await _migrationService.MigrateConsumetToDirectAsync(config, dryRun: false, cancellationToken).ConfigureAwait(false);
+        progress.Report(80);
+
+        var audit = await _migrationService.AuditAndRepairDirectStrmsAsync(config, dryRun: false, cancellationToken).ConfigureAwait(false);
+        var collapsedDups = Providers.Consumet.ConsumetLibraryHygieneHelper.DeduplicateSeasonAndMovieStrms(
+            tvRoots,
+            Array.Empty<string>(),
+            config.EnableMultiVersionFiles,
+            _logger);
+
         _logger.LogInformation(
-            "MigrateConsumetToDirectTask completed: scanned={Scanned}, converted={Converted}, kept={Kept}",
+            "MigrateConsumetToDirectTask completed: prunedExcluded={Pruned}, relocatedSequels={Relocated}, consolidatedMerged={Merged}, consolidatedDups={CDups}, consolidatedDirs={CDirs}, brokenNfosRemoved={Nfos}, scanned={Scanned}, converted={Converted}, kept={Kept}, auditRepaired={AuditRepaired}, collapsedDups={Collapsed}",
+            prunedExcluded,
+            relocatedSequels,
+            mergedFiles,
+            removedCrossDups,
+            removedDirs,
+            brokenNfosRemoved,
             report.ScannedConsumetFiles,
             report.ConvertedFiles,
-            report.KeptConsumetFiles);
+            report.KeptConsumetFiles,
+            audit.ConvertedFiles,
+            collapsedDups);
         progress.Report(100);
     }
 }

@@ -296,18 +296,22 @@ internal sealed class NewsletterAiPersonalizer
             var excludedPaths = (config.NewsletterExcludedPaths ?? string.Empty)
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-            var pool = _libraryManager.GetItemList(new InternalItemsQuery(user)
+            var pool = _libraryManager.GetItemList(new InternalItemsQuery
             {
                 IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
                 Recursive = true,
                 IsVirtualItem = false,
-                IsPlayed = false,
                 DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
             });
 
             var candidates = pool
                 .Where(item => !excludeIds.Contains(item.Id.ToString("N")))
                 .Where(item => !string.IsNullOrWhiteSpace(item.Name))
+                .Where(item =>
+                {
+                    var ud = _userDataManager.GetUserData(user, item);
+                    return ud == null || !ud.Played;
+                })
                 .Where(item => item.Genres == null || !item.Genres.Any(g => excludedGenres.Contains(g)))
                 .Where(item => string.IsNullOrWhiteSpace(item.Path) || !excludedPaths.Any(p => item.Path.Contains(p, StringComparison.OrdinalIgnoreCase)))
                 .Select(item =>

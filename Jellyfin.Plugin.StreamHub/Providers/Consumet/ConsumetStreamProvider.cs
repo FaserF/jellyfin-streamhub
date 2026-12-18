@@ -396,8 +396,9 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                         Path.Combine(probeMovieDir, "movie.nfo"),
                         Path.Combine(probeTvDir, "tvshow.nfo"));
                     var needsEnrich = CheckNeedsEnrich(probeTvDir, probeMovieDir, seasonNumber, expectMovieHint);
+                    var isSubscribed = subscribedSet.Contains(showSlug);
                     var minYear = config.ConsumetMinYear > 0 ? config.ConsumetMinYear : config.RecommendationMinYear;
-                    var requiresYearCheck = !subscribedSet.Contains(showSlug) && minYear > 0;
+                    var requiresYearCheck = minYear > 0;
                     EnrichedSeriesMeta? enriched = (needsEnrich || requiresYearCheck)
                         ? await ConsumetMetadataEnricher.FetchAsync(
                             _httpClient,
@@ -409,7 +410,7 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                             nfoHints: nfoHints).ConfigureAwait(false)
                         : null;
 
-                    if (requiresYearCheck && (enriched?.Year == null || enriched.Year.Value < minYear))
+                    if (requiresYearCheck && ((!isSubscribed && enriched?.Year == null) || (enriched?.Year is > 0 && enriched.Year.Value < minYear)))
                     {
                         _logger.LogInformation(
                             "Skipping trending show {Title} ({Slug}) due to MinYear {MinYear} (resolved year: {Year}).",
@@ -454,7 +455,13 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                         episodeOffset = dynOffset;
                         isDynamicSpecial = dynSpecial;
                         safeTitle = Sanitize(showTitle);
-                        probeTvDir = ResolveShowDir(resolvedTvRoot, safeTitle);
+                        var allRoots = CanonicalTvRootHelper.GetAllTvRoots(config);
+                        var canonicalDir = CanonicalTvRootHelper.FindCanonicalSeriesDir(
+                            allRoots,
+                            new CanonicalTvRootHelper.SeriesIds(enriched.TmdbId, enriched.TvdbId, enriched.ImdbId, null),
+                            enriched.Title ?? showTitle,
+                            enriched.Year);
+                        probeTvDir = canonicalDir ?? ResolveShowDir(resolvedTvRoot, safeTitle);
                         probeMovieDir = ResolveMovieDir(moviesRoot, safeTitle);
                         needsEnrich = CheckNeedsEnrich(probeTvDir, probeMovieDir, seasonNumber, isMovieEnriched);
                     }
@@ -472,7 +479,7 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                         probeMovieDir = ResolveMovieDir(moviesRoot, safeTitle);
                     }
 
-                    var displayShowTitle = seasonNumber > 1 ? showTitle : (enriched?.Title ?? showTitle);
+                    var displayShowTitle = !string.IsNullOrWhiteSpace(enriched?.Title) ? enriched.Title : showTitle;
                     if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, displayShowTitle, showTitle))
                     {
                         _logger.LogInformation("Skipping excluded resolved show {Title} ({Slug}).", displayShowTitle, showSlug);

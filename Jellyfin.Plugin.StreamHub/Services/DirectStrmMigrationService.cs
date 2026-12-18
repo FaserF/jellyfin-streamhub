@@ -51,12 +51,7 @@ public sealed class DirectStrmMigrationService(
         var converted = 0;
         var kept = 0;
 
-        var tvRoots = new[] { tvRoot, "/data/tv", string.IsNullOrWhiteSpace(config.TvStoragePath) ? null : config.TvStoragePath }
-            .Where(r => !string.IsNullOrWhiteSpace(r))
-            .Select(r => r!)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(Directory.Exists)
-            .ToList();
+        var tvRoots = CanonicalTvRootHelper.GetAllTvRoots(config);
 
         foreach (var currentTvRoot in tvRoots)
         {
@@ -280,7 +275,7 @@ public sealed class DirectStrmMigrationService(
         CancellationToken cancellationToken)
     {
         var storageRoot = !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai";
-        var tvRoot = AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
+        var tvRoots = CanonicalTvRootHelper.GetAllTvRoots(config);
         var entries = new List<DirectMigrationEntry>();
         var scanned = 0;
         var repaired = 0;
@@ -292,85 +287,105 @@ public sealed class DirectStrmMigrationService(
             await PurgeSkewedCacheAsync("/tmp/animekai-consumet-cache", cancellationToken).ConfigureAwait(false);
         }
 
-        if (!Directory.Exists(tvRoot))
+        foreach (var tvRoot in tvRoots)
         {
-            return new DirectMigrationReport(dryRun, 0, 0, 0, entries);
-        }
-
-        foreach (var showDir in Directory.EnumerateDirectories(tvRoot).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var showName = Path.GetFileName(showDir);
-            foreach (var seasonDir in Directory.EnumerateDirectories(showDir).Where(d => SeasonDirRx.IsMatch(Path.GetFileName(d))).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+            foreach (var showDir in Directory.EnumerateDirectories(tvRoot).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
             {
-                var seasonMatch = SeasonDirRx.Match(Path.GetFileName(seasonDir));
-                var seasonNum = seasonMatch.Success ? int.Parse(seasonMatch.Groups["num"].Value, CultureInfo.InvariantCulture) : 1;
-                if (seasonNum == 0)
-                {
-                    continue;
-                }
+                cancellationToken.ThrowIfCancellationRequested();
+                var showName = Path.GetFileName(showDir);
+                var showIds = CanonicalTvRootHelper.ReadSeriesIds(showDir);
+                int? nfoAniListId = int.TryParse(showIds.AniListId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedAniId) && parsedAniId > 0
+                    ? parsedAniId
+                    : null;
 
-                var directFiles = Directory.EnumerateFiles(seasonDir, "*.strm", SearchOption.TopDirectoryOnly)
-                    .Where(f => !f.EndsWith("-trailer.strm", StringComparison.OrdinalIgnoreCase))
-                    .Select(f => (Path: f, Url: File.ReadAllText(f).Trim()))
-                    .Where(x => x.Url.Contains("/StreamHub/DirectStream/anime", StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-
-                if (directFiles.Count == 0)
+                foreach (var seasonDir in Directory.EnumerateDirectories(showDir).Where(d => SeasonDirRx.IsMatch(Path.GetFileName(d))).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
                 {
-                    continue;
-                }
-
-                scanned += directFiles.Count;
-                var queryTitle = seasonNum > 1 ? $"{StripYear(showName)} Season {seasonNum}" : StripYear(showName);
-                var search = await aniList.BrowseAsync("search", 1, cancellationToken, queryTitle).ConfigureAwait(false);
-                var candidate = PickBestMatch(queryTitle, search.Items);
-                if (candidate is null)
-                {
-                    okCount += directFiles.Count;
-                    continue;
-                }
-
-                var folderRepaired = 0;
-                foreach (var file in directFiles)
-                {
-                    var fileEp = ExtractEpisodeNumber(Path.GetFileNameWithoutExtension(file.Path));
-                    if (fileEp is null or <= 0)
+                    var seasonMatch = SeasonDirRx.Match(Path.GetFileName(seasonDir));
+                    var seasonNum = seasonMatch.Success ? int.Parse(seasonMatch.Groups["num"].Value, CultureInfo.InvariantCulture) : 1;
+                    if (seasonNum == 0)
                     {
-                        okCount++;
                         continue;
                     }
 
-                    var (urlId, urlEp) = ParseDirectAnimeParams(file.Url);
-                    var needsRepair = urlId != candidate.Id || urlEp != fileEp.Value;
-                    if (!needsRepair)
+                    var directFiles = Directory.EnumerateFiles(seasonDir, "*.strm", SearchOption.TopDirectoryOnly)
+                        .Where(f => !f.EndsWith("-trailer.strm", StringComparison.OrdinalIgnoreCase))
+                        .Select(f => (Path: f, Url: File.ReadAllText(f).Trim()))
+                        .Where(x => x.Url.Contains("/StreamHub/DirectStream/anime", StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+
+                    if (directFiles.Count == 0)
                     {
-                        okCount++;
                         continue;
                     }
 
-                    if (!dryRun)
+                    scanned += directFiles.Count;
+                    var queryTitle = seasonNum > 1 ? $"{StripYear(showName)} Season {seasonNum}" : StripYear(showName);
+                    Anime? candidate = null;
+                    if (seasonNum == 1 && nfoAniListId.HasValue)
                     {
-                        var pubOverride = ExtractBaseOrigin(file.Url, config.PublicServerUrl);
-                        var fixedUrl = DirectArrHelper.BuildSignedDirectAnimeUrl(config, candidate.Id, fileEp.Value, pubOverride);
-                        await File.WriteAllTextAsync(file.Path, fixedUrl, cancellationToken).ConfigureAwait(false);
+                        try
+                        {
+                            candidate = await aniList.GetAsync(nfoAniListId.Value, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            logger.LogDebug(ex, "AniList ID lookup failed for {Show} ({Id}), falling back to title search", showName, nfoAniListId.Value);
+                        }
                     }
 
-                    folderRepaired++;
-                    repaired++;
-                }
+                    if (candidate is null)
+                    {
+                        var search = await aniList.BrowseAsync("search", 1, cancellationToken, queryTitle).ConfigureAwait(false);
+                        candidate = PickBestMatch(queryTitle, search.Items);
+                    }
 
-                if (folderRepaired > 0)
-                {
-                    entries.Add(new DirectMigrationEntry(
-                        showName,
-                        seasonDir,
-                        candidate.Id,
-                        candidate.Title,
-                        "DirectStream",
-                        folderRepaired,
-                        dryRun ? "Eligible" : "Converted",
-                        $"Repaired {folderRepaired} DirectStream .strm URL(s) to AniList {candidate.Id}"));
+                    if (candidate is null)
+                    {
+                        okCount += directFiles.Count;
+                        continue;
+                    }
+
+                    var folderRepaired = 0;
+                    foreach (var file in directFiles)
+                    {
+                        var fileEp = ExtractEpisodeNumber(Path.GetFileNameWithoutExtension(file.Path));
+                        if (fileEp is null or <= 0)
+                        {
+                            okCount++;
+                            continue;
+                        }
+
+                        var (urlId, urlEp) = ParseDirectAnimeParams(file.Url);
+                        var needsRepair = urlId != candidate.Id || urlEp != fileEp.Value;
+                        if (!needsRepair)
+                        {
+                            okCount++;
+                            continue;
+                        }
+
+                        if (!dryRun)
+                        {
+                            var pubOverride = ExtractBaseOrigin(file.Url, config.PublicServerUrl);
+                            var fixedUrl = DirectArrHelper.BuildSignedDirectAnimeUrl(config, candidate.Id, fileEp.Value, pubOverride);
+                            await File.WriteAllTextAsync(file.Path, fixedUrl, cancellationToken).ConfigureAwait(false);
+                        }
+
+                        folderRepaired++;
+                        repaired++;
+                    }
+
+                    if (folderRepaired > 0)
+                    {
+                        entries.Add(new DirectMigrationEntry(
+                            showName,
+                            seasonDir,
+                            candidate.Id,
+                            candidate.Title,
+                            "DirectStream",
+                            folderRepaired,
+                            dryRun ? "Eligible" : "Converted",
+                            $"Repaired {folderRepaired} DirectStream .strm URL(s) to AniList {candidate.Id}"));
+                    }
                 }
             }
         }

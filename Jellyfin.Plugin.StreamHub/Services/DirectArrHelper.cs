@@ -165,9 +165,23 @@ internal static class DirectArrHelper
     {
         var anime = await aniList.GetAsync(aniListId, cancellationToken).ConfigureAwait(false);
         var title = string.IsNullOrWhiteSpace(anime.Title) ? fallbackTitle : anime.Title;
+        var excludedTokens = (config.ConsumetExcludedShows ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (Providers.Consumet.ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, title, fallbackTitle, aniListId.ToString(CultureInfo.InvariantCulture)))
+        {
+            logger.LogInformation("Skipping excluded DirectAnime fulfillment for {Title} (AniList {AniListId}).", title, aniListId);
+            return (string.Empty, 0);
+        }
+
         var safeTitle = SanitizePath(title);
+        var tvRoots = CanonicalTvRootHelper.GetAllTvRoots(config);
+        var existingCanonical = CanonicalTvRootHelper.FindCanonicalSeriesDir(
+            tvRoots,
+            new CanonicalTvRootHelper.SeriesIds(null, null, null, aniListId.ToString(CultureInfo.InvariantCulture)),
+            title,
+            anime.Year);
         var tvRoot = AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
-        var showDir = Path.Combine(tvRoot, safeTitle);
+        var showDir = existingCanonical ?? Path.Combine(tvRoot, safeTitle);
         var seasonDir = Path.Combine(showDir, $"Season {Math.Max(1, season):D2}");
         Directory.CreateDirectory(seasonDir);
 
