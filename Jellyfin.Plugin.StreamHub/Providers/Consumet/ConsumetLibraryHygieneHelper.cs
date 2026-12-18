@@ -17,6 +17,11 @@ internal static class ConsumetLibraryHygieneHelper
             ? string.Empty
             : Regex.Replace(value.ToLowerInvariant(), @"[^a-z0-9]+", string.Empty);
 
+    internal static string NormalizeWords(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? string.Empty
+            : Regex.Replace(value.ToLowerInvariant(), @"[^a-z0-9]+", " ").Trim();
+
     internal static bool IsExcludedMatch(IReadOnlyList<string> excludedTokens, params string?[] candidates)
     {
         if (excludedTokens.Count == 0)
@@ -32,10 +37,23 @@ internal static class ConsumetLibraryHygieneHelper
             }
 
             var normTok = NormalizeToken(rawTok);
+            var wordTok = NormalizeWords(rawTok);
             foreach (var cand in candidates)
             {
                 if (string.IsNullOrWhiteSpace(cand))
                 {
+                    continue;
+                }
+
+                // Short single-word tokens (e.g. "nana", "1313") must match on word boundaries so "nana" never excludes "Banana Fish".
+                if (normTok.Length <= 5 && !wordTok.Contains(' ', StringComparison.Ordinal))
+                {
+                    var paddedCand = $" {NormalizeWords(cand)} ";
+                    if (!string.IsNullOrEmpty(wordTok) && paddedCand.Contains($" {wordTok} ", StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+
                     continue;
                 }
 

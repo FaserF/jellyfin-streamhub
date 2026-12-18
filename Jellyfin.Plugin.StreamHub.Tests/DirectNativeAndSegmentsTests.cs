@@ -39,6 +39,8 @@ public class DirectNativeAndSegmentsTests
     [InlineData("nineteen-19", "Nineteen 19", true)]
     [InlineData("nineteen-19", "nineteen-19-10032", true)]
     [InlineData("golgo-13", "Golgo 13 (2008)", true)]
+    [InlineData("nana", "NANA (2006)", true)]
+    [InlineData("nana", "Banana Fish", false)]
     [InlineData("nineteen-19", "Solo Leveling", false)]
     public void ConsumetLibraryHygieneHelper_ShouldMatchExcludedSlugAndTitleVariants(string token, string candidate, bool expected)
     {
