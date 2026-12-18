@@ -46,4 +46,25 @@ public class DirectNativeAndSegmentsTests
             .IsExcludedMatch(new[] { token }, candidate)
             .Should().Be(expected);
     }
+
+    [Fact]
+    public void AnimeNfoBuilder_ShouldNeverLockRegularSeriesOrEpisodeNfos()
+    {
+        var epNfo = AnimeNfoBuilder.BuildEpisodeNfo(
+            title: "Lines and Walls",
+            showTitle: "The Ramparts of Ice",
+            seasonNumber: 1,
+            episodeNumber: 1,
+            plot: "Koyuki makes faces in a mirror.");
+        epNfo.Should().Contain("<lockdata>false</lockdata>");
+        epNfo.Should().NotContain("<lockdata>true</lockdata>");
+
+        var seriesNfo = AnimeNfoBuilder.BuildSeriesNfo(
+            title: "The Ramparts of Ice",
+            plot: "A valid plot.",
+            tvdbId: "12345",
+            year: 2026);
+        seriesNfo.Should().Contain("<lockdata>false</lockdata>");
+        seriesNfo.Should().NotContain("<lockdata>true</lockdata>");
+    }
 }

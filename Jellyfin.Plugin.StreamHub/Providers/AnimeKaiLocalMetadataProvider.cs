@@ -58,7 +58,13 @@ internal static class AnimeKaiNfoReader
 
     internal static string? ResolveNfoPath(string? itemPath, Type itemType)
     {
-        if (string.IsNullOrWhiteSpace(itemPath) || !IsAnimeKaiPath(itemPath))
+        if (string.IsNullOrWhiteSpace(itemPath) || IsExternalPluginLibraryPath(itemPath))
+        {
+            return null;
+        }
+
+        var isStreamHubStrm = itemPath.EndsWith(".strm", StringComparison.OrdinalIgnoreCase);
+        if (!IsAnimeKaiPath(itemPath) && !(isStreamHubStrm && (itemType == typeof(Episode) || itemType == typeof(Movie))))
         {
             return null;
         }
@@ -261,7 +267,7 @@ internal static class AnimeKaiNfoReader
             item.IsLocked = true;
             changed = true;
         }
-        else if ((isPlaceholderPlot || (item is Movie && string.IsNullOrWhiteSpace(plot))) && item.IsLocked)
+        else if ((!IsFanEditPath(item.Path) || isPlaceholderPlot || (item is Movie && string.IsNullOrWhiteSpace(plot))) && item.IsLocked)
         {
             item.IsLocked = false;
             changed = true;
