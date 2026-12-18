@@ -50,24 +50,48 @@ public class DirectNativeAndSegmentsTests
     }
 
     [Fact]
-    public void AnimeNfoBuilder_ShouldNeverLockRegularSeriesOrEpisodeNfos()
+    public void AnimeKaiNfoReader_ShouldResolveAndApplyRegularTvStrmNfoWithoutLocking()
     {
-        var epNfo = AnimeNfoBuilder.BuildEpisodeNfo(
-            title: "Lines and Walls",
-            showTitle: "The Ramparts of Ice",
-            seasonNumber: 1,
-            episodeNumber: 1,
-            plot: "Koyuki makes faces in a mirror.",
-            thumbUrl: null);
-        epNfo.Should().Contain("<lockdata>false</lockdata>");
-        epNfo.Should().NotContain("<lockdata>true</lockdata>");
+        var tempRoot = Path.Combine(Path.GetTempPath(), "streamhub-nfo-test-" + Guid.NewGuid().ToString("N"));
+        var seasonDir = Path.Combine(tempRoot, "tv", "The Ramparts of Ice (2026)", "Season 01");
+        Directory.CreateDirectory(seasonDir);
+        try
+        {
+            var strmPath = Path.Combine(seasonDir, "The Ramparts of Ice (2026) - S01E01 - Lines and Walls.strm");
+            var nfoPath = Path.ChangeExtension(strmPath, ".nfo");
+            File.WriteAllText(strmPath, "https://example.com/stream");
+            File.WriteAllText(nfoPath, AnimeNfoBuilder.BuildEpisodeNfo(
+                title: "Lines and Walls",
+                showTitle: "The Ramparts of Ice",
+                seasonNumber: 1,
+                episodeNumber: 1,
+                plot: "Koyuki makes faces in a mirror.",
+                thumbUrl: null));
 
-        var seriesNfo = AnimeNfoBuilder.BuildTvShowNfo(
-            title: "The Ramparts of Ice",
-            plot: "A valid plot.",
-            tvdbId: "12345",
-            year: 2026);
-        seriesNfo.Should().Contain("<lockdata>false</lockdata>");
-        seriesNfo.Should().NotContain("<lockdata>true</lockdata>");
+            var resolved = Jellyfin.Plugin.StreamHub.Providers.AnimeKaiNfoReader.ResolveNfoPath(
+                strmPath,
+                typeof(MediaBrowser.Controller.Entities.TV.Episode));
+            resolved.Should().Be(nfoPath);
+
+            var ep = new MediaBrowser.Controller.Entities.TV.Episode
+            {
+                Path = strmPath,
+                Name = "The Ramparts of Ice",
+                IsLocked = true
+            };
+            var changed = Jellyfin.Plugin.StreamHub.Providers.AnimeKaiNfoReader.ApplyNfoToItem(ep, nfoPath);
+            changed.Should().BeTrue();
+            ep.ParentIndexNumber.Should().Be(1);
+            ep.IndexNumber.Should().Be(1);
+            ep.Name.Should().Be("Lines and Walls");
+            ep.IsLocked.Should().BeFalse();
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
     }
 }
