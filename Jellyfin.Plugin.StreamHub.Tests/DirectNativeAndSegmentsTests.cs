@@ -57,11 +57,12 @@ public class DirectNativeAndSegmentsTests
             showTitle: "The Ramparts of Ice",
             seasonNumber: 1,
             episodeNumber: 1,
-            plot: "Koyuki makes faces in a mirror.");
+            plot: "Koyuki makes faces in a mirror.",
+            thumbUrl: null);
         epNfo.Should().Contain("<lockdata>false</lockdata>");
         epNfo.Should().NotContain("<lockdata>true</lockdata>");
 
-        var seriesNfo = AnimeNfoBuilder.BuildSeriesNfo(
+        var seriesNfo = AnimeNfoBuilder.BuildTvShowNfo(
             title: "The Ramparts of Ice",
             plot: "A valid plot.",
             tvdbId: "12345",
