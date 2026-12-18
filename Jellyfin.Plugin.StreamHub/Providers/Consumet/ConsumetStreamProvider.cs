@@ -473,6 +473,12 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                     }
 
                     var displayShowTitle = seasonNumber > 1 ? showTitle : (enriched?.Title ?? showTitle);
+                    if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, displayShowTitle, showTitle))
+                    {
+                        _logger.LogInformation("Skipping excluded resolved show {Title} ({Slug}).", displayShowTitle, showSlug);
+                        return;
+                    }
+
                     var showPlot = !string.IsNullOrWhiteSpace(enriched?.Plot) ? enriched.Plot : (info.Description ?? string.Empty);
                     var showGenres = enriched?.Genres.Count > 0 ? enriched.Genres : info.Genres;
                     var showPoster = enriched?.PosterUrl ?? info.Image ?? info.Cover;

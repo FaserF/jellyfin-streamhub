@@ -33,4 +33,17 @@ public class DirectNativeAndSegmentsTests
         Jellyfin.Plugin.StreamHub.Providers.AbstractAnimeKaiLocalProvider<MediaBrowser.Controller.Entities.TV.Episode>.IsFanEditPath("/data/tv/One Pace/Season 01/ep1.strm").Should().BeTrue();
         Jellyfin.Plugin.StreamHub.Providers.AbstractAnimeKaiLocalProvider<MediaBrowser.Controller.Entities.TV.Episode>.IsFanEditPath("/data/tv/The Ramparts of Ice (2026)/Season 01/ep1.strm").Should().BeFalse();
     }
+
+    [Theory]
+    [InlineData("nineteen-19", "NINETEEN 19", true)]
+    [InlineData("nineteen-19", "Nineteen 19", true)]
+    [InlineData("nineteen-19", "nineteen-19-10032", true)]
+    [InlineData("golgo-13", "Golgo 13 (2008)", true)]
+    [InlineData("nineteen-19", "Solo Leveling", false)]
+    public void ConsumetLibraryHygieneHelper_ShouldMatchExcludedSlugAndTitleVariants(string token, string candidate, bool expected)
+    {
+        Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper
+            .IsExcludedMatch(new[] { token }, candidate)
+            .Should().Be(expected);
+    }
 }
