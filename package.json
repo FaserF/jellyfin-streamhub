@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "dependencies": {
-    "@faserf/jellyfin-ui": "^2.1.0",
-    "@faserf/tokens": "^2.1.0"
+    "@faserf/jellyfin-ui": "^2.2.0",
+    "@faserf/tokens": "^2.2.0"
   }
 }
