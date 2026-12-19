@@ -37,7 +37,18 @@ public sealed class MigrateConsumetToDirectTask : IScheduledTask
 
     public string Category => "StreamHub";
 
-    public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => Array.Empty<TaskTriggerInfo>();
+    public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => new[]
+    {
+        new TaskTriggerInfo
+        {
+            Type = TaskTriggerInfoType.StartupTrigger
+        },
+        new TaskTriggerInfo
+        {
+            Type = TaskTriggerInfoType.IntervalTrigger,
+            IntervalTicks = TimeSpan.FromHours(6).Ticks
+        }
+    };
 
     public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
@@ -78,6 +89,12 @@ public sealed class MigrateConsumetToDirectTask : IScheduledTask
         var relocatedSequels = config.HygieneDryRun
             ? 0
             : Providers.Consumet.ConsumetLibraryHygieneHelper.RelocateMisfiledSequelEpisodes(tvRoots, _logger);
+        var relocatedRootEpisodes = config.HygieneDryRun
+            ? 0
+            : Providers.Consumet.ConsumetLibraryHygieneHelper.RelocateRootLevelSeasonEpisodes(tvRoots, _logger);
+        var canonicalizedEpisodes = config.HygieneDryRun
+            ? 0
+            : Providers.Consumet.ConsumetLibraryHygieneHelper.CanonicalizeReleaseEpisodeFileNames(tvRoots, _logger);
         progress.Report(25);
 
         var (mergedFiles, removedCrossDups, removedDirs) = CanonicalTvRootHelper.ConsolidateDuplicateSeriesFolders(
@@ -106,11 +123,13 @@ public sealed class MigrateConsumetToDirectTask : IScheduledTask
                 _logger);
 
         _logger.LogInformation(
-            "MigrateConsumetToDirectTask completed (dryRun={DryRun}): protectedIds={Protected}, prunedExcluded={Pruned}, relocatedSequels={Relocated}, consolidatedMerged={Merged}, consolidatedDups={CDups}, consolidatedDirs={CDirs}, brokenNfosRemoved={Nfos}, scanned={Scanned}, converted={Converted}, kept={Kept}, auditRepaired={AuditRepaired}, collapsedDups={Collapsed}",
+            "MigrateConsumetToDirectTask completed (dryRun={DryRun}): protectedIds={Protected}, prunedExcluded={Pruned}, relocatedSequels={Relocated}, relocatedRootEpisodes={RootEps}, canonicalizedEpisodes={CanonEps}, consolidatedMerged={Merged}, consolidatedDups={CDups}, consolidatedDirs={CDirs}, brokenNfosRemoved={Nfos}, scanned={Scanned}, converted={Converted}, kept={Kept}, auditRepaired={AuditRepaired}, collapsedDups={Collapsed}",
             config.HygieneDryRun,
             protectedTmdb.Count + protectedTvdb.Count,
             prunedExcluded,
             relocatedSequels,
+            relocatedRootEpisodes,
+            canonicalizedEpisodes,
             mergedFiles,
             removedCrossDups,
             removedDirs,

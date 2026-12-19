@@ -132,7 +132,8 @@ internal static class MkvDualAudioHelper
         string episodeId,
         string category,
         string ytBaseUrl,
-        Microsoft.Extensions.Logging.ILogger logger)
+        Microsoft.Extensions.Logging.ILogger logger,
+        ConsumetDynamicDirectResolver? dynamicResolver = null)
     {
         if (!NextEpisodeMap.TryGetValue($"{provider}:{episodeId}", out var next))
         {
@@ -162,7 +163,7 @@ internal static class MkvDualAudioHelper
             try
             {
                 logger.LogInformation("Prefetching next episode {Provider}/{EpisodeId} (cat={Cat}, ytDub={Yt})", next.Provider, next.EpisodeId, category, next.YtDubId ?? "none");
-                await MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, next.Provider, next.EpisodeId, category, logger, CancellationToken.None, next.YtDubId, ytAudioUrl).ConfigureAwait(false);
+                await MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, next.Provider, next.EpisodeId, category, logger, CancellationToken.None, next.YtDubId, ytAudioUrl, dynamicResolver).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

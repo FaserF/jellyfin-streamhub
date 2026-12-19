@@ -295,6 +295,27 @@
                                     <span>Enable Subtitles by Default</span>
                                 </label>
                             </div>
+                            <div class="checkboxContainer">
+                                <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkConsumetDynamicDirectEnabled" name="ConsumetDynamicDirectEnabled" />
+                                    <span>Prefer Native Direct API over Consumet at Playback (Dynamic Resolution)</span>
+                                </label>
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtConsumetDynamicDirectProviderMap">Dynamic Direct Provider Mapping</label>
+                                <input is="emby-input" type="text" id="txtConsumetDynamicDirectProviderMap" name="ConsumetDynamicDirectProviderMap" class="emby-input" placeholder="hianime=zoko,zoro=zoko" />
+                                <div class="fieldDescription">Maps Consumet provider names to native direct sources (e.g. hianime=zoko).</div>
+                            </div>
+                            <div class="checkboxContainer">
+                                <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkConsumetDynamicDirectFallbackToConsumet" name="ConsumetDynamicDirectFallbackToConsumet" />
+                                    <span>Fall Back to Consumet if Native Direct Fails</span>
+                                </label>
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtConsumetDynamicDirectTimeoutSeconds">Dynamic Direct Timeout (Seconds)</label>
+                                <input is="emby-input" type="number" id="txtConsumetDynamicDirectTimeoutSeconds" min="3" max="30" class="emby-input" />
+                            </div>
                             <div class="inputContainer">
                                 <label class="inputLabel inputLabelUnfocused" for="txtConsumetAnimeSlugs">Subscribed Anime Slugs</label>
                                 <input is="emby-input" type="text" id="txtConsumetAnimeSlugs" name="ConsumetAnimeSlugs" class="emby-input" placeholder="steinsgate, chainsaw-man" />
@@ -1225,6 +1246,10 @@
                     page.querySelector("#selectConsumetProvider").value = config.ConsumetProvider || "hianime";
                     page.querySelector("#selectConsumetPreferredAudio").value = config.ConsumetPreferredAudio || "sub";
                     page.querySelector("#chkConsumetDefaultSubtitles").checked = config.ConsumetEnableSubtitlesByDefault === true;
+                    page.querySelector("#chkConsumetDynamicDirectEnabled").checked = config.ConsumetDynamicDirectEnabled !== false;
+                    page.querySelector("#txtConsumetDynamicDirectProviderMap").value = config.ConsumetDynamicDirectProviderMap || "hianime=zoko,zoro=zoko";
+                    page.querySelector("#chkConsumetDynamicDirectFallbackToConsumet").checked = config.ConsumetDynamicDirectFallbackToConsumet !== false;
+                    page.querySelector("#txtConsumetDynamicDirectTimeoutSeconds").value = config.ConsumetDynamicDirectTimeoutSeconds !== undefined ? config.ConsumetDynamicDirectTimeoutSeconds : 12;
                     page.querySelector("#txtConsumetAnimeSlugs").value = config.ConsumetSubscribedShows || "";
                     page.querySelector("#chkEnableConsumetTrending").checked = config.EnableConsumetTrending === true;
                     page.querySelector("#selectConsumetTrendingFeed").value = config.ConsumetTrendingFeed || "top-airing";
@@ -1612,6 +1637,11 @@
                         config.ConsumetProvider = page.querySelector("#selectConsumetProvider").value;
                         config.ConsumetPreferredAudio = page.querySelector("#selectConsumetPreferredAudio").value || "sub";
                         config.ConsumetEnableSubtitlesByDefault = page.querySelector("#chkConsumetDefaultSubtitles").checked;
+                        config.ConsumetDynamicDirectEnabled = page.querySelector("#chkConsumetDynamicDirectEnabled").checked;
+                        config.ConsumetDynamicDirectProviderMap = page.querySelector("#txtConsumetDynamicDirectProviderMap").value.trim();
+                        config.ConsumetDynamicDirectFallbackToConsumet = page.querySelector("#chkConsumetDynamicDirectFallbackToConsumet").checked;
+                        var dynTimeoutVal = parseInt(page.querySelector("#txtConsumetDynamicDirectTimeoutSeconds").value, 10);
+                        config.ConsumetDynamicDirectTimeoutSeconds = isNaN(dynTimeoutVal) ? 12 : dynTimeoutVal;
                         config.ConsumetSubscribedShows = page.querySelector("#txtConsumetAnimeSlugs").value.trim();
                         if (page.querySelector("#chkEnableAnimeKaiGlobalGapFill")) config.EnableAnimeKaiGlobalGapFill = page.querySelector("#chkEnableAnimeKaiGlobalGapFill").checked;
                         if (page.querySelector("#chkEnableAnimeKaiSpecialsFill")) config.EnableAnimeKaiSpecialsFill = page.querySelector("#chkEnableAnimeKaiSpecialsFill").checked;

@@ -44,6 +44,7 @@ public class AnimeDownloadEmulationService
     private readonly AniListCatalog? _aniListCatalog;
     private readonly SourceRegistry? _sourceRegistry;
     private readonly TmdbCatalog? _tmdbCatalog;
+    private readonly ConsumetDynamicDirectResolver? _dynamicDirectResolver;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AnimeDownloadEmulationService"/> class.
@@ -56,7 +57,8 @@ public class AnimeDownloadEmulationService
         ILibraryMonitor? libraryMonitor = null,
         AniListCatalog? aniListCatalog = null,
         SourceRegistry? sourceRegistry = null,
-        TmdbCatalog? tmdbCatalog = null)
+        TmdbCatalog? tmdbCatalog = null,
+        ConsumetDynamicDirectResolver? dynamicDirectResolver = null)
     {
         _syncService = syncService;
         _libraryManager = libraryManager;
@@ -66,6 +68,7 @@ public class AnimeDownloadEmulationService
         _aniListCatalog = aniListCatalog;
         _sourceRegistry = sourceRegistry;
         _tmdbCatalog = tmdbCatalog;
+        _dynamicDirectResolver = dynamicDirectResolver;
     }
 
     /// <summary>
@@ -284,7 +287,7 @@ public class AnimeDownloadEmulationService
             if (string.Equals(config.ArrFulfillmentMode, "MkvImport", StringComparison.OrdinalIgnoreCase))
             {
                 var consumetUrl = string.IsNullOrWhiteSpace(config.ConsumetApiUrl) ? "http://consumet-proxy:3000" : config.ConsumetApiUrl;
-                var cachedMkv = await MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, payload.Provider, payload.EpisodeId, _logger, CancellationToken.None).ConfigureAwait(false);
+                var cachedMkv = await MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, payload.Provider, payload.EpisodeId, "sub", _logger, CancellationToken.None, null, null, _dynamicDirectResolver).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(cachedMkv) || !File.Exists(cachedMkv))
                 {
                     job.Status = "Failed";

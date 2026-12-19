@@ -19,6 +19,7 @@ public class AnimeSyncTask : IScheduledTask
     private readonly ILogger<AnimeSyncTask> _logger;
     private readonly AiRecommendationService? _recommendationService;
     private readonly StreamRequestService? _requestService;
+    private readonly DirectStrmMigrationService? _migrationService;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AnimeSyncTask"/> class.
@@ -27,12 +28,14 @@ public class AnimeSyncTask : IScheduledTask
         IAnimeSyncService syncService,
         ILogger<AnimeSyncTask> logger,
         AiRecommendationService? recommendationService = null,
-        StreamRequestService? requestService = null)
+        StreamRequestService? requestService = null,
+        DirectStrmMigrationService? migrationService = null)
     {
         _syncService = syncService;
         _logger = logger;
         _recommendationService = recommendationService;
         _requestService = requestService;
+        _migrationService = migrationService;
     }
 
     /// <inheritdoc />
@@ -65,6 +68,23 @@ public class AnimeSyncTask : IScheduledTask
             if (_recommendationService != null && config.EnableAutoRecommendProvisioning)
             {
                 await _recommendationService.RunAutoProvisionAsync(config, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (_migrationService != null && config.Streaming.EnableStreamingChannels)
+            {
+                try
+                {
+                    var migration = await _migrationService.MigrateConsumetToDirectAsync(config, config.HygieneDryRun, cancellationToken).ConfigureAwait(false);
+                    _logger.LogInformation(
+                        "Automatic Consumet-to-DirectStream migration after sync: scanned={Scanned}, converted={Converted}, kept={Kept}",
+                        migration.ScannedConsumetFiles,
+                        migration.ConvertedFiles,
+                        migration.KeptConsumetFiles);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Automatic Consumet-to-DirectStream migration after sync failed; Consumet playback fallback remains active.");
+                }
             }
         }
         catch (OperationCanceledException)

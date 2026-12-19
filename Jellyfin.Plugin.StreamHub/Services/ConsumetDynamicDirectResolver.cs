@@ -1,0 +1,198 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using Jellyfin.Plugin.StreamHub.Configuration;
+using Jellyfin.Plugin.StreamHub.Features.Streaming;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.StreamHub.Services;
+
+/// <summary>
+/// Request-time resolution behind Consumet playback URLs. It maps the Consumet provider and
+/// episode id to a native direct API source when configured, and returns null so the caller
+/// can fall back to Consumet when the mapping is disabled or the native source fails.
+/// </summary>
+public sealed class ConsumetDynamicDirectResolver
+{
+    internal const string DefaultProviderMap = "hianime=zoko,zoro=zoko";
+    private static readonly Regex MappingPartRegex = new(@"\A([a-z0-9][a-z0-9._-]{0,40})=(zoko)\z", RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex HiAnimeHashRegex = new(@"data-hash\s*=\s*[""']([^""']+)[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex ZokoUrlRegex = new(@"\Ahttps://zokoanime\.video/stream/mal/(\d{1,9})/(\d{1,4})/(?:sub|dub)(?:\?|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    private readonly IReadOnlyDictionary<string, IAnimeSource> _sources;
+    private readonly SafeHttp _http;
+    private readonly ILogger<ConsumetDynamicDirectResolver> _logger;
+
+    public ConsumetDynamicDirectResolver(IEnumerable<IAnimeSource> sources, SafeHttp http, ILogger<ConsumetDynamicDirectResolver> logger)
+    {
+        _sources = sources.ToDictionary(source => source.Id, StringComparer.OrdinalIgnoreCase);
+        _http = http;
+        _logger = logger;
+    }
+
+    internal sealed record DynamicDirectInput(ResolvedVideo Primary, ResolvedVideo? Alternate, string SourceId, int MalId, int EpisodeNumber);
+
+    internal static IReadOnlyDictionary<string, string> ParseProviderMap(string? raw)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return result;
+        }
+
+        foreach (var part in raw.Split([',', ';', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var match = MappingPartRegex.Match(part);
+            if (match.Success)
+            {
+                result[match.Groups[1].Value] = match.Groups[2].Value.ToLowerInvariant();
+            }
+        }
+
+        return result;
+    }
+
+    internal static bool IsDirectEnabledFor(PluginConfiguration config, string provider, out string sourceId)
+    {
+        sourceId = string.Empty;
+        if (!config.ConsumetDynamicDirectEnabled || string.IsNullOrWhiteSpace(provider))
+        {
+            return false;
+        }
+
+        if (!ParseProviderMap(config.ConsumetDynamicDirectProviderMap).TryGetValue(provider.Trim(), out var mapped))
+        {
+            return false;
+        }
+
+        sourceId = mapped;
+        return SourceRegistry.IsEnabled(sourceId, config.Streaming);
+    }
+
+    internal static (int MalId, int EpisodeNumber)? ParseHiAnimeServerMapping(string html)
+    {
+        if (string.IsNullOrWhiteSpace(html))
+        {
+            return null;
+        }
+
+        var found = new HashSet<(int MalId, int EpisodeNumber)>();
+        foreach (Match hash in HiAnimeHashRegex.Matches(html))
+        {
+            string decoded;
+            try
+            {
+                decoded = Encoding.UTF8.GetString(Convert.FromBase64String(hash.Groups[1].Value));
+            }
+            catch (FormatException)
+            {
+                continue;
+            }
+
+            var zoko = ZokoUrlRegex.Match(decoded);
+            if (!zoko.Success
+                || !int.TryParse(zoko.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var malId)
+                || !int.TryParse(zoko.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var epNumber)
+                || malId <= 0
+                || epNumber <= 0)
+            {
+                continue;
+            }
+
+            found.Add((malId, epNumber));
+        }
+
+        return found.Count == 1 ? found.First() : null;
+    }
+
+    internal Task<DynamicDirectInput?> TryResolveAsync(
+        string provider,
+        string episodeId,
+        string category,
+        CancellationToken cancellationToken) =>
+        TryResolveAsync(provider, episodeId, category, Plugin.Instance?.Configuration ?? new PluginConfiguration(), cancellationToken);
+
+    internal async Task<DynamicDirectInput?> TryResolveAsync(
+        string provider,
+        string episodeId,
+        string category,
+        PluginConfiguration config,
+        CancellationToken cancellationToken)
+    {
+        if (!IsDirectEnabledFor(config, provider, out var sourceId)
+            || sourceId != "zoko"
+            || !_sources.TryGetValue(sourceId, out var source)
+            || source is not HiAnimeSource hiAnime)
+        {
+            return null;
+        }
+
+        var timeoutSeconds = Math.Clamp(config.ConsumetDynamicDirectTimeoutSeconds, 3, 60);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+        var ct = timeout.Token;
+
+        try
+        {
+            var html = await _http.TextAsync(
+                new Uri("https://hianime.fm/api/theme/episode/servers?episodeId=" + Uri.EscapeDataString(episodeId)),
+                ct,
+                open: true,
+                limit: TimeSpan.FromSeconds(Math.Min(8, timeoutSeconds))).ConfigureAwait(false);
+            if (ParseHiAnimeServerMapping(html) is not { } mapping)
+            {
+                _logger.LogInformation("Dynamic direct lookup found no native mapping for Consumet provider {Provider}/{EpisodeId}; falling back to Consumet", provider, episodeId);
+                return FallbackOrThrow(config);
+            }
+
+            var nativeId = $"{mapping.MalId.ToString(CultureInfo.InvariantCulture)}-{mapping.EpisodeNumber.ToString(CultureInfo.InvariantCulture)}";
+            var isDub = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase);
+            var primaryTask = isDub ? hiAnime.ResolveDubAsync(nativeId, ct) : hiAnime.ResolveAsync(nativeId, ct);
+            var alternateTask = isDub ? hiAnime.ResolveAsync(nativeId, ct) : hiAnime.ResolveDubAsync(nativeId, ct);
+            try
+            {
+                await Task.WhenAll(primaryTask, alternateTask).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && IsRecoverable(ex))
+            {
+                _logger.LogDebug(ex, "Dynamic native direct lookup partially failed for {Provider}/{EpisodeId} ({Category})", provider, episodeId, category);
+            }
+
+            var primary = primaryTask.IsCompletedSuccessfully ? primaryTask.Result.FirstOrDefault() : null;
+            if (primary is null)
+            {
+                _logger.LogInformation("Dynamic direct source {Source} had no playable stream for Consumet provider {Provider}/{EpisodeId} ({Category}); falling back to Consumet", sourceId, provider, episodeId, category);
+                return FallbackOrThrow(config);
+            }
+
+            var alternate = alternateTask.IsCompletedSuccessfully ? alternateTask.Result.FirstOrDefault() : null;
+            _logger.LogInformation(
+                "Dynamic direct source {Source} selected for Consumet provider {Provider}/{EpisodeId} ({Category}, MAL {Mal}, ep {Ep}, dual={Dual})",
+                sourceId,
+                provider,
+                episodeId,
+                category,
+                mapping.MalId,
+                mapping.EpisodeNumber,
+                alternate is not null);
+            return new DynamicDirectInput(primary, alternate, sourceId, mapping.MalId, mapping.EpisodeNumber);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (IsRecoverable(ex))
+        {
+            _logger.LogInformation("Dynamic direct lookup failed for Consumet provider {Provider}/{EpisodeId} ({Category}); falling back to Consumet: {Error}", provider, episodeId, category, ex.Message);
+            return FallbackOrThrow(config);
+        }
+    }
+
+    private static DynamicDirectInput? FallbackOrThrow(PluginConfiguration config) =>
+        config.ConsumetDynamicDirectFallbackToConsumet
+            ? null
+            : throw new ProviderException("Native direct source is unavailable and Consumet fallback is disabled.");
+
+    private static bool IsRecoverable(Exception ex) =>
+        ex is ProviderException or HttpRequestException or OperationCanceledException or IOException or UriFormatException or RegexMatchTimeoutException;
+}

@@ -25,6 +25,7 @@ public sealed class DirectStreamController(
     FilmSources filmSources,
     StreamRelay relay,
     IEnumerable<IMiscVideoProvider> miscProviders,
+    ConsumetDynamicDirectResolver dynamicDirectResolver,
     ILogger<DirectStreamController> logger) : ControllerBase
 {
     private static PluginConfiguration Config => Plugin.Instance?.Configuration ?? new PluginConfiguration();
@@ -377,7 +378,7 @@ public sealed class DirectStreamController(
         var category = preferEng ? "dub" : "sub";
         logger.LogInformation("DirectStream falling back to Consumet {Provider}/{EpId} ({Category}) for {Title} ep {Ep}", provider, epId, category, anime.Title, ep);
         var cachedPath = await MkvRemuxHelper.EnsureConsumetMkvAsync(
-            Config.ConsumetApiUrl, provider, epId, category, logger, cancellationToken).ConfigureAwait(false);
+            Config.ConsumetApiUrl, provider, epId, category, logger, cancellationToken, dynamicResolver: dynamicDirectResolver).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(cachedPath) && System.IO.File.Exists(cachedPath))
         {
             return PhysicalFile(cachedPath, "video/x-matroska", enableRangeProcessing: true);
@@ -387,7 +388,7 @@ public sealed class DirectStreamController(
         Response.ContentType = "video/x-matroska";
         Response.Headers["Accept-Ranges"] = "none";
         await MkvRemuxHelper.StreamConsumetLiveMkvAsync(
-            Config.ConsumetApiUrl, provider, epId, category, Response.Body, logger, cancellationToken).ConfigureAwait(false);
+            Config.ConsumetApiUrl, provider, epId, category, Response.Body, logger, cancellationToken, dynamicResolver: dynamicDirectResolver).ConfigureAwait(false);
         return new EmptyResult();
     }
 

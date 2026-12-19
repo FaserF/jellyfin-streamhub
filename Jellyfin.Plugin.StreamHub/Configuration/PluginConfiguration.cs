@@ -381,6 +381,27 @@ public partial class PluginConfiguration : BasePluginConfiguration
     public string ConsumetPreferredAudio { get; set; } = "sub";
 
     /// <summary>
+    /// Gets or sets a value indicating whether a Consumet playback URL first tries a native direct API source before using Consumet (default: true).
+    /// </summary>
+    public bool ConsumetDynamicDirectEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the Consumet provider to native source mapping used by dynamic direct playback (default: "hianime=zoko,zoro=zoko").
+    /// Remove a mapping to let that provider stay on Consumet, or clear the value to disable all dynamic direct playback.
+    /// </summary>
+    public string ConsumetDynamicDirectProviderMap { get; set; } = "hianime=zoko,zoro=zoko";
+
+    /// <summary>
+    /// Gets or sets a value indicating whether Consumet is used when the preferred native direct source cannot resolve the episode (default: true).
+    /// </summary>
+    public bool ConsumetDynamicDirectFallbackToConsumet { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the maximum seconds a dynamic direct API lookup may take before Consumet fallback (default: 12).
+    /// </summary>
+    public int ConsumetDynamicDirectTimeoutSeconds { get; set; } = 12;
+
+    /// <summary>
     /// Gets or sets a value indicating whether subtitles should be enabled by default on Consumet streams (default: false).
     /// </summary>
     public bool ConsumetEnableSubtitlesByDefault { get; set; } = false;

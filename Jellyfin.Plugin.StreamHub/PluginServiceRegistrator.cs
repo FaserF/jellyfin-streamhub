@@ -321,6 +321,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<IAnimeSource, AnimeGgSource>();
         serviceCollection.AddSingleton<IAnimeSource, AnimeHeavenSource>();
         serviceCollection.AddSingleton<SourceRegistry>();
+        serviceCollection.AddSingleton<ConsumetDynamicDirectResolver>();
         serviceCollection.AddSingleton<IAnimeStreamProvider, Providers.Anime.DirectAnimeStreamProvider>();
         serviceCollection.AddSingleton<StreamRelay>();
         serviceCollection.AddSingleton<MediaBrowser.Controller.Channels.IChannel, AnimeChannel>();

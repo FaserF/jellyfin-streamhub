@@ -8,7 +8,7 @@ namespace Jellyfin.Plugin.StreamHub.Providers.Consumet;
 /// Enforces normalized exclusion matching, disk pruning of excluded folders,
 /// and retroactive deduplication of multi-version .strm files.
 /// </summary>
-internal static class ConsumetLibraryHygieneHelper
+internal static partial class ConsumetLibraryHygieneHelper
 {
     private static readonly Regex SeasonEpisodeRx = new(@"S0*(?<s>\d+)E0*(?<e>\d+)(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 

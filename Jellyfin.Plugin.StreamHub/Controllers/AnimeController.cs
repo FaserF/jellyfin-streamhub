@@ -32,6 +32,7 @@ public class AnimeController : ControllerBase
     private readonly IRezeroApiClient _rezeroApiClient;
     private readonly SeerrBridgeService _seerrBridge;
     private readonly StreamRequestService _requestService;
+    private readonly ConsumetDynamicDirectResolver _dynamicDirectResolver;
     private readonly MediaBrowser.Controller.Library.ILibraryManager _libraryManager;
     private readonly ILogger<AnimeController> _logger;
 
@@ -44,6 +45,7 @@ public class AnimeController : ControllerBase
         IRezeroApiClient rezeroApiClient,
         SeerrBridgeService seerrBridge,
         StreamRequestService requestService,
+        ConsumetDynamicDirectResolver dynamicDirectResolver,
         MediaBrowser.Controller.Library.ILibraryManager libraryManager,
         ILogger<AnimeController> logger)
     {
@@ -52,6 +54,7 @@ public class AnimeController : ControllerBase
         _rezeroApiClient = rezeroApiClient;
         _seerrBridge = seerrBridge;
         _requestService = requestService;
+        _dynamicDirectResolver = dynamicDirectResolver;
         _libraryManager = libraryManager;
         _logger = logger;
     }
@@ -448,7 +451,7 @@ public class AnimeController : ControllerBase
             {
                 if (Config.EnableNextEpisodePrefetch)
                 {
-                    MkvDualAudioHelper.ScheduleNextEpisodePrefetch(consumetUrl, provider, episodeId, cat, ytBase, _logger);
+                    MkvDualAudioHelper.ScheduleNextEpisodePrefetch(consumetUrl, provider, episodeId, cat, ytBase, _logger, _dynamicDirectResolver);
                 }
 
                 return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
@@ -469,7 +472,7 @@ public class AnimeController : ControllerBase
               initRange.ToString().StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) &&
               !initRange.ToString().StartsWith("bytes=0-", StringComparison.OrdinalIgnoreCase)))
         {
-            var inFlightTask = MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, provider, episodeId, cat, _logger, CancellationToken.None, ytDub, ytDubAudioUrl);
+            var inFlightTask = MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, provider, episodeId, cat, _logger, CancellationToken.None, ytDub, ytDubAudioUrl, _dynamicDirectResolver);
             try
             {
                 var finished = await Task.WhenAny(inFlightTask, Task.Delay(TimeSpan.FromSeconds(8), cancellationToken)).ConfigureAwait(false);
@@ -494,7 +497,7 @@ public class AnimeController : ControllerBase
             if (rangeStr.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) &&
                 !rangeStr.StartsWith("bytes=0-", StringComparison.OrdinalIgnoreCase))
             {
-                var rangeRemuxTask = MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, provider, episodeId, cat, _logger, CancellationToken.None, ytDub, ytDubAudioUrl);
+                var rangeRemuxTask = MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, provider, episodeId, cat, _logger, CancellationToken.None, ytDub, ytDubAudioUrl, _dynamicDirectResolver);
                 try
                 {
                     var rangeCompleted = await Task.WhenAny(rangeRemuxTask, Task.Delay(TimeSpan.FromSeconds(45), cancellationToken)).ConfigureAwait(false);
@@ -533,15 +536,15 @@ public class AnimeController : ControllerBase
             ytDubAudioUrl,
             onLiveStarted: () => _ = Task.Run(async () =>
             {
-                await MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, provider, episodeId, cat, _logger, CancellationToken.None, ytDub, ytDubAudioUrl).ConfigureAwait(false);
+                await MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, provider, episodeId, cat, _logger, CancellationToken.None, ytDub, ytDubAudioUrl, _dynamicDirectResolver).ConfigureAwait(false);
                 if (Config.EnableNextEpisodePrefetch)
                 {
-                    MkvDualAudioHelper.ScheduleNextEpisodePrefetch(consumetUrl, provider, episodeId, cat, ytBase, _logger);
+                    MkvDualAudioHelper.ScheduleNextEpisodePrefetch(consumetUrl, provider, episodeId, cat, ytBase, _logger, _dynamicDirectResolver);
                 }
             })).ConfigureAwait(false);
         if (Config.EnableNextEpisodePrefetch)
         {
-            MkvDualAudioHelper.ScheduleNextEpisodePrefetch(consumetUrl, provider, episodeId, cat, ytBase, _logger);
+            MkvDualAudioHelper.ScheduleNextEpisodePrefetch(consumetUrl, provider, episodeId, cat, ytBase, _logger, _dynamicDirectResolver);
         }
 
         return new EmptyResult();
