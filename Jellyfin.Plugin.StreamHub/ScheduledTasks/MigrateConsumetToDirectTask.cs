@@ -54,7 +54,7 @@ public sealed class MigrateConsumetToDirectTask : IScheduledTask
     {
         progress.Report(5);
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
-        var tvRoots = CanonicalTvRootHelper.GetAllTvRoots(config);
+        var tvRoots = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config);
         var excludedTokens = (config.ConsumetExcludedShows ?? string.Empty)
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 

@@ -51,19 +51,51 @@ internal static class SeerrRequestGuard
 
         try
         {
+            var candidates = new List<string> { baseUrl };
+            if (baseUrl.Contains("//jellyseerr:", StringComparison.OrdinalIgnoreCase) &&
+                !candidates.Contains("http://127.0.0.1:5055", StringComparison.OrdinalIgnoreCase))
+            {
+                candidates.Add("http://127.0.0.1:5055");
+            }
+
+            string? workingBaseUrl = null;
             var skip = 0;
             const int take = 100;
             for (var page = 0; page < 20; page++)
             {
-                var url = $"{baseUrl}/api/v1/request?take={take}&skip={skip}&filter=all";
-                using var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.Add("X-Api-Key", config.SeerrApiKey.Trim());
-                using var resp = await httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
-                if (!resp.IsSuccessStatusCode)
+                HttpResponseMessage? resp = null;
+                var basesToTry = workingBaseUrl != null ? new[] { workingBaseUrl } : candidates.ToArray();
+                foreach (var candidate in basesToTry)
                 {
-                    logger.LogDebug("SeerrRequestGuard received HTTP {Status} from {Url}", resp.StatusCode, url);
+                    var url = $"{candidate}/api/v1/request?take={take}&skip={skip}&filter=all";
+                    try
+                    {
+                        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                        req.Headers.Add("X-Api-Key", config.SeerrApiKey.Trim());
+                        var attempt = await httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+                        if (attempt.IsSuccessStatusCode)
+                        {
+                            workingBaseUrl = candidate;
+                            resp = attempt;
+                            break;
+                        }
+
+                        logger.LogDebug("SeerrRequestGuard received HTTP {Status} from {Url}", attempt.StatusCode, url);
+                        attempt.Dispose();
+                    }
+                    catch (HttpRequestException ex) when (workingBaseUrl == null && candidate != basesToTry[^1])
+                    {
+                        logger.LogDebug(ex, "SeerrRequestGuard retrying fallback host after failure on {Url}", url);
+                    }
+                }
+
+                if (resp == null)
+                {
                     break;
                 }
+
+                using (resp)
+                {
 
                 var json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 using var doc = JsonDocument.Parse(json);
@@ -107,6 +139,7 @@ internal static class SeerrRequestGuard
                 }
 
                 skip += take;
+                }
             }
 
             lock (CacheLock)

@@ -82,6 +82,17 @@ internal static class CanonicalTvRootHelper
             .ToList();
     }
 
+    /// <summary>
+    /// Returns only local/StreamHub TV roots suitable for fast recursive hygiene scans
+    /// (excludes huge external Emby profile mirrors that cause multi-hour FUSE walks).
+    /// </summary>
+    internal static IReadOnlyList<string> GetLocalHygieneTvRoots(PluginConfiguration config)
+    {
+        return GetAllTvRoots(config)
+            .Where(r => !r.Replace('\\', '/').Contains("/emby/profiles/", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
     internal static int GetRootPriority(string rootPath)
     {
         var norm = rootPath.Replace('\\', '/').TrimEnd('/');

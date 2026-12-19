@@ -51,7 +51,7 @@ public sealed class DirectStrmMigrationService(
         var converted = 0;
         var kept = 0;
 
-        var tvRoots = CanonicalTvRootHelper.GetAllTvRoots(config);
+        var tvRoots = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config);
 
         foreach (var currentTvRoot in tvRoots)
         {
@@ -275,7 +275,7 @@ public sealed class DirectStrmMigrationService(
         CancellationToken cancellationToken)
     {
         var storageRoot = !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai";
-        var tvRoots = CanonicalTvRootHelper.GetAllTvRoots(config);
+        var tvRoots = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config);
         var entries = new List<DirectMigrationEntry>();
         var scanned = 0;
         var repaired = 0;
