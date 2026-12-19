@@ -174,4 +174,76 @@ public class CanonicalRootAndHygieneTests : IDisposable
         var excluded = new[] { "gate-keepers", "ng-knight", "digimon", "nana" };
         Assert.Equal(expected, ConsumetLibraryHygieneHelper.IsExcludedMatch(excluded, title));
     }
+
+    [Fact]
+    public void SeerrRequestGuard_ProtectsRequestedIdsByDefault()
+    {
+        var ids = new CanonicalTvRootHelper.SeriesIds("96677", "375921", null, null);
+        var protectedTmdb = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase) { "96677" };
+        var protectedTvdb = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        Assert.True(SeerrRequestGuard.IsProtected(ids, allowDeleteRequestedMedia: false, protectedTmdb, protectedTvdb));
+        Assert.False(SeerrRequestGuard.IsProtected(ids, allowDeleteRequestedMedia: true, protectedTmdb, protectedTvdb));
+    }
+
+    [Fact]
+    public void PruneExcludedFolders_RespectsSeerrGuardAndWritesTombstone()
+    {
+        var tvRoot = Path.Combine(_tempRoot, "tv-guard");
+        var protectedShow = Path.Combine(tvRoot, "Lupin (2021)");
+        var unprotectedShow = Path.Combine(tvRoot, "Gate Keepers 21");
+        Directory.CreateDirectory(protectedShow);
+        Directory.CreateDirectory(unprotectedShow);
+
+        var tombstones = new System.Collections.Generic.List<string>();
+        var removed = ConsumetLibraryHygieneHelper.PruneExcludedFolders(
+            new[] { tvRoot },
+            new[] { "lupin", "gate-keepers" },
+            NullLogger.Instance,
+            isProtected: dir => dir.Contains("Lupin", StringComparison.OrdinalIgnoreCase),
+            onDelete: (path, _, _) => tombstones.Add(path));
+
+        Assert.Equal(1, removed);
+        Assert.True(Directory.Exists(protectedShow));
+        Assert.False(Directory.Exists(unprotectedShow));
+        Assert.Single(tombstones);
+    }
+
+    [Fact]
+    public void SeerrRequestGuard_WritesAndReadsTombstones()
+    {
+        var dataDir = Path.Combine(_tempRoot, "tombstone-data");
+        SeerrRequestGuard.AppendTombstone(dataDir, "/data/tv/Example", "excluded", new CanonicalTvRootHelper.SeriesIds("123", "456", null, null));
+
+        var entries = SeerrRequestGuard.ReadTombstones(dataDir);
+        Assert.Single(entries);
+        Assert.Equal("/data/tv/Example", entries[0].Path);
+        Assert.Equal("123", entries[0].TmdbId);
+    }
+
+    [Fact]
+    public void RelocateMisfiledSequelEpisodes_IgnoresEpisodeTitlePart2AndEmbyFiles()
+    {
+        var tvRoot = Path.Combine(_tempRoot, "tv-part2");
+        var s1 = Path.Combine(tvRoot, "New Girl (2011)", "Season 01");
+        Directory.CreateDirectory(s1);
+        var part2Title = Path.Combine(s1, "New Girl - S01E18 - Fancyman Part 2.mkv");
+        var embyFile = Path.Combine(s1, "S01E05 - Quartet, Part 2 [EmbyEpisode-abc123].strm");
+        File.WriteAllText(part2Title, "mkv");
+        File.WriteAllText(embyFile, "https://example/emby/stream");
+
+        var moved = ConsumetLibraryHygieneHelper.RelocateMisfiledSequelEpisodes(new[] { tvRoot }, NullLogger.Instance);
+
+        Assert.Equal(0, moved);
+        Assert.True(File.Exists(part2Title));
+        Assert.True(File.Exists(embyFile));
+    }
+
+    [Fact]
+    public void DefaultPluginConfiguration_HasNoHardcodedExclusionsAndProtectsSeerrMedia()
+    {
+        var cfg = new Jellyfin.Plugin.StreamHub.Configuration.PluginConfiguration();
+        Assert.True(string.IsNullOrEmpty(cfg.ConsumetExcludedShows));
+        Assert.False(cfg.AllowDeleteRequestedMedia);
+    }
 }

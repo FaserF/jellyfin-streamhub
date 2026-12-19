@@ -72,7 +72,13 @@ internal static class ConsumetLibraryHygieneHelper
         return false;
     }
 
-    internal static int PruneExcludedFolders(IEnumerable<string> roots, IReadOnlyList<string> excludedTokens, ILogger logger)
+    internal static int PruneExcludedFolders(
+        IEnumerable<string> roots,
+        IReadOnlyList<string> excludedTokens,
+        ILogger logger,
+        Func<string, bool>? isProtected = null,
+        Action<string, string, CanonicalTvRootHelper.SeriesIds?>? onDelete = null,
+        bool dryRun = false)
     {
         if (excludedTokens.Count == 0)
         {
@@ -92,10 +98,25 @@ internal static class ConsumetLibraryHygieneHelper
                         continue;
                     }
 
+                    if (isProtected != null && isProtected(dir))
+                    {
+                        logger.LogInformation("Skipping excluded folder {Dir} because it is protected by a Seerr request.", dir);
+                        continue;
+                    }
+
+                    var ids = CanonicalTvRootHelper.ReadSeriesIds(dir);
+                    if (dryRun)
+                    {
+                        removed++;
+                        logger.LogInformation("[DryRun] Would prune excluded folder {Dir} matching ConsumetExcludedShows.", dir);
+                        continue;
+                    }
+
                     try
                     {
                         Directory.Delete(dir, recursive: true);
                         removed++;
+                        onDelete?.Invoke(dir, "excluded", ids);
                         logger.LogInformation("Pruned excluded folder {Dir} matching ConsumetExcludedShows.", dir);
                     }
                     catch (IOException ex)
@@ -367,8 +388,9 @@ internal static class ConsumetLibraryHygieneHelper
         return File.Exists(png) && new FileInfo(png).Length > 1024;
     }
 
+    // Only match explicit anime sequel release tags (e.g. "II-11", "2nd Season", "Season 2"), never episode titles like "Fancyman Part 2".
     private static readonly Regex SequelSeasonTwoRx = new(
-        @"(?:\bII[-\s.]*(?<ep>\d{1,3})\b|\b2nd[\s._-]+Season\b|\bSeason[\s._-]+2\b|\bPart[\s._-]+2\b)",
+        @"(?:\bII[-\s._]+\d{1,3}\b|\b2nd[\s._-]+Season\b|\bSeason[\s._-]+2\b)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     internal static bool IsBrokenEpisodeNfo(string nfoPath)
@@ -489,6 +511,12 @@ internal static class ConsumetLibraryHygieneHelper
                         }
 
                         var name = Path.GetFileName(file);
+                        // Never relocate Emby episodes or files whose only match is inside an episode title.
+                        if (name.Contains("[EmbyEpisode-", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
                         var match = SequelSeasonTwoRx.Match(name);
                         if (!match.Success)
                         {

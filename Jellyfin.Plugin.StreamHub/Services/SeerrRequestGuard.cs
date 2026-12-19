@@ -1,0 +1,204 @@
+using System.Text.Json;
+using Jellyfin.Plugin.StreamHub.Configuration;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.StreamHub.Services;
+
+/// <summary>
+/// Protects media with active or completed Seerr requests from automated hygiene deletion,
+/// and records every hygiene removal in a JSONL tombstone log for audit/restore.
+/// </summary>
+internal static class SeerrRequestGuard
+{
+    private static readonly object CacheLock = new();
+    private static DateTime _cacheExpiresUtc = DateTime.MinValue;
+    private static HashSet<string> _cachedTmdbIds = new(StringComparer.OrdinalIgnoreCase);
+    private static HashSet<string> _cachedTvdbIds = new(StringComparer.OrdinalIgnoreCase);
+
+    internal sealed record TombstoneEntry(
+        DateTime TimestampUtc,
+        string Path,
+        string Reason,
+        string? TmdbId,
+        string? TvdbId,
+        string? ImdbId,
+        string? AniListId);
+
+    internal static async Task<(HashSet<string> TmdbIds, HashSet<string> TvdbIds)> LoadRequestedIdsAsync(
+        PluginConfiguration config,
+        HttpClient httpClient,
+        ILogger logger,
+        CancellationToken cancellationToken,
+        bool forceRefresh = false)
+    {
+        if (string.IsNullOrWhiteSpace(config.SeerrUrl) || string.IsNullOrWhiteSpace(config.SeerrApiKey))
+        {
+            return (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        }
+
+        lock (CacheLock)
+        {
+            if (!forceRefresh && DateTime.UtcNow < _cacheExpiresUtc)
+            {
+                return (new HashSet<string>(_cachedTmdbIds, StringComparer.OrdinalIgnoreCase),
+                    new HashSet<string>(_cachedTvdbIds, StringComparer.OrdinalIgnoreCase));
+            }
+        }
+
+        var tmdb = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var tvdb = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var baseUrl = config.SeerrUrl.TrimEnd('/');
+
+        try
+        {
+            var skip = 0;
+            const int take = 100;
+            for (var page = 0; page < 20; page++)
+            {
+                var url = $"{baseUrl}/api/v1/request?take={take}&skip={skip}&filter=all";
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.Add("X-Api-Key", config.SeerrApiKey.Trim());
+                using var resp = await httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    logger.LogDebug("SeerrRequestGuard received HTTP {Status} from {Url}", resp.StatusCode, url);
+                    break;
+                }
+
+                var json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(json);
+                if (!doc.RootElement.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
+                {
+                    break;
+                }
+
+                var count = 0;
+                foreach (var entry in results.EnumerateArray())
+                {
+                    count++;
+                    // Status 3 = declined in Seerr/Overseerr
+                    var reqStatus = entry.TryGetProperty("status", out var stProp) && stProp.ValueKind == JsonValueKind.Number
+                        ? stProp.GetInt32()
+                        : 0;
+                    if (reqStatus == 3)
+                    {
+                        continue;
+                    }
+
+                    if (!entry.TryGetProperty("media", out var media) || media.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    if (media.TryGetProperty("tmdbId", out var tmdbProp) && tmdbProp.ValueKind == JsonValueKind.Number)
+                    {
+                        tmdb.Add(tmdbProp.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    }
+
+                    if (media.TryGetProperty("tvdbId", out var tvdbProp) && tvdbProp.ValueKind == JsonValueKind.Number)
+                    {
+                        tvdb.Add(tvdbProp.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    }
+                }
+
+                if (count < take)
+                {
+                    break;
+                }
+
+                skip += take;
+            }
+
+            lock (CacheLock)
+            {
+                _cachedTmdbIds = new HashSet<string>(tmdb, StringComparer.OrdinalIgnoreCase);
+                _cachedTvdbIds = new HashSet<string>(tvdb, StringComparer.OrdinalIgnoreCase);
+                _cacheExpiresUtc = DateTime.UtcNow.AddMinutes(10);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "SeerrRequestGuard failed to fetch Seerr requests; failing safe (keeping existing cache).");
+        }
+
+        return (tmdb, tvdb);
+    }
+
+    internal static bool IsProtected(
+        CanonicalTvRootHelper.SeriesIds? ids,
+        bool allowDeleteRequestedMedia,
+        IReadOnlySet<string> protectedTmdbIds,
+        IReadOnlySet<string> protectedTvdbIds)
+    {
+        if (allowDeleteRequestedMedia || ids is null)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ids.TmdbId) && protectedTmdbIds.Contains(ids.TmdbId.Trim()))
+        {
+            return true;
+        }
+
+        return !string.IsNullOrWhiteSpace(ids.TvdbId) && protectedTvdbIds.Contains(ids.TvdbId.Trim());
+    }
+
+    internal static void AppendTombstone(
+        string dataDir,
+        string path,
+        string reason,
+        CanonicalTvRootHelper.SeriesIds? ids)
+    {
+        try
+        {
+            Directory.CreateDirectory(dataDir);
+            var tombstonePath = Path.Combine(dataDir, "hygiene-tombstones.jsonl");
+            var entry = new TombstoneEntry(
+                DateTime.UtcNow,
+                path,
+                reason,
+                ids?.TmdbId,
+                ids?.TvdbId,
+                ids?.ImdbId,
+                ids?.AniListId);
+            File.AppendAllText(tombstonePath, JsonSerializer.Serialize(entry) + Environment.NewLine);
+        }
+        catch (IOException)
+        {
+            // Non-fatal audit log write failure
+        }
+    }
+
+    internal static IReadOnlyList<TombstoneEntry> ReadTombstones(string dataDir, int maxEntries = 200)
+    {
+        var tombstonePath = Path.Combine(dataDir, "hygiene-tombstones.jsonl");
+        if (!File.Exists(tombstonePath))
+        {
+            return Array.Empty<TombstoneEntry>();
+        }
+
+        var list = new List<TombstoneEntry>();
+        try
+        {
+            foreach (var line in File.ReadLines(tombstonePath))
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                try
+                {
+                    var item = JsonSerializer.Deserialize<TombstoneEntry>(line);
+                    if (item is not null) list.Add(item);
+                }
+                catch (JsonException)
+                {
+                    // Skip malformed line
+                }
+            }
+        }
+        catch (IOException)
+        {
+            return Array.Empty<TombstoneEntry>();
+        }
+
+        return list.TakeLast(Math.Max(1, maxEntries)).ToList();
+    }
+}

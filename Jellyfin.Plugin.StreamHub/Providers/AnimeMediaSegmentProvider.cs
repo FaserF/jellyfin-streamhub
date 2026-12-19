@@ -242,7 +242,7 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
                     var segType = seg.SkipType.ToLowerInvariant() switch
                     {
                         "op" or "mixed-op" => MediaSegmentType.Intro,
-                        "ed" or "mixed-ed" => MediaSegmentType.Outro,
+                        "ed" or "mixed-ed" or "ending" or "credits" => MediaSegmentType.Outro,
                         "recap" => MediaSegmentType.Recap,
                         _ => MediaSegmentType.Unknown
                     };
@@ -313,6 +313,22 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Could not fetch Consumet intro/outro fallback for {Path}", episode.Path);
+            }
+        }
+
+        // Extend trailing outro segments that end close to EOF (e.g. EN translation / subtitling credits).
+        if (episode.RunTimeTicks is > 0 && segments.Count > 0)
+        {
+            var maxTailGapTicks = TimeSpan.FromSeconds(45).Ticks;
+            var runTime = episode.RunTimeTicks.Value;
+            foreach (var seg in segments)
+            {
+                if (seg.Type == MediaSegmentType.Outro &&
+                    seg.EndTicks < runTime &&
+                    (runTime - seg.EndTicks) <= maxTailGapTicks)
+                {
+                    seg.EndTicks = runTime;
+                }
             }
         }
 

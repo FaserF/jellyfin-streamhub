@@ -433,7 +433,18 @@ public partial class PluginConfiguration : BasePluginConfiguration
     /// <summary>
     /// Gets or sets a comma-separated blocklist of slugs or title substrings to permanently ignore during auto-sync.
     /// </summary>
-    public string ConsumetExcludedShows { get; set; } = "elf-17,mad-bull-34,megazone-23";
+    public string ConsumetExcludedShows { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether hygiene tasks may delete media that has an active or completed Seerr request.
+    /// Default is false (protect requested media).
+    /// </summary>
+    public bool AllowDeleteRequestedMedia { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether hygiene tasks should only report planned deletions without modifying files.
+    /// </summary>
+    public bool HygieneDryRun { get; set; }
 
     /// <summary>
     /// Gets or sets the maximum episodes synced per series (0 = unlimited). When &gt; 0, only the newest N episodes are synced.

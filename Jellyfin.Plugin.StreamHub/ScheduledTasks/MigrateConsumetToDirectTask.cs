@@ -16,13 +16,16 @@ namespace Jellyfin.Plugin.StreamHub.ScheduledTasks;
 public sealed class MigrateConsumetToDirectTask : IScheduledTask
 {
     private readonly DirectStrmMigrationService _migrationService;
+    private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<MigrateConsumetToDirectTask> _logger;
 
     public MigrateConsumetToDirectTask(
         DirectStrmMigrationService migrationService,
+        IHttpClientFactory httpClientFactory,
         ILogger<MigrateConsumetToDirectTask> logger)
     {
         _migrationService = migrationService;
+        _httpClientFactory = httpClientFactory;
         _logger = logger;
     }
 
@@ -44,30 +47,68 @@ public sealed class MigrateConsumetToDirectTask : IScheduledTask
         var excludedTokens = (config.ConsumetExcludedShows ?? string.Empty)
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        var prunedExcluded = Providers.Consumet.ConsumetLibraryHygieneHelper.PruneExcludedFolders(tvRoots, excludedTokens, _logger);
+        var dataDir = Plugin.Instance?.DataFolderPath ?? Path.GetTempPath();
+        var (protectedTmdb, protectedTvdb) = config.AllowDeleteRequestedMedia
+            ? (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase))
+            : await SeerrRequestGuard.LoadRequestedIdsAsync(
+                config,
+                _httpClientFactory.CreateClient(),
+                _logger,
+                cancellationToken).ConfigureAwait(false);
+
+        bool IsProtectedDir(string dir) =>
+            SeerrRequestGuard.IsProtected(
+                CanonicalTvRootHelper.ReadSeriesIds(dir),
+                config.AllowDeleteRequestedMedia,
+                protectedTmdb,
+                protectedTvdb);
+
+        void RecordTombstone(string path, string reason, CanonicalTvRootHelper.SeriesIds? ids) =>
+            SeerrRequestGuard.AppendTombstone(dataDir, path, reason, ids);
+
+        var prunedExcluded = Providers.Consumet.ConsumetLibraryHygieneHelper.PruneExcludedFolders(
+            tvRoots,
+            excludedTokens,
+            _logger,
+            IsProtectedDir,
+            RecordTombstone,
+            config.HygieneDryRun);
         progress.Report(15);
 
-        var relocatedSequels = Providers.Consumet.ConsumetLibraryHygieneHelper.RelocateMisfiledSequelEpisodes(tvRoots, _logger);
+        var relocatedSequels = config.HygieneDryRun
+            ? 0
+            : Providers.Consumet.ConsumetLibraryHygieneHelper.RelocateMisfiledSequelEpisodes(tvRoots, _logger);
         progress.Report(25);
 
-        var (mergedFiles, removedCrossDups, removedDirs) = CanonicalTvRootHelper.ConsolidateDuplicateSeriesFolders(tvRoots, _logger);
+        var (mergedFiles, removedCrossDups, removedDirs) = CanonicalTvRootHelper.ConsolidateDuplicateSeriesFolders(
+            tvRoots,
+            _logger,
+            IsProtectedDir,
+            RecordTombstone,
+            config.HygieneDryRun);
         progress.Report(40);
 
-        var brokenNfosRemoved = Providers.Consumet.ConsumetLibraryHygieneHelper.RepairOrRemoveBrokenEpisodeNfos(tvRoots, _logger);
+        var brokenNfosRemoved = config.HygieneDryRun
+            ? 0
+            : Providers.Consumet.ConsumetLibraryHygieneHelper.RepairOrRemoveBrokenEpisodeNfos(tvRoots, _logger);
         progress.Report(55);
 
-        var report = await _migrationService.MigrateConsumetToDirectAsync(config, dryRun: false, cancellationToken).ConfigureAwait(false);
+        var report = await _migrationService.MigrateConsumetToDirectAsync(config, dryRun: config.HygieneDryRun, cancellationToken).ConfigureAwait(false);
         progress.Report(80);
 
-        var audit = await _migrationService.AuditAndRepairDirectStrmsAsync(config, dryRun: false, cancellationToken).ConfigureAwait(false);
-        var collapsedDups = Providers.Consumet.ConsumetLibraryHygieneHelper.DeduplicateSeasonAndMovieStrms(
-            tvRoots,
-            Array.Empty<string>(),
-            config.EnableMultiVersionFiles,
-            _logger);
+        var audit = await _migrationService.AuditAndRepairDirectStrmsAsync(config, dryRun: config.HygieneDryRun, cancellationToken).ConfigureAwait(false);
+        var collapsedDups = config.HygieneDryRun
+            ? 0
+            : Providers.Consumet.ConsumetLibraryHygieneHelper.DeduplicateSeasonAndMovieStrms(
+                tvRoots,
+                Array.Empty<string>(),
+                config.EnableMultiVersionFiles,
+                _logger);
 
         _logger.LogInformation(
-            "MigrateConsumetToDirectTask completed: prunedExcluded={Pruned}, relocatedSequels={Relocated}, consolidatedMerged={Merged}, consolidatedDups={CDups}, consolidatedDirs={CDirs}, brokenNfosRemoved={Nfos}, scanned={Scanned}, converted={Converted}, kept={Kept}, auditRepaired={AuditRepaired}, collapsedDups={Collapsed}",
+            "MigrateConsumetToDirectTask completed (dryRun={DryRun}): protectedIds={Protected}, prunedExcluded={Pruned}, relocatedSequels={Relocated}, consolidatedMerged={Merged}, consolidatedDups={CDups}, consolidatedDirs={CDirs}, brokenNfosRemoved={Nfos}, scanned={Scanned}, converted={Converted}, kept={Kept}, auditRepaired={AuditRepaired}, collapsedDups={Collapsed}",
+            config.HygieneDryRun,
+            protectedTmdb.Count + protectedTvdb.Count,
             prunedExcluded,
             relocatedSequels,
             mergedFiles,

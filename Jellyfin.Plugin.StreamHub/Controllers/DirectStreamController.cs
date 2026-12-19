@@ -93,6 +93,12 @@ public sealed class DirectStreamController(
 
         var resolvedEp = ep;
         var (resolved, resolvedSiteId, resolvedEpKey) = await TryResolveEpisodeAcrossSourcesAsync(resolvedAnime, resolvedEp, cancellationToken).ConfigureAwait(false);
+        if (resolved is null && !cancellationToken.IsCancellationRequested)
+        {
+            // Transient upstream misses (common on HiAnime/CDN edge) succeed on an immediate second attempt.
+            await Task.Delay(TimeSpan.FromMilliseconds(350), cancellationToken).ConfigureAwait(false);
+            (resolved, resolvedSiteId, resolvedEpKey) = await TryResolveEpisodeAcrossSourcesAsync(resolvedAnime, resolvedEp, cancellationToken).ConfigureAwait(false);
+        }
 
         // Automatic split-cour / sequel resolution (e.g. S02E13..E24 stored against Part 1's AniList ID).
         if (resolved is null && !cancellationToken.IsCancellationRequested)

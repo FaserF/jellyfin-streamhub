@@ -262,7 +262,10 @@ internal static class CanonicalTvRootHelper
 
     internal static (int MergedFiles, int RemovedDuplicates, int RemovedDirs) ConsolidateDuplicateSeriesFolders(
         IReadOnlyList<string> tvRoots,
-        ILogger logger)
+        ILogger logger,
+        Func<string, bool>? isProtected = null,
+        Action<string, string, SeriesIds?>? onDelete = null,
+        bool dryRun = false)
     {
         var entries = new List<(string Dir, string Root, SeriesIds Ids, string NormTitle)>();
         foreach (var root in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)))
@@ -338,6 +341,18 @@ internal static class CanonicalTvRootHelper
 
             foreach (var dup in members.Skip(1))
             {
+                if (isProtected != null && isProtected(dup.Dir))
+                {
+                    logger.LogInformation("Skipping consolidation removal of {Dup} because it is protected by a Seerr request.", dup.Dir);
+                    continue;
+                }
+
+                if (dryRun)
+                {
+                    logger.LogInformation("[DryRun] Would consolidate duplicate series folder {Dup} -> {Canonical}", dup.Dir, canonical);
+                    continue;
+                }
+
                 var dupEps = IndexEpisodesByKey(dup.Dir);
                 foreach (var (epKey, files) in dupEps)
                 {
@@ -377,6 +392,7 @@ internal static class CanonicalTvRootHelper
                 if (DeleteDirectoryIfNoRealVideo(dup.Dir))
                 {
                     removedDirs++;
+                    onDelete?.Invoke(dup.Dir, $"consolidated_into:{canonical}", dup.Ids);
                     logger.LogInformation("Consolidated and removed duplicate series folder {Dup} -> {Canonical}", dup.Dir, canonical);
                 }
             }
