@@ -48,6 +48,12 @@ internal static class CanonicalTvRootHelper
             candidates.Add("/data/animekai/tv");
         }
 
+        const string dexterTvDir = "/data/streams/dexter/tv";
+        if (Directory.Exists(dexterTvDir))
+        {
+            candidates.Add(dexterTvDir);
+        }
+
         const string embyProfilesDir = "/data/emby/profiles";
         if (Directory.Exists(embyProfilesDir))
         {
