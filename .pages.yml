@@ -1,0 +1,8 @@
+type: jellyfin-plugin
+site:
+  title: jellyfin-streamhub
+features:
+  search: true
+  edit_link: true
+  last_updated: true
+  github_alerts: true
