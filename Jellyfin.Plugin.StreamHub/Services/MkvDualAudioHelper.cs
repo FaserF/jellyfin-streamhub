@@ -397,7 +397,9 @@ internal static class MkvDualAudioHelper
 
         foreach (var audioSec in audioSecondsList)
         {
-            if (audioSec > 10 && Math.Abs(audioSec - videoSeconds) > 1.0)
+            // Allow up to 2.5s trailing AAC/HLS audio padding difference without rejecting valid streams;
+            // real intro/desync mismatches exceed 3s.
+            if (audioSec > 10 && Math.Abs(audioSec - videoSeconds) > 2.5)
             {
                 skewedAudioSeconds = audioSec;
                 return true;

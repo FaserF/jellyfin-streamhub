@@ -98,4 +98,11 @@ public class MkvValidationTests
         Assert.True(MkvDualAudioHelper.HasAudioVideoDurationSkew(videoSec, audioList, out var skewed));
         Assert.InRange(skewed, 1423.7, 1423.9);
     }
+
+    [Fact]
+    public void HasAudioVideoDurationSkew_AllowsNormalHlsAudioPadding()
+    {
+        var ok = MkvDualAudioHelper.HasAudioVideoDurationSkew(1421.1, new[] { 1420.1 }, out _);
+        Assert.False(ok);
+    }
 }
