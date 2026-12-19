@@ -864,13 +864,17 @@ public sealed class JellyfinNewsletterService
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(tmdbApiKey) &&
-            item.ProviderIds != null &&
-            item.ProviderIds.TryGetValue("Tmdb", out var tmdbId) &&
-            !string.IsNullOrWhiteSpace(tmdbId))
+        if (!string.IsNullOrWhiteSpace(tmdbApiKey))
         {
             var kind = isMovie ? "movie" : "tv";
-            var cacheKey = $"{kind}:{tmdbId.Trim()}";
+            var tmdbId = item.ProviderIds != null && item.ProviderIds.TryGetValue("Tmdb", out var rawTmdb) ? rawTmdb?.Trim() : null;
+            var tvdbId = !isMovie && item.ProviderIds != null && item.ProviderIds.TryGetValue("Tvdb", out var rawTvdb) ? rawTvdb?.Trim() : null;
+            var cacheKey = !string.IsNullOrWhiteSpace(tmdbId)
+                ? $"{kind}:{tmdbId}"
+                : !string.IsNullOrWhiteSpace(tvdbId)
+                    ? $"tvdb:{tvdbId}"
+                    : $"search:{kind}:{item.Name}:{item.ProductionYear}";
+
             if (tmdbCache.TryGetValue(cacheKey, out var cached))
             {
                 return cached;
@@ -882,20 +886,28 @@ public sealed class JellyfinNewsletterService
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 cts.CancelAfter(TimeSpan.FromSeconds(4));
                 var client = _httpClientFactory.CreateClient();
-                var url = $"https://api.themoviedb.org/3/{kind}/{Uri.EscapeDataString(tmdbId.Trim())}?api_key={Uri.EscapeDataString(tmdbApiKey.Trim())}";
-                using var resp = await client.GetAsync(url, cts.Token).ConfigureAwait(false);
-                if (resp.IsSuccessStatusCode)
+                var keyEnc = Uri.EscapeDataString(tmdbApiKey.Trim());
+
+                if (!string.IsNullOrWhiteSpace(tmdbId))
                 {
-                    var json = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
-                    using var doc = JsonDocument.Parse(json);
-                    if (doc.RootElement.TryGetProperty("poster_path", out var pp) && pp.ValueKind == JsonValueKind.String)
-                    {
-                        var path = pp.GetString();
-                        if (!string.IsNullOrWhiteSpace(path))
-                        {
-                            resolved = $"https://image.tmdb.org/t/p/w300{path}";
-                        }
-                    }
+                    var url = $"https://api.themoviedb.org/3/{kind}/{Uri.EscapeDataString(tmdbId)}?api_key={keyEnc}";
+                    resolved = await FetchTmdbPosterPathAsync(client, url, cts.Token).ConfigureAwait(false);
+                }
+
+                if (string.IsNullOrWhiteSpace(resolved) && !string.IsNullOrWhiteSpace(tvdbId))
+                {
+                    var findUrl = $"https://api.themoviedb.org/3/find/{Uri.EscapeDataString(tvdbId)}?api_key={keyEnc}&external_source=tvdb_id";
+                    resolved = await FetchTmdbFindPosterPathAsync(client, findUrl, cts.Token).ConfigureAwait(false);
+                }
+
+                if (string.IsNullOrWhiteSpace(resolved) && !string.IsNullOrWhiteSpace(item.Name))
+                {
+                    var cleanName = item.Name.Split('(')[0].Trim();
+                    var yearParam = item.ProductionYear is > 1900
+                        ? (isMovie ? $"&year={item.ProductionYear.Value}" : $"&first_air_date_year={item.ProductionYear.Value}")
+                        : string.Empty;
+                    var searchUrl = $"https://api.themoviedb.org/3/search/{kind}?api_key={keyEnc}&query={Uri.EscapeDataString(cleanName)}{yearParam}";
+                    resolved = await FetchTmdbSearchPosterPathAsync(client, searchUrl, cts.Token).ConfigureAwait(false);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -905,6 +917,72 @@ public sealed class JellyfinNewsletterService
 
             tmdbCache[cacheKey] = resolved;
             return resolved;
+        }
+
+        return null;
+    }
+
+    private static async Task<string?> FetchTmdbPosterPathAsync(HttpClient client, string url, CancellationToken ct)
+    {
+        using var resp = await client.GetAsync(url, ct).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        if (doc.RootElement.TryGetProperty("poster_path", out var pp) && pp.ValueKind == JsonValueKind.String)
+        {
+            var path = pp.GetString();
+            return !string.IsNullOrWhiteSpace(path) ? $"https://image.tmdb.org/t/p/w300{path}" : null;
+        }
+
+        return null;
+    }
+
+    private static async Task<string?> FetchTmdbFindPosterPathAsync(HttpClient client, string url, CancellationToken ct)
+    {
+        using var resp = await client.GetAsync(url, ct).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        if (doc.RootElement.TryGetProperty("tv_results", out var arr) && arr.ValueKind == JsonValueKind.Array && arr.GetArrayLength() > 0)
+        {
+            if (arr[0].TryGetProperty("poster_path", out var pp) && pp.ValueKind == JsonValueKind.String)
+            {
+                var path = pp.GetString();
+                return !string.IsNullOrWhiteSpace(path) ? $"https://image.tmdb.org/t/p/w300{path}" : null;
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<string?> FetchTmdbSearchPosterPathAsync(HttpClient client, string url, CancellationToken ct)
+    {
+        using var resp = await client.GetAsync(url, ct).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        if (doc.RootElement.TryGetProperty("results", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in arr.EnumerateArray())
+            {
+                if (el.TryGetProperty("poster_path", out var pp) && pp.ValueKind == JsonValueKind.String)
+                {
+                    var path = pp.GetString();
+                    if (!string.IsNullOrWhiteSpace(path))
+                    {
+                        return $"https://image.tmdb.org/t/p/w300{path}";
+                    }
+                }
+            }
         }
 
         return null;
@@ -943,40 +1021,51 @@ public sealed class JellyfinNewsletterService
         Dictionary<string, string?> tmdbCache,
         CancellationToken cancellationToken)
     {
-        var maxDisplayed = config.NewsletterMaxDisplayedItems > 0 ? config.NewsletterMaxDisplayedItems : 25;
+        var maxDisplayed = config.NewsletterMaxDisplayedItems > 0 ? config.NewsletterMaxDisplayedItems : 12;
+        var sortMode = config.NewsletterHighlightSortMode ?? "rating_newest";
+        var sortByAiMatch = config.NewsletterEnableAiPersonalization && config.NewsletterAiSortByMatch;
+
+        var groupedMovies = NewsletterHtmlBuilder.GroupMovieFranchises(movies);
+        var selectedMovieIds = NewsletterHtmlBuilder.SelectHighlights(groupedMovies, maxDisplayed, sortMode, sortByAiMatch)
+            .Select(m => m.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var selectedSeriesIds = NewsletterHtmlBuilder.SelectHighlights(series, maxDisplayed, sortMode, sortByAiMatch)
+            .Select(s => s.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         var outMovies = new List<NewsletterEntry>(movies.Count);
         var outSeries = new List<NewsletterEntry>(series.Count);
 
-        for (var i = 0; i < movies.Count; i++)
+        foreach (var entry in movies)
         {
-            var entry = movies[i];
-            if (i < maxDisplayed && string.IsNullOrWhiteSpace(entry.PosterUrl) && Guid.TryParse(entry.Id, out var id))
+            var cur = entry;
+            if (selectedMovieIds.Contains(cur.Id) && string.IsNullOrWhiteSpace(cur.PosterUrl) && Guid.TryParse(cur.Id, out var id))
             {
                 var item = _libraryManager.GetItemById(id);
                 if (item != null)
                 {
                     var poster = await ResolvePosterUrlAsync(item, isMovie: true, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, cancellationToken).ConfigureAwait(false);
-                    entry = entry with { PosterUrl = poster };
+                    cur = cur with { PosterUrl = poster };
                 }
             }
 
-            outMovies.Add(entry);
+            outMovies.Add(cur);
         }
 
-        for (var i = 0; i < series.Count; i++)
+        foreach (var entry in series)
         {
-            var entry = series[i];
-            if (i < maxDisplayed && string.IsNullOrWhiteSpace(entry.PosterUrl) && Guid.TryParse(entry.Id, out var id))
+            var cur = entry;
+            if (selectedSeriesIds.Contains(cur.Id) && string.IsNullOrWhiteSpace(cur.PosterUrl) && Guid.TryParse(cur.Id, out var id))
             {
                 var item = _libraryManager.GetItemById(id);
                 if (item != null)
                 {
                     var poster = await ResolvePosterUrlAsync(item, isMovie: false, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, cancellationToken).ConfigureAwait(false);
-                    entry = entry with { PosterUrl = poster };
+                    cur = cur with { PosterUrl = poster };
                 }
             }
 
-            outSeries.Add(entry);
+            outSeries.Add(cur);
         }
 
         return (outMovies, outSeries);
