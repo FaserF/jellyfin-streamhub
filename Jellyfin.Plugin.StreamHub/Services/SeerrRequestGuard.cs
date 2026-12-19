@@ -53,7 +53,7 @@ internal static class SeerrRequestGuard
         {
             var candidates = new List<string> { baseUrl };
             if (baseUrl.Contains("//jellyseerr:", StringComparison.OrdinalIgnoreCase) &&
-                !candidates.Contains("http://127.0.0.1:5055", StringComparison.OrdinalIgnoreCase))
+                !candidates.Contains("http://127.0.0.1:5055", StringComparer.OrdinalIgnoreCase))
             {
                 candidates.Add("http://127.0.0.1:5055");
             }
