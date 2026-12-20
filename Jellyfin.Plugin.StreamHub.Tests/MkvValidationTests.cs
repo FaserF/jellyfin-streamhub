@@ -152,4 +152,18 @@ public class MkvValidationTests
         Assert.False(MkvRemuxHelper.IsInConsumetNegativeCache("hianime", "99999", "sub"));
         MkvRemuxHelper.ClearConsumetNegativeCache();
     }
+
+    [Fact]
+    public void ParseHiAnimeServerMapping_UnescapesJsonHtmlPayload()
+    {
+        var b64Sub = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("https://zokoanime.video/stream/mal/49891/6/sub"));
+        var b64Dub = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("https://zokoanime.video/stream/mal/49891/6/dub"));
+        var jsonPayload = $"{{\"status\":true,\"html\":\"<a data-hash=\\\"{b64Sub}\\\">S</a><a data-hash=\\\"{b64Dub}\\\">D</a>\"}}";
+
+        var mapping = ConsumetDynamicDirectResolver.ParseHiAnimeServerMapping(jsonPayload);
+
+        Assert.NotNull(mapping);
+        Assert.Equal(49891, mapping.Value.MalId);
+        Assert.Equal(6, mapping.Value.EpisodeNumber);
+    }
 }

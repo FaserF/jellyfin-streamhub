@@ -76,8 +76,26 @@ public sealed class ConsumetDynamicDirectResolver
             return null;
         }
 
+        // hianime.fm returns JSON {"status":true,"html":"<div ... data-hash=\"...\">"} where quotes are backslash-escaped.
+        var body = html.Trim();
+        if (body.StartsWith('{'))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("html", out var htmlProp) && htmlProp.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    body = htmlProp.GetString() ?? body;
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                body = body.Replace("\\\"", "\"", StringComparison.Ordinal).Replace("\\/", "/", StringComparison.Ordinal);
+            }
+        }
+
         var found = new HashSet<(int MalId, int EpisodeNumber)>();
-        foreach (Match hash in HiAnimeHashRegex.Matches(html))
+        foreach (Match hash in HiAnimeHashRegex.Matches(body))
         {
             string decoded;
             try
