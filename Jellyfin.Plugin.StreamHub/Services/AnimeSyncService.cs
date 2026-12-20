@@ -154,6 +154,11 @@ public class AnimeSyncService : IAnimeSyncService
                     hasFailures = true;
                 }
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogInformation("Synchronization canceled for provider {Name}", provider.DisplayName);
+                throw;
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Synchronization failed for provider {Name}", provider.DisplayName);

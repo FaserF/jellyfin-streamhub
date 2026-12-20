@@ -99,6 +99,12 @@ public class IndexBuilder
             LastRun = result;
             return result;
         }
+        catch (EmbeddingsException ex) when (ex.InnerException is System.Net.Http.HttpRequestException)
+        {
+            _logger.LogInformation("AiSearch: embeddings endpoint unreachable ({Message}); preserving existing index of {Count} items.", ex.Message, _index.Current?.Entries.Count ?? 0);
+            LastRun = new IndexBuildResult(startedAt, DateTime.UtcNow, 0, _index.Current?.Entries.Count ?? 0, _index.Current?.Entries.Count ?? 0, ex.Message);
+            return LastRun;
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "AiSearch: semantic index build failed.");

@@ -151,7 +151,12 @@ internal static class SeerrRequestGuard
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogWarning(ex, "SeerrRequestGuard failed to fetch Seerr requests; failing safe (keeping existing cache).");
+            lock (CacheLock)
+            {
+                _cacheExpiresUtc = DateTime.UtcNow.AddMinutes(5);
+            }
+
+            logger.LogInformation("SeerrRequestGuard could not reach Seerr ({Message}); keeping existing cache and backing off for 5m.", ex.Message);
         }
 
         return (tmdb, tvdb);

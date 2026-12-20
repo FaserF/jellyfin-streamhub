@@ -790,7 +790,7 @@ internal static class MkvRemuxHelper
 
             MarkDirectHostBlocked(primaryHost);
             MarkDirectSourceBlocked(direct.SourceId);
-            logger?.LogWarning("Direct source {Source} host {Host} failed health probe (proxy={Proxy}) for {Provider}/{Ep}; negative-caching host/source for 15m and falling back to Consumet.", direct.SourceId, primaryHost, effectiveProxy ?? "none", provider, episodeId);
+            logger?.LogInformation("Direct source {Source} host {Host} failed health probe (proxy={Proxy}) for {Provider}/{Ep}; negative-caching host/source for 15m and falling back to Consumet.", direct.SourceId, primaryHost, effectiveProxy ?? "none", provider, episodeId);
             return null;
         }
 
