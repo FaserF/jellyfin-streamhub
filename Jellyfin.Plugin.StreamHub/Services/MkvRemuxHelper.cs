@@ -300,7 +300,8 @@ internal static class MkvRemuxHelper
 
         if (insertAt >= 0)
         {
-            var subTag = $"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"en\",URI=\"{proxyPrefix}sub_0.vtt?category=sub\"";
+            // RFC 8216 §4.3.4.1: TYPE=SUBTITLES URI MUST point to an HLS media playlist (.m3u8), never a raw .vtt file.
+            var subTag = $"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"en\",URI=\"{proxyPrefix}sub_0.m3u8?category=sub\"";
             lineList.Insert(insertAt + 1, subTag);
             for (var i = insertAt + 2; i < lineList.Count; i++)
             {
@@ -316,6 +317,18 @@ internal static class MkvRemuxHelper
         }
 
         return string.Join('\n', lineList);
+    }
+
+    internal static string BuildSubtitleMediaPlaylist(string provider, string episodeId, string subAsset = "sub_0.vtt")
+    {
+        var proxyPrefix = $"/AnimeKai/ConsumetHls/{Uri.EscapeDataString(provider)}/{Uri.EscapeDataString(episodeId)}/";
+        return "#EXTM3U\n"
+            + "#EXT-X-VERSION:3\n"
+            + "#EXT-X-TARGETDURATION:7200\n"
+            + "#EXT-X-PLAYLIST-TYPE:VOD\n"
+            + "#EXTINF:7200.0,\n"
+            + $"{proxyPrefix}{subAsset}?category=sub\n"
+            + "#EXT-X-ENDLIST\n";
     }
 
     internal static async Task StreamConsumetLiveMkvAsync(

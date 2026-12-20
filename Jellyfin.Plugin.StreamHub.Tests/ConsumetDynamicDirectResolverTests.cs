@@ -162,7 +162,7 @@ public class ConsumetDynamicDirectResolverTests
 
         rewritten.Should().Contain("NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE=\"en\"");
         rewritten.Should().Contain("NAME=\"Japanese\",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE=\"ja\"");
-        rewritten.Should().Contain("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"en\",URI=\"/AnimeKai/ConsumetHls/hianime/26631/sub_0.vtt?category=sub\"");
+        rewritten.Should().Contain("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"en\",URI=\"/AnimeKai/ConsumetHls/hianime/26631/sub_0.m3u8?category=sub\"");
         rewritten.Should().Contain("SUBTITLES=\"subs\"");
         rewritten.Should().NotContain("http://consumet-proxy:3000/");
     }
@@ -177,7 +177,18 @@ public class ConsumetDynamicDirectResolverTests
 
         var updated = MkvRemuxHelper.InjectEnglishSubtitle(raw, "hianime", "8129");
 
-        updated.Should().Contain("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"en\",URI=\"/AnimeKai/ConsumetHls/hianime/8129/sub_0.vtt?category=sub\"");
+        updated.Should().Contain("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"en\",URI=\"/AnimeKai/ConsumetHls/hianime/8129/sub_0.m3u8?category=sub\"");
         updated.Should().Contain("#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720,SUBTITLES=\"subs\"");
+    }
+
+    [Fact]
+    public void BuildSubtitleMediaPlaylist_ShouldReturnValidRfc8216PlaylistPointingToVtt()
+    {
+        var playlist = MkvRemuxHelper.BuildSubtitleMediaPlaylist("hianime", "26633");
+
+        playlist.Should().StartWith("#EXTM3U\n");
+        playlist.Should().Contain("#EXTINF:");
+        playlist.Should().Contain("/AnimeKai/ConsumetHls/hianime/26633/sub_0.vtt?category=sub");
+        playlist.Should().Contain("#EXT-X-ENDLIST");
     }
 }

@@ -598,7 +598,15 @@ public class AnimeController : ControllerBase
             return Ok();
         }
 
-        var isMasterPlaylist = string.Equals(asset.TrimStart('/'), "master.m3u8", StringComparison.OrdinalIgnoreCase);
+        var cleanAsset = asset.TrimStart('/');
+        if (string.Equals(cleanAsset, "sub_0.m3u8", StringComparison.OrdinalIgnoreCase))
+        {
+            Response.Headers["Cache-Control"] = "public, max-age=3600";
+            var subPlaylist = MkvRemuxHelper.BuildSubtitleMediaPlaylist(provider, episodeId);
+            return Content(subPlaylist, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
+        }
+
+        var isMasterPlaylist = string.Equals(cleanAsset, "master.m3u8", StringComparison.OrdinalIgnoreCase);
         var reqCategory = Request.Query.TryGetValue("category", out var qCatVal) ? qCatVal.ToString() : Config.ConsumetPreferredAudio;
         var normCat = string.Equals(reqCategory, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
         var masterCacheKey = $"{provider}|{episodeId}|{normCat}";
@@ -617,7 +625,7 @@ public class AnimeController : ControllerBase
             try
             {
                 using var cCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                cCts.CancelAfter(TimeSpan.FromSeconds(4));
+                cCts.CancelAfter(TimeSpan.FromSeconds(10));
                 using var cResp = await SharedProxyHttpClient.GetAsync(upstreamUrl, System.Net.Http.HttpCompletionOption.ResponseContentRead, cCts.Token).ConfigureAwait(false);
                 if (cResp.IsSuccessStatusCode)
                 {
@@ -668,7 +676,7 @@ public class AnimeController : ControllerBase
                                 dRewritten = MkvRemuxHelper.InjectEnglishSubtitle(dRewritten, provider, episodeId);
                             }
 
-                            _masterPlaylistCache[masterCacheKey] = (DateTime.UtcNow.AddSeconds(120), dRewritten);
+                            _masterPlaylistCache[masterCacheKey] = (DateTime.UtcNow.AddSeconds(15), dRewritten);
                             Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
                             return Content(dRewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
                         }
@@ -809,37 +817,62 @@ public class AnimeController : ControllerBase
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(TimeSpan.FromSeconds(isPlaylist ? 8 : 15));
-        using var resp = await http.SendAsync(req, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
-        if (!resp.IsSuccessStatusCode)
+        System.Net.Http.HttpResponseMessage resp;
+        try
         {
-            _logger.LogWarning("DirectProxy upstream HTTP {Status} for {Host}{Path}", (int)resp.StatusCode, uri.Host, uri.AbsolutePath);
-            return StatusCode((int)resp.StatusCode);
+            resp = await http.SendAsync(req, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new EmptyResult();
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogWarning("DirectProxy upstream timeout for {Host}{Path}", uri.Host, uri.AbsolutePath);
+            return StatusCode(StatusCodes.Status504GatewayTimeout);
         }
 
-        if (isPlaylist)
+        using (resp)
         {
-            var body = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
-            var rewritten = MkvRemuxHelper.RewriteDirectHlsPlaylist(body, uri.ToString(), safeRef);
-            if (rewritten.Contains("#EXTM3U", StringComparison.Ordinal))
+            if (!resp.IsSuccessStatusCode)
             {
-                _directPlaylistCache[directCacheKey] = (DateTime.UtcNow.AddSeconds(120), rewritten);
+                _logger.LogWarning("DirectProxy upstream HTTP {Status} for {Host}{Path}", (int)resp.StatusCode, uri.Host, uri.AbsolutePath);
+                return StatusCode((int)resp.StatusCode);
             }
 
-            Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
-            return Content(rewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
-        }
+            if (isPlaylist)
+            {
+                var body = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+                var rewritten = MkvRemuxHelper.RewriteDirectHlsPlaylist(body, uri.ToString(), safeRef);
+                if (rewritten.Contains("#EXTM3U", StringComparison.Ordinal))
+                {
+                    _directPlaylistCache[directCacheKey] = (DateTime.UtcNow.AddSeconds(120), rewritten);
+                }
 
-        // Some CDNs disguise MPEG-TS segments as .ts.jpg — always report video/mp2t for HLS players.
-        Response.ContentType = "video/mp2t";
-        if (resp.Content.Headers.ContentLength is { } len)
-        {
-            Response.ContentLength = len;
-        }
+                Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+                return Content(rewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
+            }
 
-        Response.Headers["Cache-Control"] = "public, max-age=3600";
-        await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
-        await stream.CopyToAsync(Response.Body, 65536, cancellationToken).ConfigureAwait(false);
-        return new EmptyResult();
+            // Some CDNs disguise MPEG-TS segments as .ts.jpg — always report video/mp2t for HLS players.
+            Response.ContentType = "video/mp2t";
+            if (resp.Content.Headers.ContentLength is { } len)
+            {
+                Response.ContentLength = len;
+            }
+
+            Response.Headers["Cache-Control"] = "public, max-age=3600";
+            try
+            {
+                await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+                await stream.CopyToAsync(Response.Body, 65536, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // client disconnected mid-segment
+            }
+
+            return new EmptyResult();
+        }
     }
 
     private async Task<bool> HasConsumetSubtitleAsync(string consumetBase, string provider, string episodeId, CancellationToken cancellationToken)
