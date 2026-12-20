@@ -300,4 +300,32 @@ public class MkvValidationTests
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Fact]
+    public void IsAllowedDirectProxyHost_AllowsOnlyKnownStreamingCdns()
+    {
+        Assert.True(MkvRemuxHelper.IsAllowedDirectProxyHost("hls.dramahot.top"));
+        Assert.True(MkvRemuxHelper.IsAllowedDirectProxyHost("hls1.drama1.cfd"));
+        Assert.True(MkvRemuxHelper.IsAllowedDirectProxyHost("zokoanime.video"));
+        Assert.True(MkvRemuxHelper.IsAllowedDirectProxyHost("fetch1.nexabloom.top"));
+        Assert.False(MkvRemuxHelper.IsAllowedDirectProxyHost("127.0.0.1"));
+        Assert.False(MkvRemuxHelper.IsAllowedDirectProxyHost("evil-dramahot.top"));
+        Assert.False(MkvRemuxHelper.IsAllowedDirectProxyHost("internal.local"));
+    }
+
+    [Fact]
+    public void RewriteDirectHlsPlaylist_ResolvesRelativeAndAbsoluteEntries()
+    {
+        const string input = """
+            #EXTM3U
+            #EXT-X-MAP:URI="init.mp4"
+            360/index.m3u8
+            https://hls1.drama1.cfd/s/abc/1080/seg_00000.ts.jpg
+            """;
+
+        var output = MkvRemuxHelper.RewriteDirectHlsPlaylist(input, "https://hls.dramahot.top/p/abc/master.m3u8?v=1", "https://zokoanime.video/");
+        Assert.Contains("/AnimeKai/DirectProxy?u=https%3A%2F%2Fhls.dramahot.top%2Fp%2Fabc%2Finit.mp4&ref=https%3A%2F%2Fzokoanime.video%2F", output);
+        Assert.Contains("/AnimeKai/DirectProxy?u=https%3A%2F%2Fhls.dramahot.top%2Fp%2Fabc%2F360%2Findex.m3u8&ref=https%3A%2F%2Fzokoanime.video%2F", output);
+        Assert.Contains("/AnimeKai/DirectProxy?u=https%3A%2F%2Fhls1.drama1.cfd%2Fs%2Fabc%2F1080%2Fseg_00000.ts.jpg&ref=https%3A%2F%2Fzokoanime.video%2F", output);
+    }
 }

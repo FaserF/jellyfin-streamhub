@@ -596,6 +596,39 @@ public class AnimeController : ControllerBase
             return Ok();
         }
 
+        var isMasterPlaylist = string.Equals(asset.TrimStart('/'), "master.m3u8", StringComparison.OrdinalIgnoreCase);
+        var reqCategory = Request.Query.TryGetValue("category", out var qCatVal) ? qCatVal.ToString() : Config.ConsumetPreferredAudio;
+        var vpnProxyUrl = Config.VpnProxyUrl;
+        if (isMasterPlaylist && Config.ConsumetDynamicDirectEnabled && !string.IsNullOrWhiteSpace(vpnProxyUrl))
+        {
+            var direct = await _dynamicDirectResolver.TryResolveAsync(provider, episodeId, reqCategory, cancellationToken).ConfigureAwait(false);
+            if (direct is not null && MkvRemuxHelper.IsAllowedDirectProxyHost(direct.Primary.Url.Host))
+            {
+                try
+                {
+                    using var dCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    dCts.CancelAfter(TimeSpan.FromSeconds(8));
+                    using var dHttp = MkvRemuxHelper.CreateHttpClient(direct.Primary.Headers, vpnProxyUrl);
+                    using var dResp = await dHttp.GetAsync(direct.Primary.Url, dCts.Token).ConfigureAwait(false);
+                    if (dResp.IsSuccessStatusCode)
+                    {
+                        var dBody = await dResp.Content.ReadAsStringAsync(dCts.Token).ConfigureAwait(false);
+                        if (dBody.Contains("#EXTM3U", StringComparison.Ordinal))
+                        {
+                            var refHdr = direct.Primary.Headers.TryGetValue("Referer", out var rv) ? rv : "https://zokoanime.video/";
+                            var dRewritten = MkvRemuxHelper.RewriteDirectHlsPlaylist(dBody, direct.Primary.Url.ToString(), refHdr);
+                            Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+                            return Content(dRewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
+                        }
+                    }
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException or IOException)
+                {
+                    _logger.LogDebug(ex, "DirectProxy master fetch failed for {Provider}/{Ep}; falling back to consumet-proxy.", provider, episodeId);
+                }
+            }
+        }
+
         using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         reqCts.CancelAfter(TimeSpan.FromSeconds(asset.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) ? 6 : 12));
         System.Net.Http.HttpResponseMessage resp;
@@ -625,7 +658,6 @@ public class AnimeController : ControllerBase
             if (isPlaylist)
             {
                 var body = await resp.Content.ReadAsStringAsync(reqCts.Token).ConfigureAwait(false);
-                var reqCategory = Request.Query.TryGetValue("category", out var qCat) ? qCat.ToString() : Config.ConsumetPreferredAudio;
                 var rewritten = MkvRemuxHelper.RewriteConsumetHlsPlaylist(body, consumetBase, provider, episodeId, reqCategory, preferGerman: true);
                 Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
                 return Content(rewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
@@ -645,6 +677,88 @@ public class AnimeController : ControllerBase
             await stream.CopyToAsync(Response.Body, 65536, cancellationToken).ConfigureAwait(false);
             return new EmptyResult();
         }
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Net.Http.HttpClient> ProxyClientCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static System.Net.Http.HttpClient GetPooledProxyHttpClient(string? proxyUrl)
+    {
+        var key = string.IsNullOrWhiteSpace(proxyUrl) ? "__direct__" : proxyUrl.Trim();
+        return ProxyClientCache.GetOrAdd(key, k =>
+        {
+            if (k == "__direct__")
+            {
+                return new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(3) }) { Timeout = TimeSpan.FromSeconds(20) };
+            }
+
+            return new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { Proxy = new System.Net.WebProxy(k), UseProxy = true }) { Timeout = TimeSpan.FromSeconds(20) };
+        });
+    }
+
+    /// <summary>
+    /// Proxies allowlisted direct anime HLS playlists and segments through the configured VPN proxy
+    /// to bypass origin Cloudflare 403 and datacenter 429 limits with zero ffmpeg CPU.
+    /// </summary>
+    [HttpGet("DirectProxy")]
+    [HttpHead("DirectProxy")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ProxyDirectHlsAsset(
+        [FromQuery] string u,
+        [FromQuery(Name = "ref")] string? referer = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(u) || !Uri.TryCreate(u, UriKind.Absolute, out var uri) ||
+            uri.Scheme != Uri.UriSchemeHttps || !MkvRemuxHelper.IsAllowedDirectProxyHost(uri.Host))
+        {
+            return BadRequest();
+        }
+
+        var safeRef = !string.IsNullOrWhiteSpace(referer) && Uri.TryCreate(referer, UriKind.Absolute, out var refUri) && refUri.Scheme == Uri.UriSchemeHttps
+            ? refUri.AbsoluteUri
+            : "https://zokoanime.video/";
+        Response.Headers["Access-Control-Allow-Origin"] = "*";
+        Response.Headers["X-Accel-Buffering"] = "no";
+
+        var isPlaylist = uri.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
+        if (HttpMethods.IsHead(Request.Method))
+        {
+            Response.ContentType = isPlaylist ? "application/vnd.apple.mpegurl" : "video/mp2t";
+            return Ok();
+        }
+
+        var http = GetPooledProxyHttpClient(Config.VpnProxyUrl);
+        using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, uri);
+        req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        req.Headers.TryAddWithoutValidation("Referer", safeRef);
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(TimeSpan.FromSeconds(isPlaylist ? 8 : 15));
+        using var resp = await http.SendAsync(req, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode)
+        {
+            _logger.LogWarning("DirectProxy upstream HTTP {Status} for {Host}{Path}", (int)resp.StatusCode, uri.Host, uri.AbsolutePath);
+            return StatusCode((int)resp.StatusCode);
+        }
+
+        if (isPlaylist)
+        {
+            var body = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            var rewritten = MkvRemuxHelper.RewriteDirectHlsPlaylist(body, uri.ToString(), safeRef);
+            Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+            return Content(rewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
+        }
+
+        // Some CDNs disguise MPEG-TS segments as .ts.jpg — always report video/mp2t for HLS players.
+        Response.ContentType = "video/mp2t";
+        if (resp.Content.Headers.ContentLength is { } len)
+        {
+            Response.ContentLength = len;
+        }
+
+        Response.Headers["Cache-Control"] = "public, max-age=3600";
+        await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+        await stream.CopyToAsync(Response.Body, 65536, cancellationToken).ConfigureAwait(false);
+        return new EmptyResult();
     }
 
     /// <summary>

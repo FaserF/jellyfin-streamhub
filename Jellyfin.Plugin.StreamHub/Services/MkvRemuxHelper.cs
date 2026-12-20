@@ -20,7 +20,7 @@ internal static class MkvRemuxHelper
 {
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> RemuxLocks = new();
     private static readonly ConcurrentDictionary<string, DateTime> RecentLiveStreams = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, (DateTime ExpiresUtc, string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers)> InputCache = new();
+    private static readonly ConcurrentDictionary<string, (DateTime ExpiresUtc, string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers, string? ProxyUrl)> InputCache = new();
     private static readonly IReadOnlyDictionary<string, string> EmptyHeaders = new Dictionary<string, string>();
 
     internal static void MarkLiveStreamed(string provider, string episodeId, string category)
@@ -99,6 +99,85 @@ internal static class MkvRemuxHelper
         {
             DirectSourceNegativeCache[sourceId] = DateTime.UtcNow.Add(ttl ?? TimeSpan.FromMinutes(15));
         }
+    }
+
+    private static readonly string[] AllowedDirectProxySuffixes = { ".dramahot.top", ".drama1.cfd", ".zokoanime.video", ".nexabloom.top", "dramahot.top", "drama1.cfd", "zokoanime.video", "nexabloom.top" };
+
+    internal static bool IsAllowedDirectProxyHost(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return false;
+        }
+
+        var h = host.Trim().ToLowerInvariant();
+        foreach (var suffix in AllowedDirectProxySuffixes)
+        {
+            if (suffix.StartsWith('.') ? h.EndsWith(suffix, StringComparison.Ordinal) : h == suffix)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static string RewriteDirectHlsPlaylist(string playlist, string baseUrl, string referer)
+    {
+        if (string.IsNullOrEmpty(playlist) || !Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri))
+        {
+            return playlist;
+        }
+
+        var encRef = Uri.EscapeDataString(referer);
+        var lines = playlist.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var hasCr = lines[i].EndsWith('\r');
+            var raw = hasCr ? lines[i][..^1] : lines[i];
+            var trimmed = raw.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                continue;
+            }
+
+            if (trimmed.StartsWith('#'))
+            {
+                // Rewrite URI="..." attributes inside #EXT-X-MEDIA / #EXT-X-KEY / #EXT-X-MAP tags.
+                var updated = System.Text.RegularExpressions.Regex.Replace(
+                    raw,
+                    @"URI=""([^""]+)""",
+                    m =>
+                    {
+                        var abs = Uri.TryCreate(baseUri, m.Groups[1].Value, out var u) ? u.ToString() : m.Groups[1].Value;
+                        return $"URI=\"/AnimeKai/DirectProxy?u={Uri.EscapeDataString(abs)}&ref={encRef}\"";
+                    },
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                lines[i] = hasCr ? updated + "\r" : updated;
+                continue;
+            }
+
+            var targetAbs = Uri.TryCreate(baseUri, trimmed, out var resolved) ? resolved.ToString() : trimmed;
+            var proxied = $"/AnimeKai/DirectProxy?u={Uri.EscapeDataString(targetAbs)}&ref={encRef}";
+            lines[i] = hasCr ? proxied + "\r" : proxied;
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    internal static void ApplyProxyEnvironment(ProcessStartInfo psi, string? proxyUrl)
+    {
+        if (string.IsNullOrWhiteSpace(proxyUrl))
+        {
+            return;
+        }
+
+        var p = proxyUrl.Trim();
+        psi.Environment["http_proxy"] = p;
+        psi.Environment["https_proxy"] = p;
+        psi.Environment["HTTP_PROXY"] = p;
+        psi.Environment["HTTPS_PROXY"] = p;
+        psi.Environment["no_proxy"] = "127.0.0.1,localhost,consumet-proxy,jellyseerr,omniroute";
     }
 
     internal static void ClearDirectHostNegativeCache()
@@ -207,13 +286,13 @@ internal static class MkvRemuxHelper
                 return;
             }
 
-            var (streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat, headers) = resolved.Value;
+            var (streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat, headers, proxyUrl) = resolved.Value;
             var isYtDub = !string.IsNullOrWhiteSpace(ytDubAudioUrl);
             var finalAltAudio = isYtDub ? ytDubAudioUrl : altAudioUrl;
             var targetAudioPref = audioTracks.Count > 1 ? preferredCat : effectiveCat;
             // Sparse subtitle streams make ffprobe (Jellyfin's analyzeduration 200M) wait for the full window on a live pipe,
             // causing endless loading; subtitles are muxed only into the cached file.
-            var psi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, new List<ConsumetSubtitle>(), bestVideoIdx, audioTracks, "pipe:1", isPipe: true, isYtDub: isYtDub, headers: headers);
+            var psi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, new List<ConsumetSubtitle>(), bestVideoIdx, audioTracks, "pipe:1", isPipe: true, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl);
             using var proc = Process.Start(psi);
             if (proc == null)
             {
@@ -400,7 +479,7 @@ internal static class MkvRemuxHelper
             {
                 using var resolveCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 resolveCts.CancelAfter(TimeSpan.FromSeconds(15));
-                (string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers)? resolved;
+                (string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers, string? ProxyUrl)? resolved;
                 try
                 {
                     resolved = await ResolveFfmpegInputsAsync(consumetBaseUrl, provider, episodeId, cat, resolveCts.Token, dynamicResolver, logger).ConfigureAwait(false);
@@ -419,11 +498,11 @@ internal static class MkvRemuxHelper
                     return null;
                 }
 
-                var (streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat, headers) = resolved.Value;
+                var (streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat, headers, proxyUrl) = resolved.Value;
                 var isYtDub = !string.IsNullOrWhiteSpace(ytDubAudioUrl);
                 var finalAltAudio = isYtDub ? ytDubAudioUrl : altAudioUrl;
                 var targetAudioPref = audioTracks.Count > 1 ? cat : effectiveCat;
-                var psi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, subs, bestVideoIdx, audioTracks, partPath, isYtDub: isYtDub, headers: headers);
+                var psi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, subs, bestVideoIdx, audioTracks, partPath, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl);
 
                 using var proc = Process.Start(psi);
                 if (proc == null)
@@ -485,7 +564,7 @@ internal static class MkvRemuxHelper
         }
     }
 
-    private static async Task<(string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers)?> ResolveFfmpegInputsAsync(
+    private static async Task<(string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers, string? ProxyUrl)?> ResolveFfmpegInputsAsync(
         string consumetBaseUrl,
         string provider,
         string episodeId,
@@ -498,7 +577,7 @@ internal static class MkvRemuxHelper
         var cacheKey = $"{provider}_{episodeId}_{cat}";
         if (InputCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
         {
-            return (cached.StreamUrl, cached.AltAudioUrl, cached.DurationSeconds, cached.Subs, cached.BestVideoIdx, cached.AudioTracks, cached.EffectiveCat, cached.Headers);
+            return (cached.StreamUrl, cached.AltAudioUrl, cached.DurationSeconds, cached.Subs, cached.BestVideoIdx, cached.AudioTracks, cached.EffectiveCat, cached.Headers, cached.ProxyUrl);
         }
 
         var gate = RemuxLocks.GetOrAdd($"i_{cacheKey}", _ => new SemaphoreSlim(1, 1));
@@ -507,7 +586,7 @@ internal static class MkvRemuxHelper
         {
             if (InputCache.TryGetValue(cacheKey, out cached) && cached.ExpiresUtc > DateTime.UtcNow)
             {
-                return (cached.StreamUrl, cached.AltAudioUrl, cached.DurationSeconds, cached.Subs, cached.BestVideoIdx, cached.AudioTracks, cached.EffectiveCat, cached.Headers);
+                return (cached.StreamUrl, cached.AltAudioUrl, cached.DurationSeconds, cached.Subs, cached.BestVideoIdx, cached.AudioTracks, cached.EffectiveCat, cached.Headers, cached.ProxyUrl);
             }
 
             if (dynamicResolver is not null)
@@ -515,7 +594,7 @@ internal static class MkvRemuxHelper
                 var direct = await TryResolveDynamicDirectAsync(dynamicResolver, provider, episodeId, cat, cancellationToken, logger).ConfigureAwait(false);
                 if (direct is not null)
                 {
-                    InputCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), direct.Value.StreamUrl, direct.Value.AltAudioUrl, direct.Value.DurationSeconds, direct.Value.Subs, direct.Value.BestVideoIdx, direct.Value.AudioTracks, direct.Value.EffectiveCat, direct.Value.Headers);
+                    InputCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), direct.Value.StreamUrl, direct.Value.AltAudioUrl, direct.Value.DurationSeconds, direct.Value.Subs, direct.Value.BestVideoIdx, direct.Value.AudioTracks, direct.Value.EffectiveCat, direct.Value.Headers, direct.Value.ProxyUrl);
                     return direct;
                 }
             }
@@ -649,13 +728,13 @@ internal static class MkvRemuxHelper
                 }
             }
 
-            InputCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat, EmptyHeaders);
+            InputCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat, EmptyHeaders, null);
             if (string.Equals(cat, "dub", StringComparison.OrdinalIgnoreCase) && !string.Equals(effectiveCat, "dub", StringComparison.OrdinalIgnoreCase))
             {
                 InputCache[$"{provider}_{episodeId}_sub"] = InputCache[cacheKey];
             }
 
-            return (streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat, EmptyHeaders);
+            return (streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat, EmptyHeaders, null);
         }
         finally
         {
@@ -663,7 +742,7 @@ internal static class MkvRemuxHelper
         }
     }
 
-    private static async Task<(string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers)?> TryResolveDynamicDirectAsync(
+    private static async Task<(string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers, string? ProxyUrl)?> TryResolveDynamicDirectAsync(
         ConsumetDynamicDirectResolver dynamicResolver,
         string provider,
         string episodeId,
@@ -679,18 +758,36 @@ internal static class MkvRemuxHelper
 
         var primaryUrl = direct.Primary.Url.ToString();
         var primaryHost = direct.Primary.Url.Host;
-        if (IsDirectHostBlocked(primaryHost))
+        var vpnProxyUrl = Plugin.Instance?.Configuration?.VpnProxyUrl;
+        string? effectiveProxy = !string.IsNullOrWhiteSpace(vpnProxyUrl) && IsAllowedDirectProxyHost(primaryHost)
+            ? vpnProxyUrl.Trim()
+            : null;
+        if (effectiveProxy is null && IsDirectHostBlocked(primaryHost))
         {
             logger?.LogDebug("Skipping direct source {Source} host {Host} (negative-cached) for {Provider}/{Ep}", direct.SourceId, primaryHost, provider, episodeId);
             return null;
         }
 
-        using var http = CreateHttpClient(direct.Primary.Headers);
+        using var http = CreateHttpClient(direct.Primary.Headers, effectiveProxy);
         if (!await MkvDualAudioHelper.ProbeHlsSegmentHealthyAsync(http, primaryUrl, cancellationToken).ConfigureAwait(false))
         {
+            // Retry via VpnProxyUrl once if we didn't already use it.
+            if (effectiveProxy is null && !string.IsNullOrWhiteSpace(vpnProxyUrl))
+            {
+                effectiveProxy = vpnProxyUrl.Trim();
+                using var proxyHttp = CreateHttpClient(direct.Primary.Headers, effectiveProxy);
+                if (await MkvDualAudioHelper.ProbeHlsSegmentHealthyAsync(proxyHttp, primaryUrl, cancellationToken).ConfigureAwait(false))
+                {
+                    var (pVideoIdx, pAudio) = await MkvDualAudioHelper.ResolveMasterPlaylistInfoAsync(proxyHttp, primaryUrl, cancellationToken).ConfigureAwait(false);
+                    var pSubs = (direct.Primary.Subtitles ?? []).Where(s => !string.IsNullOrWhiteSpace(s.Url.ToString())).Take(8)
+                        .Select(s => new ConsumetSubtitle { Url = s.Url.ToString(), Lang = string.IsNullOrWhiteSpace(s.Label) ? s.Language : s.Label }).ToList();
+                    return (primaryUrl, null, null, pSubs, pVideoIdx, pAudio, category, direct.Primary.Headers, effectiveProxy);
+                }
+            }
+
             MarkDirectHostBlocked(primaryHost);
             MarkDirectSourceBlocked(direct.SourceId);
-            logger?.LogWarning("Direct source {Source} host {Host} failed health probe for {Provider}/{Ep}; negative-caching host/source for 15m and falling back to Consumet.", direct.SourceId, primaryHost, provider, episodeId);
+            logger?.LogWarning("Direct source {Source} host {Host} failed health probe (proxy={Proxy}) for {Provider}/{Ep}; negative-caching host/source for 15m and falling back to Consumet.", direct.SourceId, primaryHost, effectiveProxy ?? "none", provider, episodeId);
             return null;
         }
 
@@ -707,12 +804,19 @@ internal static class MkvRemuxHelper
             .Take(8)
             .Select(s => new ConsumetSubtitle { Url = s.Url.ToString(), Lang = string.IsNullOrWhiteSpace(s.Label) ? s.Language : s.Label })
             .ToList();
-        return (primaryUrl, altUrl, null, subs, bestVideoIdx, audioTracks, category, direct.Primary.Headers);
+        return (primaryUrl, altUrl, null, subs, bestVideoIdx, audioTracks, category, direct.Primary.Headers, effectiveProxy);
     }
 
-    private static HttpClient CreateHttpClient(IReadOnlyDictionary<string, string>? headers)
+    internal static HttpClient CreateHttpClient(IReadOnlyDictionary<string, string>? headers, string? proxyUrl = null)
     {
-        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+        HttpMessageHandler handler = string.IsNullOrWhiteSpace(proxyUrl)
+            ? new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) }
+            : new HttpClientHandler
+            {
+                Proxy = new System.Net.WebProxy(proxyUrl.Trim()),
+                UseProxy = true
+            };
+        var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
         var hasCustomUa = headers is not null && headers.Keys.Any(k => string.Equals(k, "User-Agent", StringComparison.OrdinalIgnoreCase));
         if (!hasCustomUa)
         {
@@ -740,7 +844,8 @@ internal static class MkvRemuxHelper
         string outputTarget,
         bool isPipe = false,
         bool isYtDub = false,
-        IReadOnlyDictionary<string, string>? headers = null)
+        IReadOnlyDictionary<string, string>? headers = null,
+        string? proxyUrl = null)
     {
         var ffmpegPath = File.Exists("/usr/lib/jellyfin-ffmpeg/ffmpeg") ? "/usr/lib/jellyfin-ffmpeg/ffmpeg" : "ffmpeg";
         var psi = new ProcessStartInfo
@@ -751,6 +856,7 @@ internal static class MkvRemuxHelper
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        ApplyProxyEnvironment(psi, proxyUrl);
 
         psi.ArgumentList.Add("-nostdin");
         psi.ArgumentList.Add("-v");
