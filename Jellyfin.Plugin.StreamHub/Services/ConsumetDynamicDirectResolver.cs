@@ -22,6 +22,16 @@ public sealed class ConsumetDynamicDirectResolver
     private readonly IReadOnlyDictionary<string, IAnimeSource> _sources;
     private readonly SafeHttp _http;
     private readonly ILogger<ConsumetDynamicDirectResolver> _logger;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresUtc, int MalId, int EpisodeNumber)> _serverMappingCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresUtc, DynamicDirectInput Input)> _directCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _inFlightLocks = new(StringComparer.OrdinalIgnoreCase);
+
+    internal void Invalidate(string provider, string episodeId, string category)
+    {
+        var cat = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
+        _directCache.TryRemove($"{provider}|{episodeId}|{cat}|1", out _);
+        _directCache.TryRemove($"{provider}|{episodeId}|{cat}|0", out _);
+    }
 
     public ConsumetDynamicDirectResolver(IEnumerable<IAnimeSource> sources, SafeHttp http, ILogger<ConsumetDynamicDirectResolver> logger)
     {
@@ -127,15 +137,17 @@ public sealed class ConsumetDynamicDirectResolver
         string provider,
         string episodeId,
         string category,
-        CancellationToken cancellationToken) =>
-        TryResolveAsync(provider, episodeId, category, Plugin.Instance?.Configuration ?? new PluginConfiguration(), cancellationToken);
+        CancellationToken cancellationToken,
+        bool includeAlternate = true) =>
+        TryResolveAsync(provider, episodeId, category, Plugin.Instance?.Configuration ?? new PluginConfiguration(), cancellationToken, includeAlternate);
 
     internal async Task<DynamicDirectInput?> TryResolveAsync(
         string provider,
         string episodeId,
         string category,
         PluginConfiguration config,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool includeAlternate = true)
     {
         if (!IsDirectEnabledFor(config, provider, out var sourceId)
             || sourceId != "zoko"
@@ -151,55 +163,104 @@ public sealed class ConsumetDynamicDirectResolver
             return null;
         }
 
-        var timeoutSeconds = Math.Clamp(config.ConsumetDynamicDirectTimeoutSeconds, 3, 60);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-        var ct = timeout.Token;
+        var isDub = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase);
+        var normCat = isDub ? "dub" : "sub";
+        var cacheKey = $"{provider}|{episodeId}|{normCat}|{(includeAlternate ? "1" : "0")}";
+        var fullCacheKey = $"{provider}|{episodeId}|{normCat}|1";
+        if (_directCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+        {
+            _logger.LogDebug("Using cached direct source {Source} for {Provider}/{EpisodeId} ({Category})", cached.Input.SourceId, provider, episodeId, normCat);
+            return cached.Input;
+        }
 
+        if (!includeAlternate && _directCache.TryGetValue(fullCacheKey, out var fullCached) && fullCached.ExpiresUtc > DateTime.UtcNow)
+        {
+            _logger.LogDebug("Using cached full direct source {Source} for {Provider}/{EpisodeId} ({Category})", fullCached.Input.SourceId, provider, episodeId, normCat);
+            return fullCached.Input;
+        }
+
+        var gate = _inFlightLocks.GetOrAdd(cacheKey, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var html = await _http.TextAsync(
-                new Uri("https://hianime.fm/api/theme/episode/servers?episodeId=" + Uri.EscapeDataString(episodeId)),
-                ct,
-                open: true,
-                limit: TimeSpan.FromSeconds(Math.Min(8, timeoutSeconds))).ConfigureAwait(false);
-            if (ParseHiAnimeServerMapping(html) is not { } mapping)
+            if (_directCache.TryGetValue(cacheKey, out cached) && cached.ExpiresUtc > DateTime.UtcNow)
             {
-                _logger.LogInformation("Dynamic direct lookup found no native mapping for Consumet provider {Provider}/{EpisodeId}; falling back to Consumet", provider, episodeId);
-                return FallbackOrThrow(config);
+                return cached.Input;
+            }
+
+            if (!includeAlternate && _directCache.TryGetValue(fullCacheKey, out fullCached) && fullCached.ExpiresUtc > DateTime.UtcNow)
+            {
+                return fullCached.Input;
+            }
+
+            var timeoutSeconds = Math.Clamp(config.ConsumetDynamicDirectTimeoutSeconds, 3, 60);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+            var ct = timeout.Token;
+
+            (int MalId, int EpisodeNumber) mapping;
+            if (_serverMappingCache.TryGetValue(episodeId, out var mapEntry) && mapEntry.ExpiresUtc > DateTime.UtcNow)
+            {
+                mapping = (mapEntry.MalId, mapEntry.EpisodeNumber);
+            }
+            else
+            {
+                var html = await _http.TextAsync(
+                    new Uri("https://hianime.fm/api/theme/episode/servers?episodeId=" + Uri.EscapeDataString(episodeId)),
+                    ct,
+                    open: true,
+                    limit: TimeSpan.FromSeconds(Math.Min(8, timeoutSeconds))).ConfigureAwait(false);
+                if (ParseHiAnimeServerMapping(html) is not { } parsed)
+                {
+                    _logger.LogInformation("Dynamic direct lookup found no native mapping for Consumet provider {Provider}/{EpisodeId}; falling back to Consumet", provider, episodeId);
+                    return FallbackOrThrow(config);
+                }
+
+                mapping = parsed;
+                _serverMappingCache[episodeId] = (DateTime.UtcNow.AddHours(6), mapping.MalId, mapping.EpisodeNumber);
             }
 
             var nativeId = $"{mapping.MalId.ToString(CultureInfo.InvariantCulture)}-{mapping.EpisodeNumber.ToString(CultureInfo.InvariantCulture)}";
-            var isDub = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase);
             var primaryTask = isDub ? hiAnime.ResolveDubAsync(nativeId, ct) : hiAnime.ResolveAsync(nativeId, ct);
-            var alternateTask = isDub ? hiAnime.ResolveAsync(nativeId, ct) : hiAnime.ResolveDubAsync(nativeId, ct);
+            Task<IReadOnlyList<ResolvedVideo>>? alternateTask = includeAlternate
+                ? (isDub ? hiAnime.ResolveAsync(nativeId, ct) : hiAnime.ResolveDubAsync(nativeId, ct))
+                : null;
             try
             {
-                await Task.WhenAll(primaryTask, alternateTask).ConfigureAwait(false);
+                if (alternateTask is not null)
+                {
+                    await Task.WhenAll(primaryTask, alternateTask).ConfigureAwait(false);
+                }
+                else
+                {
+                    await primaryTask.ConfigureAwait(false);
+                }
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested && IsRecoverable(ex))
             {
-                _logger.LogDebug(ex, "Dynamic native direct lookup partially failed for {Provider}/{EpisodeId} ({Category})", provider, episodeId, category);
+                _logger.LogDebug(ex, "Dynamic native direct lookup partially failed for {Provider}/{EpisodeId} ({Category})", provider, episodeId, normCat);
             }
 
             var primary = primaryTask.IsCompletedSuccessfully ? primaryTask.Result.FirstOrDefault() : null;
             if (primary is null)
             {
-                _logger.LogInformation("Dynamic direct source {Source} had no playable stream for Consumet provider {Provider}/{EpisodeId} ({Category}); falling back to Consumet", sourceId, provider, episodeId, category);
+                _logger.LogInformation("Dynamic direct source {Source} had no playable stream for Consumet provider {Provider}/{EpisodeId} ({Category}); falling back to Consumet", sourceId, provider, episodeId, normCat);
                 return FallbackOrThrow(config);
             }
 
-            var alternate = alternateTask.IsCompletedSuccessfully ? alternateTask.Result.FirstOrDefault() : null;
+            var alternate = alternateTask is not null && alternateTask.IsCompletedSuccessfully ? alternateTask.Result.FirstOrDefault() : null;
+            var result = new DynamicDirectInput(primary, alternate, sourceId, mapping.MalId, mapping.EpisodeNumber);
+            _directCache[cacheKey] = (DateTime.UtcNow.AddMinutes(15), result);
             _logger.LogInformation(
                 "Dynamic direct source {Source} selected for Consumet provider {Provider}/{EpisodeId} ({Category}, MAL {Mal}, ep {Ep}, dual={Dual})",
                 sourceId,
                 provider,
                 episodeId,
-                category,
+                normCat,
                 mapping.MalId,
                 mapping.EpisodeNumber,
                 alternate is not null);
-            return new DynamicDirectInput(primary, alternate, sourceId, mapping.MalId, mapping.EpisodeNumber);
+            return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -207,8 +268,12 @@ public sealed class ConsumetDynamicDirectResolver
         }
         catch (Exception ex) when (IsRecoverable(ex))
         {
-            _logger.LogInformation("Dynamic direct lookup failed for Consumet provider {Provider}/{EpisodeId} ({Category}); falling back to Consumet: {Error}", provider, episodeId, category, ex.Message);
+            _logger.LogInformation("Dynamic direct lookup failed for Consumet provider {Provider}/{EpisodeId} ({Category}); falling back to Consumet: {Error}", provider, episodeId, normCat, ex.Message);
             return FallbackOrThrow(config);
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 

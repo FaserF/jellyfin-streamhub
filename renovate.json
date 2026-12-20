@@ -42,12 +42,21 @@
       "allowedVersions": "<12.2.0"
     },
     {
-      "description": "Keep EF Core and Npgsql aligned with production Jellyfin host runtime ABI",
+      "description": "Keep EF Core aligned with production Jellyfin host runtime ABI (10.0.14)",
       "matchManagers": [
         "nuget"
       ],
       "matchPackageNames": [
-        "/^Microsoft\\.EntityFrameworkCore/",
+        "/^Microsoft\\.EntityFrameworkCore/"
+      ],
+      "allowedVersions": "<=10.0.14"
+    },
+    {
+      "description": "Keep Npgsql EF provider aligned with production Jellyfin host runtime ABI",
+      "matchManagers": [
+        "nuget"
+      ],
+      "matchPackageNames": [
         "Npgsql.EntityFrameworkCore.PostgreSQL"
       ],
       "allowedVersions": "<=10.0.2"
@@ -60,7 +69,6 @@
       "matchPackageNames": [
         "Microsoft.Data.Sqlite",
         "Npgsql",
-        "/^Microsoft\\.EntityFrameworkCore/",
         "/^Microsoft\\.Extensions\\./"
       ],
       "allowedVersions": "<11.0.0"

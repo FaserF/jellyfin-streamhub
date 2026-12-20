@@ -129,4 +129,41 @@ public class ConsumetDynamicDirectResolverTests
         psi.ArgumentList.Should().Contain("-headers");
         psi.ArgumentList.Should().Contain(a => a.Contains("Referer: https://zokoanime.video/", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void BuildLoopbackDirectProxyUrl_ShouldEncodeUpstreamAndReferer()
+    {
+        var headers = new Dictionary<string, string> { ["Referer"] = "https://zokoanime.video/" };
+        var url = MkvRemuxHelper.BuildLoopbackDirectProxyUrl("https://hls.dramahot.top/p/test/master.m3u8", headers);
+
+        url.Should().StartWith("http://127.0.0.1:8096/AnimeKai/DirectProxy/playlist.m3u8?u=");
+        url.Should().Contain(Uri.EscapeDataString("https://hls.dramahot.top/p/test/master.m3u8"));
+        url.Should().Contain("&ref=" + Uri.EscapeDataString("https://zokoanime.video/"));
+    }
+
+    [Fact]
+    public void BuildLoopbackDirectProxyUrl_ShouldUseDefaultRefererWhenMissing()
+    {
+        var url = MkvRemuxHelper.BuildLoopbackDirectProxyUrl("https://hls.dramahot.top/p/test/master.m3u8", null);
+
+        url.Should().Contain("&ref=" + Uri.EscapeDataString("https://zokoanime.video/"));
+    }
+
+    [Fact]
+    public void RewriteConsumetHlsPlaylist_ShouldFlipDubDefaultAndInjectSubtitles()
+    {
+        var raw = "#EXTM3U\n"
+            + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"Japanese\",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE=\"ja\",URI=\"http://consumet-proxy:3000/anime/hianime/stream/26631/ja.m3u8\"\n"
+            + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE=\"en\",URI=\"http://consumet-proxy:3000/anime/hianime/stream/26631/en.m3u8\"\n"
+            + "#EXT-X-STREAM-INF:BANDWIDTH=5500000,RESOLUTION=1920x1080,AUDIO=\"aac\"\n"
+            + "http://consumet-proxy:3000/anime/hianime/stream/26631/1080.m3u8\n";
+
+        var rewritten = MkvRemuxHelper.RewriteConsumetHlsPlaylist(raw, "http://consumet-proxy:3000", "hianime", "26631", "dub", preferGerman: true, hasEnglishSubtitle: true);
+
+        rewritten.Should().Contain("NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE=\"en\"");
+        rewritten.Should().Contain("NAME=\"Japanese\",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE=\"ja\"");
+        rewritten.Should().Contain("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"en\",URI=\"/AnimeKai/ConsumetHls/hianime/26631/sub_0.vtt?category=sub\"");
+        rewritten.Should().Contain("SUBTITLES=\"subs\"");
+        rewritten.Should().NotContain("http://consumet-proxy:3000/");
+    }
 }

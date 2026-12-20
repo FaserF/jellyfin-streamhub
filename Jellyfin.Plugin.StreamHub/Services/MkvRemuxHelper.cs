@@ -106,6 +106,14 @@ internal static class MkvRemuxHelper
 
     private static readonly string[] AllowedDirectProxySuffixes = { ".dramahot.top", ".drama1.cfd", ".zokoanime.video", ".nexabloom.top", "dramahot.top", "drama1.cfd", "zokoanime.video", "nexabloom.top" };
 
+    internal static string BuildLoopbackDirectProxyUrl(string upstreamUrl, IReadOnlyDictionary<string, string>? headers)
+    {
+        var refHdr = headers is not null && headers.TryGetValue("Referer", out var rv) && !string.IsNullOrWhiteSpace(rv)
+            ? rv
+            : "https://zokoanime.video/";
+        return $"http://127.0.0.1:8096/AnimeKai/DirectProxy/playlist.m3u8?u={Uri.EscapeDataString(upstreamUrl)}&ref={Uri.EscapeDataString(refHdr)}";
+    }
+
     internal static bool IsAllowedDirectProxyHost(string? host)
     {
         if (string.IsNullOrWhiteSpace(host))
@@ -198,7 +206,8 @@ internal static class MkvRemuxHelper
         string provider,
         string episodeId,
         string? preferredCategory = null,
-        bool preferGerman = true)
+        bool preferGerman = true,
+        bool hasEnglishSubtitle = false)
     {
         if (string.IsNullOrEmpty(playlist))
         {
@@ -211,63 +220,88 @@ internal static class MkvRemuxHelper
         rewritten = rewritten.Replace($"http://127.0.0.1:3000/anime/{provider}/stream/{episodeId}/", proxyPrefix, StringComparison.OrdinalIgnoreCase);
         rewritten = rewritten.Replace($"http://consumet-proxy:3000/anime/{provider}/stream/{episodeId}/", proxyPrefix, StringComparison.OrdinalIgnoreCase);
 
-        if (string.IsNullOrWhiteSpace(preferredCategory))
+        if (string.IsNullOrWhiteSpace(preferredCategory) && !hasEnglishSubtitle)
         {
             return rewritten;
         }
 
-        var lines = rewritten.Split('\n');
-        var audioIndices = new List<(int Index, string Lang)>();
-        for (var i = 0; i < lines.Length; i++)
+        var lineList = rewritten.Split('\n').ToList();
+        if (!string.IsNullOrWhiteSpace(preferredCategory))
         {
-            var trimmed = lines[i].Trim();
-            if (!trimmed.StartsWith("#EXT-X-MEDIA:TYPE=AUDIO", StringComparison.OrdinalIgnoreCase))
+            var audioIndices = new List<(int Index, string Lang)>();
+            for (var i = 0; i < lineList.Count; i++)
             {
-                continue;
+                var trimmed = lineList[i].Trim();
+                if (!trimmed.StartsWith("#EXT-X-MEDIA:TYPE=AUDIO", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var lm = System.Text.RegularExpressions.Regex.Match(trimmed, @"LANGUAGE=""([^""]+)""", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                var lang = lm.Success ? lm.Groups[1].Value.Trim().ToLowerInvariant() : string.Empty;
+                audioIndices.Add((i, lang));
             }
 
-            var lm = System.Text.RegularExpressions.Regex.Match(trimmed, @"LANGUAGE=""([^""]+)""", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            var lang = lm.Success ? lm.Groups[1].Value.Trim().ToLowerInvariant() : string.Empty;
-            audioIndices.Add((i, lang));
-        }
-
-        if (audioIndices.Count <= 1)
-        {
-            return rewritten;
-        }
-
-        var isDub = string.Equals(preferredCategory, "dub", StringComparison.OrdinalIgnoreCase);
-        var priorities = isDub
-            ? (preferGerman ? new[] { "de", "deu", "ger", "en", "eng", "ja", "jpn" } : new[] { "en", "eng", "ja", "jpn" })
-            : new[] { "ja", "jpn", "en", "eng" };
-
-        int selectedLine = -1;
-        foreach (var target in priorities)
-        {
-            var match = audioIndices.FirstOrDefault(a => string.Equals(a.Lang, target, StringComparison.OrdinalIgnoreCase));
-            if (!string.IsNullOrEmpty(match.Lang))
+            if (audioIndices.Count > 1)
             {
-                selectedLine = match.Index;
-                break;
+                var isDub = string.Equals(preferredCategory, "dub", StringComparison.OrdinalIgnoreCase);
+                var priorities = isDub
+                    ? (preferGerman ? new[] { "de", "deu", "ger", "en", "eng", "ja", "jpn" } : new[] { "en", "eng", "ja", "jpn" })
+                    : new[] { "ja", "jpn", "en", "eng" };
+
+                int selectedLine = -1;
+                foreach (var target in priorities)
+                {
+                    var match = audioIndices.FirstOrDefault(a => string.Equals(a.Lang, target, StringComparison.OrdinalIgnoreCase));
+                    if (!string.IsNullOrEmpty(match.Lang))
+                    {
+                        selectedLine = match.Index;
+                        break;
+                    }
+                }
+
+                if (selectedLine >= 0)
+                {
+                    foreach (var (idx, _) in audioIndices)
+                    {
+                        var flag = idx == selectedLine ? "YES" : "NO";
+                        var hasCr = lineList[idx].EndsWith('\r');
+                        var clean = hasCr ? lineList[idx][..^1] : lineList[idx];
+                        clean = System.Text.RegularExpressions.Regex.Replace(clean, @"DEFAULT=(?:YES|NO)", $"DEFAULT={flag}", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                        clean = System.Text.RegularExpressions.Regex.Replace(clean, @"AUTOSELECT=(?:YES|NO)", $"AUTOSELECT={flag}", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                        lineList[idx] = hasCr ? clean + "\r" : clean;
+                    }
+                }
             }
         }
 
-        if (selectedLine < 0)
+        if (hasEnglishSubtitle && !rewritten.Contains("TYPE=SUBTITLES", StringComparison.OrdinalIgnoreCase))
         {
-            return rewritten;
+            var insertAt = lineList.FindIndex(l => l.TrimStart().StartsWith("#EXT-X-VERSION", StringComparison.OrdinalIgnoreCase));
+            if (insertAt < 0)
+            {
+                insertAt = lineList.FindIndex(l => l.TrimStart().StartsWith("#EXTM3U", StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (insertAt >= 0)
+            {
+                var subTag = $"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"en\",URI=\"{proxyPrefix}sub_0.vtt?category=sub\"";
+                lineList.Insert(insertAt + 1, subTag);
+                for (var i = insertAt + 2; i < lineList.Count; i++)
+                {
+                    var hasCr = lineList[i].EndsWith('\r');
+                    var clean = hasCr ? lineList[i][..^1] : lineList[i];
+                    if (clean.TrimStart().StartsWith("#EXT-X-STREAM-INF:", StringComparison.OrdinalIgnoreCase) &&
+                        !clean.Contains("SUBTITLES=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        clean += ",SUBTITLES=\"subs\"";
+                        lineList[i] = hasCr ? clean + "\r" : clean;
+                    }
+                }
+            }
         }
 
-        foreach (var (idx, _) in audioIndices)
-        {
-            var flag = idx == selectedLine ? "YES" : "NO";
-            var hasCr = lines[idx].EndsWith('\r');
-            var clean = hasCr ? lines[idx][..^1] : lines[idx];
-            clean = System.Text.RegularExpressions.Regex.Replace(clean, @"DEFAULT=(?:YES|NO)", $"DEFAULT={flag}", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            clean = System.Text.RegularExpressions.Regex.Replace(clean, @"AUTOSELECT=(?:YES|NO)", $"AUTOSELECT={flag}", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            lines[idx] = hasCr ? clean + "\r" : clean;
-        }
-
-        return string.Join('\n', lines);
+        return string.Join('\n', lineList);
     }
 
     internal static async Task StreamConsumetLiveMkvAsync(
@@ -338,15 +372,31 @@ internal static class MkvRemuxHelper
                 if (headTimedOut || headRead == 0)
                 {
                     try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { /* already exited */ }
-                    logger.LogWarning("Consumet live MKV produced no data ({Reason}) for {Provider}/{Ep} source={Src}; {Next}", headTimedOut ? "timeout" : "exit", provider, episodeId, sourceCat, sourceCat == "dub" ? "falling back to sub" : "retrying");
+                    var errTail = string.Empty;
+                    try
+                    {
+                        var errText = await stderrTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+                        if (!string.IsNullOrWhiteSpace(errText))
+                        {
+                            errTail = errText.Trim().Replace('\n', ' ').Replace('\r', ' ');
+                            if (errTail.Length > 360) errTail = errTail[^360..];
+                        }
+                    }
+                    catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or IOException)
+                    {
+                        // stderr drain is best-effort only
+                    }
+
+                    logger.LogWarning("Consumet live MKV produced no data ({Reason}) for {Provider}/{Ep} source={Src}; {Next}{Err}", headTimedOut ? "timeout" : "exit", provider, episodeId, sourceCat, sourceCat == "dub" ? "falling back to sub" : "retrying", string.IsNullOrEmpty(errTail) ? string.Empty : $" | stderr={errTail}");
                     InputCache.TryRemove($"{provider}_{episodeId}_{sourceCat}", out _);
+                    dynamicResolver?.Invalidate(provider, episodeId, sourceCat);
                     if (sourceCat == "dub")
                     {
                         sourceCat = "sub";
                         continue;
                     }
 
-                    if (attempt < 2)
+                    if (attempt == 0)
                     {
                         await Task.Delay(500, cancellationToken).ConfigureAwait(false);
                         continue;
@@ -595,14 +645,18 @@ internal static class MkvRemuxHelper
                 return (cached.StreamUrl, cached.AltAudioUrl, cached.DurationSeconds, cached.Subs, cached.BestVideoIdx, cached.AudioTracks, cached.EffectiveCat, cached.Headers, cached.ProxyUrl);
             }
 
+            (string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers, string? ProxyUrl)? directFallback = null;
             if (dynamicResolver is not null)
             {
                 var direct = await TryResolveDynamicDirectAsync(dynamicResolver, provider, episodeId, cat, cancellationToken, logger).ConfigureAwait(false);
-                if (direct is not null)
+                if (direct is not null && (direct.Value.AudioTracks.Count > 1 || !string.IsNullOrWhiteSpace(direct.Value.AltAudioUrl)))
                 {
                     InputCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), direct.Value.StreamUrl, direct.Value.AltAudioUrl, direct.Value.DurationSeconds, direct.Value.Subs, direct.Value.BestVideoIdx, direct.Value.AudioTracks, direct.Value.EffectiveCat, direct.Value.Headers, direct.Value.ProxyUrl);
                     return direct;
                 }
+
+                // Keep single-audio untagged direct stream only as fallback so consumet-proxy can supply multi-audio + language metadata + subtitles.
+                directFallback = direct;
             }
 
             var baseUrl = consumetBaseUrl.TrimEnd('/');
@@ -623,6 +677,12 @@ internal static class MkvRemuxHelper
 
                     if ((int)resp.StatusCode != 429 && (int)resp.StatusCode < 500)
                     {
+                        if (directFallback is not null)
+                        {
+                            InputCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), directFallback.Value.StreamUrl, directFallback.Value.AltAudioUrl, directFallback.Value.DurationSeconds, directFallback.Value.Subs, directFallback.Value.BestVideoIdx, directFallback.Value.AudioTracks, directFallback.Value.EffectiveCat, directFallback.Value.Headers, directFallback.Value.ProxyUrl);
+                            return directFallback;
+                        }
+
                         return null;
                     }
                 }
@@ -787,7 +847,9 @@ internal static class MkvRemuxHelper
                     var (pVideoIdx, pAudio) = await MkvDualAudioHelper.ResolveMasterPlaylistInfoAsync(proxyHttp, primaryUrl, cancellationToken).ConfigureAwait(false);
                     var pSubs = (direct.Primary.Subtitles ?? []).Where(s => !string.IsNullOrWhiteSpace(s.Url.ToString())).Take(8)
                         .Select(s => new ConsumetSubtitle { Url = s.Url.ToString(), Lang = string.IsNullOrWhiteSpace(s.Label) ? s.Language : s.Label }).ToList();
-                    return (primaryUrl, null, null, pSubs, pVideoIdx, pAudio, category, direct.Primary.Headers, effectiveProxy);
+                    var pUseLoopback = IsAllowedDirectProxyHost(primaryHost);
+                    var pFfmpegPrimary = pUseLoopback ? BuildLoopbackDirectProxyUrl(primaryUrl, direct.Primary.Headers) : primaryUrl;
+                    return (pFfmpegPrimary, null, null, pSubs, pVideoIdx, pAudio, category, pUseLoopback ? EmptyHeaders : direct.Primary.Headers, pUseLoopback ? null : effectiveProxy);
                 }
             }
 
@@ -810,7 +872,14 @@ internal static class MkvRemuxHelper
             .Take(8)
             .Select(s => new ConsumetSubtitle { Url = s.Url.ToString(), Lang = string.IsNullOrWhiteSpace(s.Label) ? s.Language : s.Label })
             .ToList();
-        return (primaryUrl, altUrl, null, subs, bestVideoIdx, audioTracks, category, direct.Primary.Headers, effectiveProxy);
+        // Route ffmpeg through loopback DirectProxy for CDNs that mask MPEG-TS segments as .ts.jpg
+        // because ffmpeg 8.1 rejects extension mismatches even with -allowed_segment_extensions ALL.
+        var useLoopback = IsAllowedDirectProxyHost(primaryHost);
+        var ffmpegPrimary = useLoopback ? BuildLoopbackDirectProxyUrl(primaryUrl, direct.Primary.Headers) : primaryUrl;
+        var ffmpegAlt = !string.IsNullOrWhiteSpace(altUrl) && direct.Alternate is not null && IsAllowedDirectProxyHost(direct.Alternate.Url.Host)
+            ? BuildLoopbackDirectProxyUrl(altUrl, direct.Alternate.Headers)
+            : altUrl;
+        return (ffmpegPrimary, ffmpegAlt, null, subs, bestVideoIdx, audioTracks, category, useLoopback ? EmptyHeaders : direct.Primary.Headers, useLoopback ? null : effectiveProxy);
     }
 
     internal static HttpClient CreateHttpClient(IReadOnlyDictionary<string, string>? headers, string? proxyUrl = null)
