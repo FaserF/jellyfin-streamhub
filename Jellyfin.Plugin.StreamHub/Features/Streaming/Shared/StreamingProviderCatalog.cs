@@ -47,7 +47,7 @@ public static class StreamingProviderCatalog
         new("rive", "Rive", StreamingProviderKind.Film, 6, true, ["www.rivestream.app", "rivestream.app"], "Rivestream / CorsFlix backendfetch API", true, c => c.EnableRive),
         new("punkflix", "Punkflix", StreamingProviderKind.Film, 7, true, ["punkflix.net", "player.cinezo.live"], "Cinezo / ArrowTV JSON HLS endpoint", true, c => c.EnablePunkflix),
         new("vixsrc", "VixSrc", StreamingProviderKind.Film, 8, true, ["vixsrc.to"], "FMHY VixSrc / StreamingUnity HLS player", true),
-        new("vidsrc", "VidSrc", StreamingProviderKind.Film, 9, true, ["vidsrc-embed.ru", "cloudnestra.com"], "FMHY VidSrc embed-to-HLS resolver", true),
+        new("vidsrc", "VidSrc", StreamingProviderKind.Film, 9, true, ["vidsrc.me", "vidsrc-embed.ru", "cloudnestra.com"], "FMHY VidSrc embed-to-HLS resolver (follows HTTPS redirects)", true),
         new("vidlink", "VidLink", StreamingProviderKind.Film, 10, true, ["vidlink.pro"], "FMHY VidLink Pro TMDB HLS API", true),
 
         // Anime (direct sources)
@@ -55,7 +55,7 @@ public static class StreamingProviderCatalog
         new("animegg", "AnimeGG", StreamingProviderKind.Anime, 1, true, ["www.animegg.org", "animegg.org"], "AnimeGG direct MP4/HLS", true, c => c.EnableAnimeGg),
         new("animeheaven", "AnimeHeaven", StreamingProviderKind.Anime, 2, true, ["animeheaven.me"], "AnimeHeaven direct streams", true, c => c.EnableAnimeHeaven),
         new("anizone", "AniZone", StreamingProviderKind.Anime, 3, true, ["anizone.to"], "FMHY AniZone direct HTML/HLS anime", true),
-        new("allanime", "AllAnime", StreamingProviderKind.Anime, 4, true, ["api.allanime.day", "allmanga.to"], "FMHY AllManga GraphQL API (VPN recommended)", true),
+        new("allanime", "AllAnime", StreamingProviderKind.Anime, 4, true, ["api.allanime.day", "allmanga.to"], "FMHY AllManga GraphQL API (VPN required; Cloudflare-sensitive on some exits)", true),
 
         // Live TV / IPTV playlists
         new("iptv-org-de", "iptv-org (Germany)", StreamingProviderKind.LiveTv, 0, false, ["iptv-org.github.io"], "Legal community German M3U playlist with EPG", false),

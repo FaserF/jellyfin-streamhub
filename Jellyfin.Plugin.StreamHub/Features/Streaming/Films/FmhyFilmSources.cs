@@ -75,7 +75,7 @@ public sealed class VixSrcSource(SafeHttp http) : TmdbFilmSourceBase(http)
 /// </summary>
 public sealed class VidSrcEmbedSource(SafeHttp http) : TmdbFilmSourceBase(http)
 {
-    public static readonly Uri Origin = new("https://vidsrc-embed.ru/");
+    public static readonly Uri Origin = new("https://vidsrc.me/");
     private static readonly Regex IframeRx = new(@"<iframe[^>]+src\s*=\s*[""']([^""']+)[""']", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
     private static readonly Regex FileHlsRx = new(@"file\s*:\s*[""'](https://[^""']+\.m3u8[^""']*)[""']", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
 

@@ -53,7 +53,7 @@ public class FmhySourcesTests
     [Fact]
     public void VidSrc_And_VidLink_ParseExpectedUrls()
     {
-        var iframe = VidSrcEmbedSource.ExtractIframeUri("<iframe src=\"//cloudnestra.com/rcp/abc\"></iframe>", new Uri("https://vidsrc-embed.ru/embed/movie?tmdb=27205"));
+        var iframe = VidSrcEmbedSource.ExtractIframeUri("<iframe src=\"//cloudnestra.com/rcp/abc\"></iframe>", new Uri("https://vidsrc.me/embed/movie?tmdb=27205"));
         iframe.Should().Be(new Uri("https://cloudnestra.com/rcp/abc"));
 
         var hls = VidSrcEmbedSource.ExtractHlsFromPlayer("file:\"https://cdn.example.com/master.m3u8\"");

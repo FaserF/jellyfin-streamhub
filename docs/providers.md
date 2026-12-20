@@ -106,9 +106,24 @@ All direct streaming channels and external providers are disabled by default and
 | **VidRift** | Movies & TV | TMDB ID | Up to 4K, separate English tracks |
 | **Rive** | Movies & TV | TMDB ID | English audio, up to 720p |
 | **Punkflix** | Movies & TV | TMDB ID | Separate English tracks |
-| **Dexter** | Movies & TV | TMDB ID | Up to 4K MKV/MP4 via HTTPS; fail-closed VPN (`DexterRequireVpn`) + optional dedicated library sync for subscriptions, Seerr requests & featured recommendations |
+| **Dexter** | Movies & TV | TMDB ID | Up to 4K MKV/MP4 via HTTPS; fail-closed VPN (`RequireVpnForUncertainProviders`) + optional dedicated library sync for subscriptions, Seerr requests & featured recommendations |
+| **VixSrc** | Movies & TV | TMDB ID | FMHY StreamingUnity HLS player (`RequiresVpn = true`) |
+| **VidSrc** | Movies & TV | TMDB ID | FMHY embed-to-HLS resolver (`vidsrc.me`, follows HTTPS redirects, `RequiresVpn = true`) |
+| **VidLink** | Movies & TV | TMDB ID | FMHY VidLink Pro TMDB HLS API (`RequiresVpn = true`) |
+| **AniZone** | Anime | Title search | FMHY direct HTML/HLS anime (`RequiresVpn = true`) |
+| **AllAnime** | Anime | GraphQL | FMHY AllManga GraphQL API (`RequiresVpn = true`; Cloudflare-sensitive on some exits) |
+| **iptv-org (DE / DEU)** | Live TV | M3U + EPG | Legal German / DACH community playlists (`RequiresVpn = false`) |
+| **Free-TV / Kodinerds** | Live TV | M3U / M3U8 | Legal curated IPTV playlists (`RequiresVpn = false`) |
+| **Vavoo / Kool TV** | Live TV | JSON / Proxy | FMHY live TV list (`RequiresVpn = true` direct; supports local `vavoo-proxy`) |
 | **Monochrome** | Lossless Music | Monochrome ID / ISRC | CD & 24-bit FLAC, never transcoded |
 | **Deezer** | Music Catalog | Deezer ID / ISRC | Fallback catalog, charts & search |
+
+All direct Film, Anime, and Live TV providers are centrally defined in `StreamingProviderCatalog` (driving `EnabledProviders[]`, `SeerrEnabledProviders[]`, `VideoSourcesController`, `SafeHttp` VPN policy, and the dynamic settings UI). Duplicate streams across providers are automatically collapsed and ranked via `UnifiedStreamDeduplicator`.
+
+### Live TV M3U8 Endpoint
+
+- **`GET /StreamHub/LiveTv/playlist.m3u`** (optional `?sources=...&countries=DE,AT,CH&group=...`): Returns a merged, deduplicated `#EXTM3U` playlist with `x-tvg-url` EPG headers (30-min cache, optional atomic export via `LiveTvExportPath`, optional `LiveTvVavooProxyUrl` rewrite).
+- **`GET /StreamHub/LiveTv/sources`** *(admin)*: Shows per-source enablement, VPN requirement, channel count, and last fetch status.
 
 ---
 

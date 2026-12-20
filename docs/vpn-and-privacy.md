@@ -38,5 +38,7 @@ For maximum DNS/TLS privacy on the bundled `consumet-proxy` container:
 
 ## Provider traffic policy
 
-- External provider media and site requests made through SafeHttp are HTTPS-only (port 443) and restricted to allowed hosts.
-- When EnableVpn is set and VpnProxyUrl is configured, these requests are routed through the VPN proxy. Metadata hosts (AniList, TMDB, MusicBrainz, etc.) stay direct.
+- External provider media and site requests made through `SafeHttp` are HTTPS-only (port 443) and restricted to hosts registered in `StreamingProviderCatalog` (plus metadata/music hosts).
+- **Unified Fail-Closed Enforcement (`RequireVpnForUncertainProviders`, default `true`):** Every provider marked `RequiresVpn = true` in `StreamingProviderCatalog` (all direct Film, Anime, and direct Vavoo sources) refuses direct unproxied requests unless `EnableVpn = true` and `VpnProxyUrl` is configured.
+- **`KomodoOnDemand` Auto-Wake:** When `VpnMode = KomodoOnDemand`, `SafeHttp` automatically invokes `VpnRoutingService.EnsureStartedAsync` before forwarding traffic through the VPN proxy.
+- **Direct Bypass:** Metadata APIs (AniList, TMDB, Jikan, AniSkip, MusicBrainz, etc.) and legal community IPTV playlists (`iptv-org`, `free-tv`, `kodinerds`) stay direct so shared VPN exit limits do not affect discovery or EPG/M3U refreshes.
