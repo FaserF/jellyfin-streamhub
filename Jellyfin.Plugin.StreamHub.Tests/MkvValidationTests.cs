@@ -200,4 +200,104 @@ public class MkvValidationTests
         Assert.Contains("/AnimeKai/ConsumetHls/hianime/26629/seg_0.ts?category=dub", output);
         Assert.Contains("/AnimeKai/ConsumetHls/hianime/26629/seg_1.ts?category=dub", output);
     }
+
+    [Fact]
+    public void RewriteConsumetHlsPlaylist_SelectsPreferredAudioDefault()
+    {
+        const string input = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Japanese",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="ja",URI="http://consumet-proxy:3000/anime/hianime/stream/9480/variant.m3u8?u=ja"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE="en",URI="http://consumet-proxy:3000/anime/hianime/stream/9480/variant.m3u8?u=en"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="German",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE="de",URI="http://consumet-proxy:3000/anime/hianime/stream/9480/variant.m3u8?u=de"
+            """;
+
+        var dubDe = MkvRemuxHelper.RewriteConsumetHlsPlaylist(input, "http://consumet-proxy:3000", "hianime", "9480", "dub", preferGerman: true);
+        Assert.Contains("NAME=\"German\",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE=\"de\"", dubDe);
+        Assert.Contains("NAME=\"Japanese\",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE=\"ja\"", dubDe);
+        Assert.Contains("NAME=\"English\",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE=\"en\"", dubDe);
+
+        var dubEn = MkvRemuxHelper.RewriteConsumetHlsPlaylist(input, "http://consumet-proxy:3000", "hianime", "9480", "dub", preferGerman: false);
+        Assert.Contains("NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE=\"en\"", dubEn);
+        Assert.Contains("NAME=\"German\",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE=\"de\"", dubEn);
+
+        var subJa = MkvRemuxHelper.RewriteConsumetHlsPlaylist(input, "http://consumet-proxy:3000", "hianime", "9480", "sub", preferGerman: true);
+        Assert.Contains("NAME=\"Japanese\",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE=\"ja\"", subJa);
+    }
+
+    [Fact]
+    public void DirectSourceNegativeCache_BlocksAndClearsSource()
+    {
+        MkvRemuxHelper.ClearDirectHostNegativeCache();
+        Assert.False(MkvRemuxHelper.IsDirectSourceBlocked("zoko"));
+
+        MkvRemuxHelper.MarkDirectSourceBlocked("zoko", TimeSpan.FromMinutes(15));
+        Assert.True(MkvRemuxHelper.IsDirectSourceBlocked("ZOKO"));
+        Assert.False(MkvRemuxHelper.IsDirectSourceBlocked("animegg"));
+
+        MkvRemuxHelper.ClearDirectHostNegativeCache();
+        Assert.False(MkvRemuxHelper.IsDirectSourceBlocked("zoko"));
+    }
+
+    [Fact]
+    public void AddHttpHeaders_PreservesCallerUserAgentAndDefaultsToChrome()
+    {
+        var psiDefault = new System.Diagnostics.ProcessStartInfo();
+        MkvRemuxHelper.AddHttpHeaders(psiDefault, null);
+        Assert.Contains("Chrome/", string.Join(" ", psiDefault.ArgumentList));
+        Assert.DoesNotContain("StreamHub/1.2", string.Join(" ", psiDefault.ArgumentList));
+
+        var psiCustom = new System.Diagnostics.ProcessStartInfo();
+        MkvRemuxHelper.AddHttpHeaders(psiCustom, new Dictionary<string, string> { ["User-Agent"] = "CustomAgent/9.9", ["Referer"] = "https://example.com/" });
+        var args = string.Join(" ", psiCustom.ArgumentList);
+        Assert.Contains("CustomAgent/9.9", args);
+        Assert.Contains("Referer: https://example.com/", args);
+    }
+
+    [Fact]
+    public void ConvertConsumetMkvStrmUrlToHls_ConvertsCleanlyAndSkipsYtDub()
+    {
+        Assert.Equal(
+            "https://stream.fabiseitz.de/AnimeKai/ConsumetHls/hianime/26631/master.m3u8?category=dub",
+            Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.ConvertConsumetMkvStrmUrlToHls(
+                "https://stream.fabiseitz.de/AnimeKai/Stream/consumet/hianime/26631.mkv",
+                "dub"));
+
+        Assert.Equal(
+            "https://stream.fabiseitz.de/AnimeKai/ConsumetHls/hianime/26631/master.m3u8?category=sub",
+            Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.ConvertConsumetMkvStrmUrlToHls(
+                "https://stream.fabiseitz.de/AnimeKai/Stream/consumet/hianime/26631.mkv?category=sub",
+                "dub"));
+
+        Assert.Null(
+            Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.ConvertConsumetMkvStrmUrlToHls(
+                "https://stream.fabiseitz.de/AnimeKai/Stream/consumet/hianime/26631.mkv?category=sub&ytDub=abc123",
+                "dub"));
+    }
+
+    [Fact]
+    public void CanonicalizeReleaseEpisodeFileNames_NeverRenamesRealMkvFiles()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"streamhub-canon-{Guid.NewGuid():N}");
+        var seasonDir = Path.Combine(dir, "Re Zero (2016)", "Season 03");
+        Directory.CreateDirectory(seasonDir);
+        try
+        {
+            var realMkv = Path.Combine(seasonDir, "Re.ZERO.S03E06.1080p.REMUX-FraMeSToR.mkv");
+            File.WriteAllBytes(realMkv, new byte[] { 1, 2, 3 });
+            var strm = Path.Combine(seasonDir, "Re.ZERO.S03E07.1080p.WEB.strm");
+            File.WriteAllText(strm, "https://example.com/ep7");
+
+            var count = Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.CanonicalizeReleaseEpisodeFileNames(
+                new[] { dir },
+                Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+
+            Assert.True(File.Exists(realMkv));
+            Assert.Equal(1, count);
+            Assert.False(File.Exists(strm));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
 }

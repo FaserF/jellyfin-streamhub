@@ -98,13 +98,14 @@ internal static partial class ConsumetLibraryHygieneHelper
 
     private static void EnsureMinimalEpisodeNfo(string mediaFile, string showName, ILogger logger)
     {
-        var fileBase = Path.GetFileNameWithoutExtension(mediaFile);
         var nfoPath = Path.ChangeExtension(mediaFile, ".nfo");
-        if (File.Exists(nfoPath) && !IsBrokenEpisodeNfo(nfoPath))
+        // Never touch/read existing NFO files across FUSE/rclone mounts during periodic hygiene runs.
+        if (File.Exists(nfoPath))
         {
             return;
         }
 
+        var fileBase = Path.GetFileNameWithoutExtension(mediaFile);
         var seasonDir = Path.GetDirectoryName(mediaFile);
         var seasonFolder = string.IsNullOrEmpty(seasonDir) ? null : Path.GetFileName(seasonDir);
         var seasonFolderMatch = seasonFolder is null ? Match.Empty : Regex.Match(seasonFolder, @"^Season\s+(?<num>\d{1,3})$", RegexOptions.IgnoreCase);
@@ -196,6 +197,10 @@ internal static partial class ConsumetLibraryHygieneHelper
                     }
                 }
             }
+            catch (UnauthorizedAccessException ex)
+            {
+                logger.LogWarning("Permission denied scanning root {Root}: {Msg}", root, ex.Message);
+            }
             catch (IOException)
             {
                 // Ignore transient mount error
@@ -230,10 +235,10 @@ internal static partial class ConsumetLibraryHygieneHelper
                             continue;
                         }
 
-                        foreach (var file in Directory.EnumerateFiles(seasonDir, "*.*", SearchOption.TopDirectoryOnly))
+                        foreach (var file in Directory.EnumerateFiles(seasonDir, "*.strm", SearchOption.TopDirectoryOnly))
                         {
                             var ext = Path.GetExtension(file);
-                            if (!IsEpisodeMediaExtension(ext))
+                            if (!ext.Equals(".strm", StringComparison.OrdinalIgnoreCase))
                             {
                                 continue;
                             }
@@ -290,6 +295,10 @@ internal static partial class ConsumetLibraryHygieneHelper
                                 renamed++;
                                 logger.LogInformation("Canonicalized release episode filename {Src} -> {Dest}", file, dest);
                             }
+                            catch (UnauthorizedAccessException ex)
+                            {
+                                logger.LogWarning("Permission denied canonicalizing {File}: {Msg}", file, ex.Message);
+                            }
                             catch (IOException ex)
                             {
                                 logger.LogDebug(ex, "Could not canonicalize release episode {File}", file);
@@ -298,6 +307,10 @@ internal static partial class ConsumetLibraryHygieneHelper
                     }
                 }
             }
+            catch (UnauthorizedAccessException ex)
+            {
+                logger.LogWarning("Permission denied scanning root {Root}: {Msg}", root, ex.Message);
+            }
             catch (IOException)
             {
                 // Ignore transient mount error
@@ -305,5 +318,120 @@ internal static partial class ConsumetLibraryHygieneHelper
         }
 
         return renamed;
+    }
+
+    private static readonly Regex ConsumetMkvStrmRx = new(
+        @"^(?<base>https?://[^/]+)/AnimeKai/Stream/consumet/(?<provider>[^/]+)/(?<ep>[^/?]+)\.mkv(?<query>\?.*)?$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    internal static string? ConvertConsumetMkvStrmUrlToHls(string? strmUrl, string? preferredAudio)
+    {
+        if (string.IsNullOrWhiteSpace(strmUrl))
+        {
+            return null;
+        }
+
+        var trimmed = strmUrl.Trim();
+        if (trimmed.Contains("ytDub=", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var match = ConsumetMkvStrmRx.Match(trimmed);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        var query = match.Groups["query"].Value;
+        var cat = query.Contains("category=sub", StringComparison.OrdinalIgnoreCase)
+            ? "sub"
+            : (query.Contains("category=dub", StringComparison.OrdinalIgnoreCase)
+                ? "dub"
+                : (string.Equals(preferredAudio, "sub", StringComparison.OrdinalIgnoreCase) ? "sub" : "dub"));
+
+        var provider = Uri.EscapeDataString(Uri.UnescapeDataString(match.Groups["provider"].Value));
+        var ep = Uri.EscapeDataString(Uri.UnescapeDataString(match.Groups["ep"].Value));
+        return $"{match.Groups["base"].Value}/AnimeKai/ConsumetHls/{provider}/{ep}/master.m3u8?category={cat}";
+    }
+
+    internal static int MigrateConsumetMkvStrmsToHls(
+        IEnumerable<string> tvRoots,
+        string? preferredAudio,
+        ILogger logger,
+        bool dryRun = false,
+        CancellationToken cancellationToken = default)
+    {
+        var converted = 0;
+        foreach (var root in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                foreach (var showDir in Directory.EnumerateDirectories(root))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    foreach (var strm in Directory.EnumerateFiles(showDir, "*.strm", SearchOption.AllDirectories))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        string content;
+                        try
+                        {
+                            content = File.ReadAllText(strm);
+                        }
+                        catch (UnauthorizedAccessException ex)
+                        {
+                            logger.LogWarning("Permission denied reading {File}: {Msg}", strm, ex.Message);
+                            continue;
+                        }
+                        catch (IOException)
+                        {
+                            continue;
+                        }
+
+                        var hlsUrl = ConvertConsumetMkvStrmUrlToHls(content, preferredAudio);
+                        if (string.IsNullOrEmpty(hlsUrl))
+                        {
+                            continue;
+                        }
+
+                        if (dryRun)
+                        {
+                            converted++;
+                            continue;
+                        }
+
+                        try
+                        {
+                            File.WriteAllText(strm, hlsUrl);
+                            converted++;
+                        }
+                        catch (UnauthorizedAccessException ex)
+                        {
+                            logger.LogWarning("Permission denied updating {File}: {Msg}", strm, ex.Message);
+                        }
+                        catch (IOException ex)
+                        {
+                            logger.LogDebug(ex, "Could not migrate {File} to ConsumetHls", strm);
+                        }
+                    }
+                }
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                logger.LogWarning("Permission denied scanning root {Root}: {Msg}", root, ex.Message);
+            }
+            catch (IOException)
+            {
+                // Ignore transient mount error
+            }
+        }
+
+        if (converted > 0)
+        {
+            logger.LogInformation("Migrated {Count} Consumet MKV .strm file(s) to seekable ConsumetHls master.m3u8 (dryRun={DryRun}).", converted, dryRun);
+        }
+
+        return converted;
     }
 }

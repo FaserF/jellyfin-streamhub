@@ -142,6 +142,14 @@ internal static class MkvDualAudioHelper
         NextEpisodeMap[$"{provider}:{episodeId}"] = (nextProvider, nextEpisodeId, nextYtDubId);
     }
 
+    internal static void ClearPrefetchCooldown(string provider, string episodeId)
+    {
+        foreach (var key in PrefetchCooldowns.Keys.Where(k => k.StartsWith($"{provider}:{episodeId}:", StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            PrefetchCooldowns.TryRemove(key, out _);
+        }
+    }
+
     internal static void ScheduleNextEpisodePrefetch(
         string consumetUrl,
         string provider,
@@ -187,14 +195,21 @@ internal static class MkvDualAudioHelper
                 if (MkvRemuxHelper.IsInConsumetNegativeCache(next.Provider, next.EpisodeId, category))
                 {
                     logger.LogDebug("Skipping prefetch for {Provider}/{EpisodeId}: in 5-min negative cache.", next.Provider, next.EpisodeId);
+                    PrefetchCooldowns[cacheKey] = DateTime.UtcNow.AddMinutes(2);
                     return;
                 }
 
                 logger.LogInformation("Prefetching next episode {Provider}/{EpisodeId} (cat={Cat}, ytDub={Yt})", next.Provider, next.EpisodeId, category, next.YtDubId ?? "none");
-                await MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, next.Provider, next.EpisodeId, category, logger, CancellationToken.None, next.YtDubId, ytAudioUrl, dynamicResolver, isPrefetch: true).ConfigureAwait(false);
+                var cached = await MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, next.Provider, next.EpisodeId, category, logger, CancellationToken.None, next.YtDubId, ytAudioUrl, dynamicResolver, isPrefetch: true).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(cached))
+                {
+                    // Use short retry cooldown on transient failures/lock contention instead of skipping for 30m.
+                    PrefetchCooldowns[cacheKey] = DateTime.UtcNow.AddMinutes(2);
+                }
             }
             catch (Exception ex)
             {
+                PrefetchCooldowns[cacheKey] = DateTime.UtcNow.AddMinutes(2);
                 logger.LogDebug(ex, "Next-episode prefetch failed for {Provider}/{EpisodeId}", next.Provider, next.EpisodeId);
             }
             finally

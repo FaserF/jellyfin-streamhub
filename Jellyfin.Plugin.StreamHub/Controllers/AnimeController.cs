@@ -445,6 +445,7 @@ public class AnimeController : ControllerBase
         Response.Headers["X-Accel-Buffering"] = "no";
 
         var cachePath = MkvRemuxHelper.GetConsumetCachePath(provider, episodeId, cat, ytDub);
+        MkvDualAudioHelper.ClearPrefetchCooldown(provider, episodeId);
         if (System.IO.File.Exists(cachePath))
         {
             if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, null, _logger, cancellationToken).ConfigureAwait(false))
@@ -497,10 +498,17 @@ public class AnimeController : ControllerBase
             if (rangeStr.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) &&
                 !rangeStr.StartsWith("bytes=0-", StringComparison.OrdinalIgnoreCase))
             {
+                // Avoid stalling 45s or returning 416 on uncached MKV seeks: redirect straight to seekable HLS VOD when not a ytDub mux.
+                if (string.IsNullOrWhiteSpace(ytDub))
+                {
+                    var hlsTarget = $"/AnimeKai/ConsumetHls/{Uri.EscapeDataString(provider)}/{Uri.EscapeDataString(episodeId)}/master.m3u8?category={Uri.EscapeDataString(cat)}";
+                    return Redirect(hlsTarget);
+                }
+
                 var rangeRemuxTask = MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, provider, episodeId, cat, _logger, CancellationToken.None, ytDub, ytDubAudioUrl, _dynamicDirectResolver);
                 try
                 {
-                    var rangeCompleted = await Task.WhenAny(rangeRemuxTask, Task.Delay(TimeSpan.FromSeconds(45), cancellationToken)).ConfigureAwait(false);
+                    var rangeCompleted = await Task.WhenAny(rangeRemuxTask, Task.Delay(TimeSpan.FromSeconds(15), cancellationToken)).ConfigureAwait(false);
                     if (rangeCompleted == rangeRemuxTask)
                     {
                         var readyPath = await rangeRemuxTask.ConfigureAwait(false);
@@ -521,10 +529,11 @@ public class AnimeController : ControllerBase
         }
 
         // Stream live immediately with a single ffmpeg process (DirectStream-first via _dynamicDirectResolver),
-        // without spawning a competing background disk remux during active playback.
+        // and queue background caching of the current episode once live playback ends (or next episode if cached).
         Response.StatusCode = StatusCodes.Status200OK;
         Response.ContentType = "video/x-matroska";
         Response.Headers["Accept-Ranges"] = "none";
+        var liveSw = System.Diagnostics.Stopwatch.StartNew();
         await MkvRemuxHelper.StreamConsumetLiveMkvAsync(
             consumetUrl,
             provider,
@@ -542,6 +551,11 @@ public class AnimeController : ControllerBase
                 }
             },
             dynamicResolver: _dynamicDirectResolver).ConfigureAwait(false);
+
+        if (liveSw.Elapsed > TimeSpan.FromSeconds(5) && !System.IO.File.Exists(cachePath) && !MkvRemuxHelper.IsInConsumetNegativeCache(provider, episodeId, cat))
+        {
+            _ = Task.Run(() => MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, provider, episodeId, cat, _logger, CancellationToken.None, ytDub, ytDubAudioUrl, _dynamicDirectResolver, isPrefetch: true));
+        }
 
         return new EmptyResult();
     }
@@ -582,34 +596,55 @@ public class AnimeController : ControllerBase
             return Ok();
         }
 
-        using var resp = await SharedProxyHttpClient.GetAsync(upstreamUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-        if (!resp.IsSuccessStatusCode)
+        using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        reqCts.CancelAfter(TimeSpan.FromSeconds(asset.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) ? 6 : 12));
+        System.Net.Http.HttpResponseMessage resp;
+        try
         {
-            return StatusCode((int)resp.StatusCode);
+            resp = await SharedProxyHttpClient.GetAsync(upstreamUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, reqCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning("ConsumetHls upstream timeout for {Provider}/{Ep}/{Asset}", provider, episodeId, asset);
+            return StatusCode(StatusCodes.Status504GatewayTimeout);
         }
 
-        var isPlaylist = asset.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
-        if (isPlaylist)
+        using (resp)
         {
-            var body = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            var rewritten = MkvRemuxHelper.RewriteConsumetHlsPlaylist(body, consumetBase, provider, episodeId);
-            Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
-            return Content(rewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
-        }
+            if (!resp.IsSuccessStatusCode)
+            {
+                if ((int)resp.StatusCode is 403 or 429 or >= 500)
+                {
+                    _logger.LogWarning("ConsumetHls upstream HTTP {Status} for {Provider}/{Ep}/{Asset}", (int)resp.StatusCode, provider, episodeId, asset);
+                }
 
-        var contentType = asset.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase)
-            ? "text/vtt; charset=utf-8"
-            : resp.Content.Headers.ContentType?.ToString() ?? "video/mp2t";
-        Response.ContentType = contentType;
-        if (resp.Content.Headers.ContentLength is { } len)
-        {
-            Response.ContentLength = len;
-        }
+                return StatusCode((int)resp.StatusCode);
+            }
 
-        Response.Headers["Accept-Ranges"] = "bytes";
-        await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        await stream.CopyToAsync(Response.Body, 65536, cancellationToken).ConfigureAwait(false);
-        return new EmptyResult();
+            var isPlaylist = asset.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
+            if (isPlaylist)
+            {
+                var body = await resp.Content.ReadAsStringAsync(reqCts.Token).ConfigureAwait(false);
+                var reqCategory = Request.Query.TryGetValue("category", out var qCat) ? qCat.ToString() : Config.ConsumetPreferredAudio;
+                var rewritten = MkvRemuxHelper.RewriteConsumetHlsPlaylist(body, consumetBase, provider, episodeId, reqCategory, preferGerman: true);
+                Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+                return Content(rewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
+            }
+
+            var contentType = asset.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase)
+                ? "text/vtt; charset=utf-8"
+                : resp.Content.Headers.ContentType?.ToString() ?? "video/mp2t";
+            Response.ContentType = contentType;
+            if (resp.Content.Headers.ContentLength is { } len)
+            {
+                Response.ContentLength = len;
+            }
+
+            Response.Headers["Accept-Ranges"] = "bytes";
+            await using var stream = await resp.Content.ReadAsStreamAsync(reqCts.Token).ConfigureAwait(false);
+            await stream.CopyToAsync(Response.Body, 65536, cancellationToken).ConfigureAwait(false);
+            return new EmptyResult();
+        }
     }
 
     /// <summary>

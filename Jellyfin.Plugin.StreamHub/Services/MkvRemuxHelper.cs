@@ -73,6 +73,7 @@ internal static class MkvRemuxHelper
     }
 
     private static readonly ConcurrentDictionary<string, DateTime> DirectHostNegativeCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, DateTime> DirectSourceNegativeCache = new(StringComparer.OrdinalIgnoreCase);
 
     internal static bool IsDirectHostBlocked(string? host) =>
         !string.IsNullOrWhiteSpace(host) &&
@@ -87,9 +88,32 @@ internal static class MkvRemuxHelper
         }
     }
 
-    internal static void ClearDirectHostNegativeCache() => DirectHostNegativeCache.Clear();
+    internal static bool IsDirectSourceBlocked(string? sourceId) =>
+        !string.IsNullOrWhiteSpace(sourceId) &&
+        DirectSourceNegativeCache.TryGetValue(sourceId, out var until) &&
+        DateTime.UtcNow < until;
 
-    internal static string RewriteConsumetHlsPlaylist(string playlist, string consumetBaseUrl, string provider, string episodeId)
+    internal static void MarkDirectSourceBlocked(string? sourceId, TimeSpan? ttl = null)
+    {
+        if (!string.IsNullOrWhiteSpace(sourceId))
+        {
+            DirectSourceNegativeCache[sourceId] = DateTime.UtcNow.Add(ttl ?? TimeSpan.FromMinutes(15));
+        }
+    }
+
+    internal static void ClearDirectHostNegativeCache()
+    {
+        DirectHostNegativeCache.Clear();
+        DirectSourceNegativeCache.Clear();
+    }
+
+    internal static string RewriteConsumetHlsPlaylist(
+        string playlist,
+        string consumetBaseUrl,
+        string provider,
+        string episodeId,
+        string? preferredCategory = null,
+        bool preferGerman = true)
     {
         if (string.IsNullOrEmpty(playlist))
         {
@@ -101,7 +125,64 @@ internal static class MkvRemuxHelper
         var rewritten = playlist.Replace($"{normalizedBase}/anime/{provider}/stream/{episodeId}/", proxyPrefix, StringComparison.OrdinalIgnoreCase);
         rewritten = rewritten.Replace($"http://127.0.0.1:3000/anime/{provider}/stream/{episodeId}/", proxyPrefix, StringComparison.OrdinalIgnoreCase);
         rewritten = rewritten.Replace($"http://consumet-proxy:3000/anime/{provider}/stream/{episodeId}/", proxyPrefix, StringComparison.OrdinalIgnoreCase);
-        return rewritten;
+
+        if (string.IsNullOrWhiteSpace(preferredCategory))
+        {
+            return rewritten;
+        }
+
+        var lines = rewritten.Split('\n');
+        var audioIndices = new List<(int Index, string Lang)>();
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var trimmed = lines[i].Trim();
+            if (!trimmed.StartsWith("#EXT-X-MEDIA:TYPE=AUDIO", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var lm = System.Text.RegularExpressions.Regex.Match(trimmed, @"LANGUAGE=""([^""]+)""", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var lang = lm.Success ? lm.Groups[1].Value.Trim().ToLowerInvariant() : string.Empty;
+            audioIndices.Add((i, lang));
+        }
+
+        if (audioIndices.Count <= 1)
+        {
+            return rewritten;
+        }
+
+        var isDub = string.Equals(preferredCategory, "dub", StringComparison.OrdinalIgnoreCase);
+        var priorities = isDub
+            ? (preferGerman ? new[] { "de", "deu", "ger", "en", "eng", "ja", "jpn" } : new[] { "en", "eng", "ja", "jpn" })
+            : new[] { "ja", "jpn", "en", "eng" };
+
+        int selectedLine = -1;
+        foreach (var target in priorities)
+        {
+            var match = audioIndices.FirstOrDefault(a => string.Equals(a.Lang, target, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(match.Lang))
+            {
+                selectedLine = match.Index;
+                break;
+            }
+        }
+
+        if (selectedLine < 0)
+        {
+            return rewritten;
+        }
+
+        foreach (var (idx, _) in audioIndices)
+        {
+            var flag = idx == selectedLine ? "YES" : "NO";
+            var hasCr = lines[idx].EndsWith('\r');
+            var clean = hasCr ? lines[idx][..^1] : lines[idx];
+            clean = System.Text.RegularExpressions.Regex.Replace(clean, @"DEFAULT=(?:YES|NO)", $"DEFAULT={flag}", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            clean = System.Text.RegularExpressions.Regex.Replace(clean, @"AUTOSELECT=(?:YES|NO)", $"AUTOSELECT={flag}", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            lines[idx] = hasCr ? clean + "\r" : clean;
+        }
+
+        return string.Join('\n', lines);
     }
 
     internal static async Task StreamConsumetLiveMkvAsync(
@@ -282,11 +363,21 @@ internal static class MkvRemuxHelper
             return null;
         }
 
-        var globalGate = isPrefetch ? MkvDualAudioHelper.GlobalPrefetchGate : MkvDualAudioHelper.GlobalActiveRemuxGate;
-        if (!isPrefetch)
+        var globalGate = MkvDualAudioHelper.GlobalActiveRemuxGate;
+        if (isPrefetch)
+        {
+            if (!await globalGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+            {
+                logger.LogDebug("Skipping prefetch for {Provider}/{Ep} ({Cat}): active remux already running.", provider, episodeId, cat);
+                return null;
+            }
+        }
+        else
         {
             await globalGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
+
+        var sw = Stopwatch.StartNew();
 
         var gate = RemuxLocks.GetOrAdd($"c_{safeKey}", _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -370,6 +461,8 @@ internal static class MkvRemuxHelper
                 ConsumetNegativeCache.TryRemove($"{provider}:{episodeId}:{cat}", out _);
                 File.Move(partPath, cachePath, overwrite: true);
                 MkvDualAudioHelper.Touch(cachePath);
+                var sizeMb = new FileInfo(cachePath).Length / (1024.0 * 1024.0);
+                logger.LogInformation("Cached Consumet MKV {Provider}/{Ep} ({Cat}, prefetch={Prefetch}, size={SizeMb:F1}MB, elapsed={ElapsedMs}ms)", provider, episodeId, cat, isPrefetch, sizeMb, sw.ElapsedMilliseconds);
                 return cachePath;
             }
 
@@ -388,10 +481,7 @@ internal static class MkvRemuxHelper
         finally
         {
             gate.Release();
-            if (!isPrefetch)
-            {
-                globalGate.Release();
-            }
+            globalGate.Release();
         }
     }
 
@@ -599,7 +689,8 @@ internal static class MkvRemuxHelper
         if (!await MkvDualAudioHelper.ProbeHlsSegmentHealthyAsync(http, primaryUrl, cancellationToken).ConfigureAwait(false))
         {
             MarkDirectHostBlocked(primaryHost);
-            logger?.LogWarning("Direct source {Source} host {Host} failed health probe for {Provider}/{Ep}; negative-caching host for 15m and falling back to Consumet.", direct.SourceId, primaryHost, provider, episodeId);
+            MarkDirectSourceBlocked(direct.SourceId);
+            logger?.LogWarning("Direct source {Source} host {Host} failed health probe for {Provider}/{Ep}; negative-caching host/source for 15m and falling back to Consumet.", direct.SourceId, primaryHost, provider, episodeId);
             return null;
         }
 
@@ -829,15 +920,21 @@ internal static class MkvRemuxHelper
         return psi;
     }
 
-    private static void AddHttpHeaders(ProcessStartInfo psi, IReadOnlyDictionary<string, string>? headers)
+    internal static void AddHttpHeaders(ProcessStartInfo psi, IReadOnlyDictionary<string, string>? headers)
     {
+        var ua = headers?
+            .FirstOrDefault(pair => string.Equals(pair.Key, "User-Agent", StringComparison.OrdinalIgnoreCase))
+            .Value;
+        psi.ArgumentList.Add("-user_agent");
+        psi.ArgumentList.Add(!string.IsNullOrWhiteSpace(ua)
+            ? ua!
+            : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+
         if (headers is null || headers.Count == 0)
         {
             return;
         }
 
-        psi.ArgumentList.Add("-user_agent");
-        psi.ArgumentList.Add("Mozilla/5.0 StreamHub/1.2");
         var lines = headers
             .Where(pair => !string.Equals(pair.Key, "User-Agent", StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrWhiteSpace(pair.Key)

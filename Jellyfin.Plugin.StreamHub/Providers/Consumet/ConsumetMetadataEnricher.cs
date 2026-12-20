@@ -75,7 +75,7 @@ internal static class ConsumetMetadataEnricher
         {
             var mkvMatch = System.Text.RegularExpressions.Regex.Match(
                 strmUrl,
-                @"/AnimeKai/Stream/consumet/([^/]+)/([^/]+)\.mkv",
+                @"/AnimeKai/(?:Stream/consumet|ConsumetHls)/([^/]+)/([^/?]+)(?:\.mkv|/master\.m3u8)",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             if (!mkvMatch.Success)
             {

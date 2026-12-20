@@ -778,6 +778,23 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime FetchedUtc, ConsumetWatchResponse Watch)> WatchCache = new();
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresUtc, long LastWriteTicks, string Content)> StrmContentCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static async Task<string> ReadStrmCachedAsync(string path, CancellationToken cancellationToken)
+    {
+        var lastWriteTicks = File.GetLastWriteTimeUtc(path).Ticks;
+        if (StrmContentCache.TryGetValue(path, out var cached) &&
+            cached.ExpiresUtc > DateTime.UtcNow &&
+            cached.LastWriteTicks == lastWriteTicks)
+        {
+            return cached.Content;
+        }
+
+        var content = (await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)).Trim();
+        StrmContentCache[path] = (DateTime.UtcNow.AddMinutes(5), lastWriteTicks, content);
+        return content;
+    }
+
     /// <inheritdoc />
     public async Task<IEnumerable<MediaSourceInfo>> GetMediaSourcesAsync(BaseItem item, CancellationToken cancellationToken)
     {
@@ -789,10 +806,11 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
             return Array.Empty<MediaSourceInfo>();
         }
 
-        var strmUrl = (await File.ReadAllTextAsync(item.Path, cancellationToken).ConfigureAwait(false)).Trim();
+        var strmUrl = await ReadStrmCachedAsync(item.Path, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(strmUrl) ||
             (!strmUrl.Contains("consumet-proxy", StringComparison.OrdinalIgnoreCase) &&
-             !strmUrl.Contains("/AnimeKai/Stream/consumet/", StringComparison.OrdinalIgnoreCase)))
+             !strmUrl.Contains("/AnimeKai/Stream/consumet/", StringComparison.OrdinalIgnoreCase) &&
+             !strmUrl.Contains("/AnimeKai/ConsumetHls/", StringComparison.OrdinalIgnoreCase)))
         {
             return Array.Empty<MediaSourceInfo>();
         }
@@ -870,9 +888,30 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
             strmUrl,
             @"^(https?://[^/]+)/AnimeKai/Stream/consumet/([^/]+)/([^/?]+)\.mkv",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        string? BuildHlsUrl(string cat) => mkvRouteMatch.Success
-            ? $"{mkvRouteMatch.Groups[1].Value}/AnimeKai/ConsumetHls/{Uri.EscapeDataString(Uri.UnescapeDataString(mkvRouteMatch.Groups[2].Value))}/{Uri.EscapeDataString(Uri.UnescapeDataString(mkvRouteMatch.Groups[3].Value))}/master.m3u8?category={cat}"
-            : null;
+        var hlsRouteMatch = System.Text.RegularExpressions.Regex.Match(
+            strmUrl,
+            @"^(https?://[^/]+)/AnimeKai/ConsumetHls/([^/]+)/([^/?]+)/master\.m3u8",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        string? BuildHlsUrl(string cat)
+        {
+            if (mkvRouteMatch.Success)
+            {
+                return $"{mkvRouteMatch.Groups[1].Value}/AnimeKai/ConsumetHls/{Uri.EscapeDataString(Uri.UnescapeDataString(mkvRouteMatch.Groups[2].Value))}/{Uri.EscapeDataString(Uri.UnescapeDataString(mkvRouteMatch.Groups[3].Value))}/master.m3u8?category={cat}";
+            }
+
+            if (hlsRouteMatch.Success)
+            {
+                return $"{hlsRouteMatch.Groups[1].Value}/AnimeKai/ConsumetHls/{Uri.EscapeDataString(Uri.UnescapeDataString(hlsRouteMatch.Groups[2].Value))}/{Uri.EscapeDataString(Uri.UnescapeDataString(hlsRouteMatch.Groups[3].Value))}/master.m3u8?category={cat}";
+            }
+
+            return null;
+        }
+
+        var effectiveMkvFallbackUrl = mkvRouteMatch.Success
+            ? strmUrl
+            : (hlsRouteMatch.Success
+                ? $"{hlsRouteMatch.Groups[1].Value}/AnimeKai/Stream/consumet/{Uri.EscapeDataString(Uri.UnescapeDataString(hlsRouteMatch.Groups[2].Value))}/{Uri.EscapeDataString(Uri.UnescapeDataString(hlsRouteMatch.Groups[3].Value))}.mkv"
+                : strmUrl);
 
         MediaSourceInfo MakeSource(string suffix, string name, string path, List<MediaStream> streams, string? containerOverride = null) => new()
         {
@@ -880,7 +919,7 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
             Name = name,
             Path = path,
             Protocol = MediaBrowser.Model.MediaInfo.MediaProtocol.Http,
-            Container = containerOverride ?? (path.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ? "hls" : (strmUrl.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) ? "mkv" : "hls")),
+            Container = containerOverride ?? (path.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ? "m3u8" : (path.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) ? "mkv" : "m3u8")),
             Bitrate = 8000000,
             RunTimeTicks = defaultRuntimeTicks,
             IsRemote = true,
@@ -907,7 +946,9 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
             sources.Add(MakeSource("dub", "English (Dub)", dubHls ?? strmUrl, dubStreams));
             if (dubHls != null)
             {
-                sources.Add(MakeSource("dub_mkv", "English (Dub, MKV Remux Fallback)", strmUrl, dubStreams, "mkv"));
+                var mkvSep = effectiveMkvFallbackUrl.Contains('?', StringComparison.Ordinal) ? "&" : "?";
+                var mkvUrl = effectiveMkvFallbackUrl.Contains("category=", StringComparison.OrdinalIgnoreCase) ? effectiveMkvFallbackUrl : $"{effectiveMkvFallbackUrl}{mkvSep}category=dub";
+                sources.Add(MakeSource("dub_mkv", "English (Dub, MKV Remux Fallback)", mkvUrl, dubStreams, "mkv"));
             }
             RegisterNextEpisodeForPrefetch(item, strmUrl, cfg);
             return sources;
@@ -948,17 +989,18 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                 ? mediaStreams.Concat(ytSubs).ToList()
                 : mediaStreams;
             var cleanSubUrl = System.Text.RegularExpressions.Regex.Replace(strmUrl, @"[?&]ytDub=[^&]+", string.Empty, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var cleanMkvUrl = System.Text.RegularExpressions.Regex.Replace(effectiveMkvFallbackUrl, @"[?&]ytDub=[^&]+", string.Empty, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             var origCat = explicitDub ? "dub" : "sub";
             var origHls = BuildHlsUrl(origCat);
             var origSource = MakeSource("sub", origLangTitle, origHls ?? cleanSubUrl, baseMediaStreams);
-            var origMkvFallback = origHls != null ? MakeSource("sub_mkv", $"{origLangTitle} (MKV Remux Fallback)", cleanSubUrl, baseMediaStreams, "mkv") : null;
+            var origMkvFallback = origHls != null ? MakeSource("sub_mkv", $"{origLangTitle} (MKV Remux Fallback)", cleanMkvUrl, baseMediaStreams, "mkv") : null;
 
             MediaSourceInfo? ytMuxSource = null;
             MediaSourceInfo? ytStandaloneSource = null;
             if (ytDub != null)
             {
                 var muxSubs = subStreams.Count > 0 ? subStreams : ytSubs;
-                if (ytDub.UseAudioMux && cleanSubUrl.Contains("/AnimeKai/Stream/consumet/", StringComparison.OrdinalIgnoreCase))
+                if (ytDub.UseAudioMux && cleanMkvUrl.Contains("/AnimeKai/Stream/consumet/", StringComparison.OrdinalIgnoreCase))
                 {
                     var muxStreams = new List<MediaStream>
                     {
@@ -966,11 +1008,11 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                         new() { Type = MediaStreamType.Audio, Index = 1, Codec = "aac", Language = "eng", Title = "English (YouTube Fan-Dub)", IsDefault = true },
                         new() { Type = MediaStreamType.Audio, Index = 2, Codec = "aac", Language = origLangCode, Title = origLangTitle, IsDefault = false }
                     }.Concat(muxSubs).ToList();
-                    var muxSep = cleanSubUrl.Contains('?', StringComparison.Ordinal) ? "&" : "?";
-                    var muxPath = cleanSubUrl.Contains("category=", StringComparison.OrdinalIgnoreCase)
-                        ? $"{cleanSubUrl}{muxSep}ytDub={Uri.EscapeDataString(ytDub.VideoId)}"
-                        : $"{cleanSubUrl}{muxSep}category=sub&ytDub={Uri.EscapeDataString(ytDub.VideoId)}";
-                    ytMuxSource = MakeSource("yt_mux", "English (YouTube Fan-Dub, Muxed)", muxPath, muxStreams);
+                    var muxSep = cleanMkvUrl.Contains('?', StringComparison.Ordinal) ? "&" : "?";
+                    var muxPath = cleanMkvUrl.Contains("category=", StringComparison.OrdinalIgnoreCase)
+                        ? $"{cleanMkvUrl}{muxSep}ytDub={Uri.EscapeDataString(ytDub.VideoId)}"
+                        : $"{cleanMkvUrl}{muxSep}category=sub&ytDub={Uri.EscapeDataString(ytDub.VideoId)}";
+                    ytMuxSource = MakeSource("yt_mux", "English (YouTube Fan-Dub, Muxed)", muxPath, muxStreams, "mkv");
                 }
 
                 if (!string.Equals(cfg?.YouTubeFanDubMode, "AudioMux", StringComparison.OrdinalIgnoreCase))
@@ -1031,7 +1073,9 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
         sources.Add(preferDub ? subSource : dubSource);
         if (dubHls2 != null)
         {
-            sources.Add(MakeSource("dub_mkv", "English (Dub, MKV Remux Fallback)", $"{strmUrl}{sep}category=dub", dubStreams2, "mkv"));
+            var mkvSep = effectiveMkvFallbackUrl.Contains('?', StringComparison.Ordinal) ? "&" : "?";
+            var mkvUrl = effectiveMkvFallbackUrl.Contains("category=", StringComparison.OrdinalIgnoreCase) ? effectiveMkvFallbackUrl : $"{effectiveMkvFallbackUrl}{mkvSep}category=dub";
+            sources.Add(MakeSource("dub_mkv", "English (Dub, MKV Remux Fallback)", mkvUrl, dubStreams2, "mkv"));
         }
         RegisterNextEpisodeForPrefetch(item, strmUrl, cfg);
         return sources;
@@ -1304,7 +1348,7 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
             return;
         }
 
-        var curMatch = System.Text.RegularExpressions.Regex.Match(strmUrl, @"/AnimeKai/Stream/consumet/([^/]+)/([^/?]+)\.mkv", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var curMatch = System.Text.RegularExpressions.Regex.Match(strmUrl, @"/AnimeKai/(?:Stream/consumet|ConsumetHls)/([^/]+)/([^/?]+)(?:\.mkv|/master\.m3u8)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         if (!curMatch.Success)
         {
             return;
@@ -1363,7 +1407,7 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
             }
 
             var nextStrmUrl = File.ReadAllText(nextStrmPath).Trim();
-            var nextMatch = System.Text.RegularExpressions.Regex.Match(nextStrmUrl, @"/AnimeKai/Stream/consumet/([^/]+)/([^/?]+)\.mkv", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var nextMatch = System.Text.RegularExpressions.Regex.Match(nextStrmUrl, @"/AnimeKai/(?:Stream/consumet|ConsumetHls)/([^/]+)/([^/?]+)(?:\.mkv|/master\.m3u8)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             if (!nextMatch.Success)
             {
                 return;

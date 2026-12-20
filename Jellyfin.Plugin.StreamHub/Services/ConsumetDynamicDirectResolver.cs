@@ -145,6 +145,12 @@ public sealed class ConsumetDynamicDirectResolver
             return null;
         }
 
+        if (MkvRemuxHelper.IsDirectSourceBlocked(sourceId))
+        {
+            _logger.LogDebug("Skipping direct lookup for {Provider}/{EpisodeId}: source {Source} is negative-cached.", provider, episodeId, sourceId);
+            return null;
+        }
+
         var timeoutSeconds = Math.Clamp(config.ConsumetDynamicDirectTimeoutSeconds, 3, 60);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));

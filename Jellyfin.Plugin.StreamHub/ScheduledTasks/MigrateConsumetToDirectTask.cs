@@ -41,12 +41,8 @@ public sealed class MigrateConsumetToDirectTask : IScheduledTask
     {
         new TaskTriggerInfo
         {
-            Type = TaskTriggerInfoType.StartupTrigger
-        },
-        new TaskTriggerInfo
-        {
             Type = TaskTriggerInfoType.IntervalTrigger,
-            IntervalTicks = TimeSpan.FromHours(6).Ticks
+            IntervalTicks = TimeSpan.FromHours(12).Ticks
         }
     };
 
@@ -86,15 +82,24 @@ public sealed class MigrateConsumetToDirectTask : IScheduledTask
             config.HygieneDryRun);
         progress.Report(15);
 
+        cancellationToken.ThrowIfCancellationRequested();
         var relocatedSequels = config.HygieneDryRun
             ? 0
             : Providers.Consumet.ConsumetLibraryHygieneHelper.RelocateMisfiledSequelEpisodes(tvRoots, _logger);
+        cancellationToken.ThrowIfCancellationRequested();
         var relocatedRootEpisodes = config.HygieneDryRun
             ? 0
             : Providers.Consumet.ConsumetLibraryHygieneHelper.RelocateRootLevelSeasonEpisodes(tvRoots, _logger);
+        cancellationToken.ThrowIfCancellationRequested();
         var canonicalizedEpisodes = config.HygieneDryRun
             ? 0
             : Providers.Consumet.ConsumetLibraryHygieneHelper.CanonicalizeReleaseEpisodeFileNames(tvRoots, _logger);
+        var migratedHls = Providers.Consumet.ConsumetLibraryHygieneHelper.MigrateConsumetMkvStrmsToHls(
+            tvRoots,
+            config.ConsumetPreferredAudio,
+            _logger,
+            dryRun: config.HygieneDryRun,
+            cancellationToken);
         progress.Report(25);
 
         var (mergedFiles, removedCrossDups, removedDirs) = CanonicalTvRootHelper.ConsolidateDuplicateSeriesFolders(
@@ -123,13 +128,14 @@ public sealed class MigrateConsumetToDirectTask : IScheduledTask
                 _logger);
 
         _logger.LogInformation(
-            "MigrateConsumetToDirectTask completed (dryRun={DryRun}): protectedIds={Protected}, prunedExcluded={Pruned}, relocatedSequels={Relocated}, relocatedRootEpisodes={RootEps}, canonicalizedEpisodes={CanonEps}, consolidatedMerged={Merged}, consolidatedDups={CDups}, consolidatedDirs={CDirs}, brokenNfosRemoved={Nfos}, scanned={Scanned}, converted={Converted}, kept={Kept}, auditRepaired={AuditRepaired}, collapsedDups={Collapsed}",
+            "MigrateConsumetToDirectTask completed (dryRun={DryRun}): protectedIds={Protected}, prunedExcluded={Pruned}, relocatedSequels={Relocated}, relocatedRootEpisodes={RootEps}, canonicalizedEpisodes={CanonEps}, migratedHls={MigratedHls}, consolidatedMerged={Merged}, consolidatedDups={CDups}, consolidatedDirs={CDirs}, brokenNfosRemoved={Nfos}, scanned={Scanned}, converted={Converted}, kept={Kept}, auditRepaired={AuditRepaired}, collapsedDups={Collapsed}",
             config.HygieneDryRun,
             protectedTmdb.Count + protectedTvdb.Count,
             prunedExcluded,
             relocatedSequels,
             relocatedRootEpisodes,
             canonicalizedEpisodes,
+            migratedHls,
             mergedFiles,
             removedCrossDups,
             removedDirs,
