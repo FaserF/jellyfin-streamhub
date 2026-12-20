@@ -86,7 +86,7 @@ internal static class MkvRemuxHelper
     {
         var preferredCat = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
         var sourceCat = preferredCat;
-        for (var attempt = 0; attempt < 3; attempt++)
+        for (var attempt = 0; attempt < 2; attempt++)
         {
             var resolved = await ResolveFfmpegInputsAsync(consumetBaseUrl, provider, episodeId, sourceCat, cancellationToken, dynamicResolver).ConfigureAwait(false);
             if (resolved == null)

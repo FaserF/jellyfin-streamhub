@@ -520,8 +520,8 @@ public class AnimeController : ControllerBase
             }
         }
 
-        // Stream live immediately with a single ffmpeg process, and warm the seekable full MKV cache in the background
-        // once the healthy stream starts flowing so subsequent seeks/reopens have full duration, subtitles, and audio switching.
+        // Stream live immediately with a single ffmpeg process (DirectStream-first via _dynamicDirectResolver),
+        // without spawning a competing background disk remux during active playback.
         Response.StatusCode = StatusCodes.Status200OK;
         Response.ContentType = "video/x-matroska";
         Response.Headers["Accept-Ranges"] = "none";
@@ -534,18 +534,14 @@ public class AnimeController : ControllerBase
             _logger,
             cancellationToken,
             ytDubAudioUrl,
-            onLiveStarted: () => _ = Task.Run(async () =>
+            onLiveStarted: () =>
             {
-                await MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, provider, episodeId, cat, _logger, CancellationToken.None, ytDub, ytDubAudioUrl, _dynamicDirectResolver).ConfigureAwait(false);
                 if (Config.EnableNextEpisodePrefetch)
                 {
                     MkvDualAudioHelper.ScheduleNextEpisodePrefetch(consumetUrl, provider, episodeId, cat, ytBase, _logger, _dynamicDirectResolver);
                 }
-            })).ConfigureAwait(false);
-        if (Config.EnableNextEpisodePrefetch)
-        {
-            MkvDualAudioHelper.ScheduleNextEpisodePrefetch(consumetUrl, provider, episodeId, cat, ytBase, _logger, _dynamicDirectResolver);
-        }
+            },
+            dynamicResolver: _dynamicDirectResolver).ConfigureAwait(false);
 
         return new EmptyResult();
     }
