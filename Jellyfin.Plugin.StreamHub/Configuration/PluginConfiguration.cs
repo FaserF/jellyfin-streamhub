@@ -684,6 +684,16 @@ public partial class PluginConfiguration : BasePluginConfiguration
         "Wu Dong Qian Kun=PLc0PsNPTZhXs";
 
     /// <summary>
+    /// Gets or sets the backoff window (minutes) when Seerr cannot be reached.
+    /// </summary>
+    public int SeerrBackoffMinutes { get; set; } = 5;
+
+    /// <summary>
+    /// Gets or sets the negative-cache duration (minutes) for direct hosts failing health probes.
+    /// </summary>
+    public int DirectHostNegativeCacheMinutes { get; set; } = 15;
+
+    /// <summary>
     /// Clones this configuration.
     /// </summary>
     /// <returns>A memberwise clone of this configuration.</returns>

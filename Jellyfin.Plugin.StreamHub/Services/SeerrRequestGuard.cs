@@ -151,12 +151,13 @@ internal static class SeerrRequestGuard
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            var backoffMinutes = Math.Clamp(Plugin.Instance?.Configuration?.SeerrBackoffMinutes ?? 5, 1, 120);
             lock (CacheLock)
             {
-                _cacheExpiresUtc = DateTime.UtcNow.AddMinutes(5);
+                _cacheExpiresUtc = DateTime.UtcNow.AddMinutes(backoffMinutes);
             }
 
-            logger.LogInformation("SeerrRequestGuard could not reach Seerr ({Message}); keeping existing cache and backing off for 5m.", ex.Message);
+            logger.LogInformation("SeerrRequestGuard could not reach Seerr ({Message}); keeping existing cache and backing off for {Minutes}m.", ex.Message, backoffMinutes);
         }
 
         return (tmdb, tvdb);

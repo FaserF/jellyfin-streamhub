@@ -70,6 +70,19 @@
         "digest"
       ],
       "enabled": false
+    },
+    {
+      "description": "Pin Jellyfin 12 (.NET 10) NuGet runtime dependencies below .NET 11 to prevent assembly load failures",
+      "matchManagers": [
+        "nuget"
+      ],
+      "matchPackageNames": [
+        "Microsoft.Data.Sqlite",
+        "Npgsql",
+        "/^Microsoft\\.EntityFrameworkCore/",
+        "/^Microsoft\\.Extensions\\./"
+      ],
+      "allowedVersions": "<11.0.0"
     }
   ]
 }

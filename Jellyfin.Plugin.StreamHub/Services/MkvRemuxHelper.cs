@@ -80,11 +80,14 @@ internal static class MkvRemuxHelper
         DirectHostNegativeCache.TryGetValue(host, out var until) &&
         DateTime.UtcNow < until;
 
+    private static TimeSpan GetDefaultNegativeCacheTtl() =>
+        TimeSpan.FromMinutes(Math.Clamp(Plugin.Instance?.Configuration?.DirectHostNegativeCacheMinutes ?? 15, 1, 120));
+
     internal static void MarkDirectHostBlocked(string? host, TimeSpan? ttl = null)
     {
         if (!string.IsNullOrWhiteSpace(host))
         {
-            DirectHostNegativeCache[host] = DateTime.UtcNow.Add(ttl ?? TimeSpan.FromMinutes(15));
+            DirectHostNegativeCache[host] = DateTime.UtcNow.Add(ttl ?? GetDefaultNegativeCacheTtl());
         }
     }
 
@@ -97,7 +100,7 @@ internal static class MkvRemuxHelper
     {
         if (!string.IsNullOrWhiteSpace(sourceId))
         {
-            DirectSourceNegativeCache[sourceId] = DateTime.UtcNow.Add(ttl ?? TimeSpan.FromMinutes(15));
+            DirectSourceNegativeCache[sourceId] = DateTime.UtcNow.Add(ttl ?? GetDefaultNegativeCacheTtl());
         }
     }
 
