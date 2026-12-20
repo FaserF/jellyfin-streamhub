@@ -51,6 +51,7 @@ internal static class ConsumetMetadataEnricher
         """;
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime FetchedUtc, ConsumetWatchResponse Watch)> WatchCache = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> WatchNegativeCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime FetchedUtc, EnrichedSeriesMeta Meta)> SeriesCache = new(StringComparer.OrdinalIgnoreCase);
 
     internal static async Task<ConsumetWatchResponse?> FetchWatchMetadataAsync(
@@ -58,7 +59,8 @@ internal static class ConsumetMetadataEnricher
         string strmUrl,
         string? consumetApiUrl,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        double timeoutSeconds = 12)
     {
         string watchUrl;
         var m3u8Match = System.Text.RegularExpressions.Regex.Match(
@@ -89,13 +91,19 @@ internal static class ConsumetMetadataEnricher
             return cached.Watch;
         }
 
+        if (WatchNegativeCache.TryGetValue(watchUrl, out var retryAfter) && DateTime.UtcNow < retryAfter)
+        {
+            return null;
+        }
+
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(TimeSpan.FromSeconds(12));
+            cts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 30)));
             var res = await httpClient.GetAsync(watchUrl, cts.Token).ConfigureAwait(false);
             if (!res.IsSuccessStatusCode)
             {
+                WatchNegativeCache[watchUrl] = DateTime.UtcNow.AddSeconds(60);
                 return null;
             }
 
@@ -104,6 +112,7 @@ internal static class ConsumetMetadataEnricher
             if (watch != null)
             {
                 WatchCache[watchUrl] = (DateTime.UtcNow, watch);
+                WatchNegativeCache.TryRemove(watchUrl, out _);
             }
 
             return watch;
@@ -114,6 +123,7 @@ internal static class ConsumetMetadataEnricher
         }
         catch (Exception ex)
         {
+            WatchNegativeCache[watchUrl] = DateTime.UtcNow.AddSeconds(60);
             logger.LogDebug(ex, "Could not fetch Consumet watch metadata from {Url}", watchUrl);
             return null;
         }

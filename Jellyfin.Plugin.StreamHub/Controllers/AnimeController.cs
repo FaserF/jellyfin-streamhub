@@ -547,6 +547,72 @@ public class AnimeController : ControllerBase
     }
 
     /// <summary>
+    /// Proxies Consumet HLS playlists, segments, and VTT subtitles directly through Jellyfin with zero ffmpeg CPU
+    /// so clients get instant playback start, native VOD seeking, and dual-audio HLS support.
+    /// </summary>
+    [HttpGet("ConsumetHls/{provider}/{episodeId}/{**asset}")]
+    [HttpHead("ConsumetHls/{provider}/{episodeId}/{**asset}")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ProxyConsumetHls(
+        string provider,
+        string episodeId,
+        string asset,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(episodeId) || string.IsNullOrWhiteSpace(asset) ||
+            provider.Contains("..", StringComparison.Ordinal) || episodeId.Contains("..", StringComparison.Ordinal) ||
+            asset.Contains("..", StringComparison.Ordinal))
+        {
+            return BadRequest();
+        }
+
+        var consumetBase = (string.IsNullOrWhiteSpace(Config.ConsumetApiUrl) ? "http://consumet-proxy:3000" : Config.ConsumetApiUrl!).TrimEnd('/');
+        var upstreamUrl = $"{consumetBase}/anime/{Uri.EscapeDataString(provider)}/stream/{Uri.EscapeDataString(episodeId)}/{asset.TrimStart('/')}{Request.QueryString}";
+
+        Response.Headers["Access-Control-Allow-Origin"] = "*";
+        Response.Headers["X-Accel-Buffering"] = "no";
+
+        if (HttpMethods.IsHead(Request.Method))
+        {
+            Response.ContentType = asset.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase)
+                ? "application/vnd.apple.mpegurl"
+                : asset.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase)
+                    ? "text/vtt; charset=utf-8"
+                    : "video/mp2t";
+            return Ok();
+        }
+
+        using var resp = await SharedProxyHttpClient.GetAsync(upstreamUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode)
+        {
+            return StatusCode((int)resp.StatusCode);
+        }
+
+        var isPlaylist = asset.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
+        if (isPlaylist)
+        {
+            var body = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var rewritten = MkvRemuxHelper.RewriteConsumetHlsPlaylist(body, consumetBase, provider, episodeId);
+            Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+            return Content(rewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
+        }
+
+        var contentType = asset.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase)
+            ? "text/vtt; charset=utf-8"
+            : resp.Content.Headers.ContentType?.ToString() ?? "video/mp2t";
+        Response.ContentType = contentType;
+        if (resp.Content.Headers.ContentLength is { } len)
+        {
+            Response.ContentLength = len;
+        }
+
+        Response.Headers["Accept-Ranges"] = "bytes";
+        await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await stream.CopyToAsync(Response.Body, 65536, cancellationToken).ConfigureAwait(false);
+        return new EmptyResult();
+    }
+
+    /// <summary>
     /// Proxies Consumet VTT subtitle tracks through Jellyfin so clients never hit CORS or CDN blocks.
     /// </summary>
     [HttpGet("ConsumetSub")]

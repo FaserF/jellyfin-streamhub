@@ -166,4 +166,38 @@ public class MkvValidationTests
         Assert.Equal(49891, mapping.Value.MalId);
         Assert.Equal(6, mapping.Value.EpisodeNumber);
     }
+
+    [Fact]
+    public void DirectHostNegativeCache_BlocksAndClearsHost()
+    {
+        MkvRemuxHelper.ClearDirectHostNegativeCache();
+        Assert.False(MkvRemuxHelper.IsDirectHostBlocked("hls.dramahot.top"));
+
+        MkvRemuxHelper.MarkDirectHostBlocked("hls.dramahot.top", TimeSpan.FromMinutes(15));
+        Assert.True(MkvRemuxHelper.IsDirectHostBlocked("hls.dramahot.top"));
+        Assert.True(MkvRemuxHelper.IsDirectHostBlocked("HLS.DRAMAHOT.TOP"));
+        Assert.False(MkvRemuxHelper.IsDirectHostBlocked("example.com"));
+
+        MkvRemuxHelper.ClearDirectHostNegativeCache();
+        Assert.False(MkvRemuxHelper.IsDirectHostBlocked("hls.dramahot.top"));
+    }
+
+    [Fact]
+    public void RewriteConsumetHlsPlaylist_RewritesInternalProxyUrlsToJellyfinRoute()
+    {
+        const string input = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English",LANGUAGE="en",URI="http://consumet-proxy:3000/anime/hianime/stream/26629/variant.m3u8?category=dub&u=https%3A%2F%2Fexample.com%2Fen.m3u8"
+            http://consumet-proxy:3000/anime/hianime/stream/26629/seg_0.ts?category=dub
+            http://127.0.0.1:3000/anime/hianime/stream/26629/seg_1.ts?category=dub
+            """;
+
+        var output = MkvRemuxHelper.RewriteConsumetHlsPlaylist(input, "http://consumet-proxy:3000", "hianime", "26629");
+
+        Assert.DoesNotContain("consumet-proxy:3000", output);
+        Assert.DoesNotContain("127.0.0.1:3000", output);
+        Assert.Contains("URI=\"/AnimeKai/ConsumetHls/hianime/26629/variant.m3u8?category=dub&u=", output);
+        Assert.Contains("/AnimeKai/ConsumetHls/hianime/26629/seg_0.ts?category=dub", output);
+        Assert.Contains("/AnimeKai/ConsumetHls/hianime/26629/seg_1.ts?category=dub", output);
+    }
 }

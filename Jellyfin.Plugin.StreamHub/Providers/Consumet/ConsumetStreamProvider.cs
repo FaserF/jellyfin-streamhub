@@ -824,7 +824,7 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
         };
 
         var cfg = Plugin.Instance?.Configuration;
-        var watch = await ConsumetMetadataEnricher.FetchWatchMetadataAsync(_httpClient, strmUrl, cfg?.ConsumetApiUrl, _logger, cancellationToken).ConfigureAwait(false);
+        var watch = await ConsumetMetadataEnricher.FetchWatchMetadataAsync(_httpClient, strmUrl, cfg?.ConsumetApiUrl, _logger, cancellationToken, timeoutSeconds: 2.5).ConfigureAwait(false);
         var hasDub = !string.IsNullOrWhiteSpace(watch?.DubUrl);
         var preferDub = !string.Equals(cfg?.ConsumetPreferredAudio, "sub", StringComparison.OrdinalIgnoreCase);
         var defaultSubs = cfg?.ConsumetEnableSubtitlesByDefault == true;
@@ -866,13 +866,21 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
             item.RunTimeTicks = defaultRuntimeTicks;
         }
 
-        MediaSourceInfo MakeSource(string suffix, string name, string path, List<MediaStream> streams) => new()
+        var mkvRouteMatch = System.Text.RegularExpressions.Regex.Match(
+            strmUrl,
+            @"^(https?://[^/]+)/AnimeKai/Stream/consumet/([^/]+)/([^/?]+)\.mkv",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        string? BuildHlsUrl(string cat) => mkvRouteMatch.Success
+            ? $"{mkvRouteMatch.Groups[1].Value}/AnimeKai/ConsumetHls/{Uri.EscapeDataString(Uri.UnescapeDataString(mkvRouteMatch.Groups[2].Value))}/{Uri.EscapeDataString(Uri.UnescapeDataString(mkvRouteMatch.Groups[3].Value))}/master.m3u8?category={cat}"
+            : null;
+
+        MediaSourceInfo MakeSource(string suffix, string name, string path, List<MediaStream> streams, string? containerOverride = null) => new()
         {
             Id = $"{item.Id:N}_consumet_{suffix}",
             Name = name,
             Path = path,
             Protocol = MediaBrowser.Model.MediaInfo.MediaProtocol.Http,
-            Container = strmUrl.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) ? "mkv" : "hls",
+            Container = containerOverride ?? (path.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ? "hls" : (strmUrl.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) ? "mkv" : "hls")),
             Bitrate = 8000000,
             RunTimeTicks = defaultRuntimeTicks,
             IsRemote = true,
@@ -895,7 +903,12 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                 new() { Type = MediaStreamType.Audio, Index = 1, Codec = "aac", Language = "eng", Title = "English (Dub)", IsDefault = true }
             };
             dubStreams.AddRange(subStreams);
-            sources.Add(MakeSource("dub", "English (Dub)", strmUrl, dubStreams));
+            var dubHls = BuildHlsUrl("dub");
+            sources.Add(MakeSource("dub", "English (Dub)", dubHls ?? strmUrl, dubStreams));
+            if (dubHls != null)
+            {
+                sources.Add(MakeSource("dub_mkv", "English (Dub, MKV Remux Fallback)", strmUrl, dubStreams, "mkv"));
+            }
             RegisterNextEpisodeForPrefetch(item, strmUrl, cfg);
             return sources;
         }
@@ -935,7 +948,10 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                 ? mediaStreams.Concat(ytSubs).ToList()
                 : mediaStreams;
             var cleanSubUrl = System.Text.RegularExpressions.Regex.Replace(strmUrl, @"[?&]ytDub=[^&]+", string.Empty, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            var origSource = MakeSource("sub", origLangTitle, cleanSubUrl, baseMediaStreams);
+            var origCat = explicitDub ? "dub" : "sub";
+            var origHls = BuildHlsUrl(origCat);
+            var origSource = MakeSource("sub", origLangTitle, origHls ?? cleanSubUrl, baseMediaStreams);
+            var origMkvFallback = origHls != null ? MakeSource("sub_mkv", $"{origLangTitle} (MKV Remux Fallback)", cleanSubUrl, baseMediaStreams, "mkv") : null;
 
             MediaSourceInfo? ytMuxSource = null;
             MediaSourceInfo? ytStandaloneSource = null;
@@ -988,10 +1004,12 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
                 if (ytStandaloneSource != null) sources.Add(ytStandaloneSource);
                 if (ytMuxSource != null) sources.Add(ytMuxSource);
                 sources.Add(origSource);
+                if (origMkvFallback != null) sources.Add(origMkvFallback);
             }
             else
             {
                 sources.Add(origSource);
+                if (origMkvFallback != null) sources.Add(origMkvFallback);
                 if (ytMuxSource != null) sources.Add(ytMuxSource);
                 if (ytStandaloneSource != null) sources.Add(ytStandaloneSource);
             }
@@ -1000,14 +1018,21 @@ public class ConsumetStreamProvider : IAnimeStreamProvider
             return sources;
         }
 
-        var subSource = MakeSource("sub", "Japanese (Sub)", $"{strmUrl}{sep}category=sub", mediaStreams);
-        var dubSource = MakeSource("dub", "English (Dub)", $"{strmUrl}{sep}category=dub", new List<MediaStream>
+        var subHls = BuildHlsUrl("sub");
+        var dubHls2 = BuildHlsUrl("dub");
+        var subSource = MakeSource("sub", "Japanese (Sub)", subHls ?? $"{strmUrl}{sep}category=sub", mediaStreams);
+        var dubStreams2 = new List<MediaStream>
         {
             new() { Type = MediaStreamType.Video, Index = 0, Codec = "h264", Width = 1920, Height = 1080, IsDefault = true },
             new() { Type = MediaStreamType.Audio, Index = 1, Codec = "aac", Language = "eng", Title = "English (Dub)", IsDefault = true }
-        }.Concat(subStreams).ToList());
+        }.Concat(subStreams).ToList();
+        var dubSource = MakeSource("dub", "English (Dub)", dubHls2 ?? $"{strmUrl}{sep}category=dub", dubStreams2);
         sources.Add(preferDub ? dubSource : subSource);
         sources.Add(preferDub ? subSource : dubSource);
+        if (dubHls2 != null)
+        {
+            sources.Add(MakeSource("dub_mkv", "English (Dub, MKV Remux Fallback)", $"{strmUrl}{sep}category=dub", dubStreams2, "mkv"));
+        }
         RegisterNextEpisodeForPrefetch(item, strmUrl, cfg);
         return sources;
     }

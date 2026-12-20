@@ -72,6 +72,38 @@ internal static class MkvRemuxHelper
         return Path.Combine(cacheDir, $"{safeKey}.mkv");
     }
 
+    private static readonly ConcurrentDictionary<string, DateTime> DirectHostNegativeCache = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static bool IsDirectHostBlocked(string? host) =>
+        !string.IsNullOrWhiteSpace(host) &&
+        DirectHostNegativeCache.TryGetValue(host, out var until) &&
+        DateTime.UtcNow < until;
+
+    internal static void MarkDirectHostBlocked(string? host, TimeSpan? ttl = null)
+    {
+        if (!string.IsNullOrWhiteSpace(host))
+        {
+            DirectHostNegativeCache[host] = DateTime.UtcNow.Add(ttl ?? TimeSpan.FromMinutes(15));
+        }
+    }
+
+    internal static void ClearDirectHostNegativeCache() => DirectHostNegativeCache.Clear();
+
+    internal static string RewriteConsumetHlsPlaylist(string playlist, string consumetBaseUrl, string provider, string episodeId)
+    {
+        if (string.IsNullOrEmpty(playlist))
+        {
+            return playlist;
+        }
+
+        var normalizedBase = consumetBaseUrl.TrimEnd('/');
+        var proxyPrefix = $"/AnimeKai/ConsumetHls/{Uri.EscapeDataString(provider)}/{Uri.EscapeDataString(episodeId)}/";
+        var rewritten = playlist.Replace($"{normalizedBase}/anime/{provider}/stream/{episodeId}/", proxyPrefix, StringComparison.OrdinalIgnoreCase);
+        rewritten = rewritten.Replace($"http://127.0.0.1:3000/anime/{provider}/stream/{episodeId}/", proxyPrefix, StringComparison.OrdinalIgnoreCase);
+        rewritten = rewritten.Replace($"http://consumet-proxy:3000/anime/{provider}/stream/{episodeId}/", proxyPrefix, StringComparison.OrdinalIgnoreCase);
+        return rewritten;
+    }
+
     internal static async Task StreamConsumetLiveMkvAsync(
         string consumetBaseUrl,
         string provider,
@@ -88,7 +120,7 @@ internal static class MkvRemuxHelper
         var sourceCat = preferredCat;
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            var resolved = await ResolveFfmpegInputsAsync(consumetBaseUrl, provider, episodeId, sourceCat, cancellationToken, dynamicResolver).ConfigureAwait(false);
+            var resolved = await ResolveFfmpegInputsAsync(consumetBaseUrl, provider, episodeId, sourceCat, cancellationToken, dynamicResolver, logger).ConfigureAwait(false);
             if (resolved == null)
             {
                 return;
@@ -178,8 +210,11 @@ internal static class MkvRemuxHelper
             }
             catch (IOException)
             {
-                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { /* already exited */ }
                 return;
+            }
+            finally
+            {
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { /* already exited */ }
             }
         }
     }
@@ -277,7 +312,7 @@ internal static class MkvRemuxHelper
                 (string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers)? resolved;
                 try
                 {
-                    resolved = await ResolveFfmpegInputsAsync(consumetBaseUrl, provider, episodeId, cat, resolveCts.Token, dynamicResolver).ConfigureAwait(false);
+                    resolved = await ResolveFfmpegInputsAsync(consumetBaseUrl, provider, episodeId, cat, resolveCts.Token, dynamicResolver, logger).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
@@ -366,7 +401,8 @@ internal static class MkvRemuxHelper
         string episodeId,
         string category,
         CancellationToken cancellationToken,
-        ConsumetDynamicDirectResolver? dynamicResolver = null)
+        ConsumetDynamicDirectResolver? dynamicResolver = null,
+        ILogger? logger = null)
     {
         var cat = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
         var cacheKey = $"{provider}_{episodeId}_{cat}";
@@ -386,7 +422,7 @@ internal static class MkvRemuxHelper
 
             if (dynamicResolver is not null)
             {
-                var direct = await TryResolveDynamicDirectAsync(dynamicResolver, provider, episodeId, cat, cancellationToken).ConfigureAwait(false);
+                var direct = await TryResolveDynamicDirectAsync(dynamicResolver, provider, episodeId, cat, cancellationToken, logger).ConfigureAwait(false);
                 if (direct is not null)
                 {
                     InputCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), direct.Value.StreamUrl, direct.Value.AltAudioUrl, direct.Value.DurationSeconds, direct.Value.Subs, direct.Value.BestVideoIdx, direct.Value.AudioTracks, direct.Value.EffectiveCat, direct.Value.Headers);
@@ -542,7 +578,8 @@ internal static class MkvRemuxHelper
         string provider,
         string episodeId,
         string category,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ILogger? logger = null)
     {
         var direct = await dynamicResolver.TryResolveAsync(provider, episodeId, category, cancellationToken).ConfigureAwait(false);
         if (direct is null)
@@ -550,10 +587,19 @@ internal static class MkvRemuxHelper
             return null;
         }
 
-        using var http = CreateHttpClient(direct.Primary.Headers);
         var primaryUrl = direct.Primary.Url.ToString();
+        var primaryHost = direct.Primary.Url.Host;
+        if (IsDirectHostBlocked(primaryHost))
+        {
+            logger?.LogDebug("Skipping direct source {Source} host {Host} (negative-cached) for {Provider}/{Ep}", direct.SourceId, primaryHost, provider, episodeId);
+            return null;
+        }
+
+        using var http = CreateHttpClient(direct.Primary.Headers);
         if (!await MkvDualAudioHelper.ProbeHlsSegmentHealthyAsync(http, primaryUrl, cancellationToken).ConfigureAwait(false))
         {
+            MarkDirectHostBlocked(primaryHost);
+            logger?.LogWarning("Direct source {Source} host {Host} failed health probe for {Provider}/{Ep}; negative-caching host for 15m and falling back to Consumet.", direct.SourceId, primaryHost, provider, episodeId);
             return null;
         }
 
@@ -576,15 +622,17 @@ internal static class MkvRemuxHelper
     private static HttpClient CreateHttpClient(IReadOnlyDictionary<string, string>? headers)
     {
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
-        http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 StreamHub/1.2");
+        var hasCustomUa = headers is not null && headers.Keys.Any(k => string.Equals(k, "User-Agent", StringComparison.OrdinalIgnoreCase));
+        if (!hasCustomUa)
+        {
+            http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        }
+
         if (headers is not null)
         {
             foreach (var pair in headers)
             {
-                if (!string.Equals(pair.Key, "User-Agent", StringComparison.OrdinalIgnoreCase))
-                {
-                    http.DefaultRequestHeaders.TryAddWithoutValidation(pair.Key, pair.Value);
-                }
+                http.DefaultRequestHeaders.TryAddWithoutValidation(pair.Key, pair.Value);
             }
         }
 
