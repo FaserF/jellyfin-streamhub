@@ -49,4 +49,22 @@ public sealed class SafeHttpVpnTests
 
         Assert.False(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://zokoanime.video/api")));
     }
+
+    [Fact]
+    public void IsVpnRequiredForRequest_EnforcesFailClosedForFmhy_AndAllowsDirectMetadataAndIptv()
+    {
+        var config = new PluginConfiguration();
+        config.Streaming.RequireVpnForUncertainProviders = true;
+
+        Assert.True(SafeHttp.IsVpnRequiredForRequest(config, new Uri("https://vixsrc.to/movie/27205"), "vixsrc"));
+        Assert.True(SafeHttp.IsVpnRequiredForRequest(config, new Uri("https://api.allanime.day/api"), "allanime"));
+        Assert.True(SafeHttp.IsVpnRequiredForRequest(config, new Uri("https://www2.vavoo.to/live2/index"), "vavoo"));
+
+        Assert.False(SafeHttp.IsVpnRequiredForRequest(config, new Uri("https://api.themoviedb.org/3/movie/27205")));
+        Assert.False(SafeHttp.IsVpnRequiredForRequest(config, new Uri("https://iptv-org.github.io/iptv/countries/de.m3u"), "iptv-org-de"));
+        Assert.False(SafeHttp.IsVpnRequiredForRequest(config, new Uri("https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"), "free-tv"));
+
+        config.Streaming.RequireVpnForUncertainProviders = false;
+        Assert.False(SafeHttp.IsVpnRequiredForRequest(config, new Uri("https://vixsrc.to/movie/27205"), "vixsrc"));
+    }
 }

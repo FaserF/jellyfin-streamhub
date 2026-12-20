@@ -279,7 +279,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
 
         // Direct Streaming Channels (Anime, Movies & TV, Lossless Music, OpenSubsonic, Playlist Import)
         serviceCollection.AddHttpContextAccessor();
-        serviceCollection.AddSingleton<SafeHttp>();
+        serviceCollection.AddSingleton<SafeHttp>(provider => new SafeHttp(provider.GetService<VpnRoutingService>()));
         serviceCollection.AddSingleton<AniListCatalog>();
         serviceCollection.AddSingleton<TmdbCatalog>();
         serviceCollection.AddSingleton<CatalogWarmer>();
@@ -294,7 +294,12 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<IFilmSource, PunkflixSource>();
         serviceCollection.AddSingleton<IFilmSource, VidRiftSource>();
         serviceCollection.AddSingleton<IFilmSource>(provider => new RiveSource(provider.GetRequiredService<SafeHttp>()));
+        serviceCollection.AddSingleton<IFilmSource, VixSrcSource>();
+        serviceCollection.AddSingleton<IFilmSource, VidSrcEmbedSource>();
+        serviceCollection.AddSingleton<IFilmSource, VidLinkSource>();
         serviceCollection.AddSingleton<FilmSources>();
+        serviceCollection.AddSingleton<LiveTvPlaylistService>();
+        serviceCollection.AddSingleton<SeerrDirectScanService>();
         serviceCollection.AddSingleton<FilmVersions>();
         serviceCollection.AddSingleton<MusicMetadataStore>();
         serviceCollection.AddSingleton(provider => new MonochromeHealth(provider.GetService<Microsoft.Extensions.Logging.ILogger<MonochromeHealth>>()));
@@ -320,6 +325,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<IAnimeSource, HiAnimeSource>();
         serviceCollection.AddSingleton<IAnimeSource, AnimeGgSource>();
         serviceCollection.AddSingleton<IAnimeSource, AnimeHeavenSource>();
+        serviceCollection.AddSingleton<IAnimeSource, AniZoneSource>();
+        serviceCollection.AddSingleton<IAnimeSource, AllAnimeSource>();
         serviceCollection.AddSingleton<SourceRegistry>();
         serviceCollection.AddSingleton<ConsumetDynamicDirectResolver>();
         serviceCollection.AddSingleton<IAnimeStreamProvider, Providers.Anime.DirectAnimeStreamProvider>();

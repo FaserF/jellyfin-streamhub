@@ -50,6 +50,7 @@ public class StreamRequestService
     private readonly DexterSyncService? _dexterSyncService;
     private readonly AniListCatalog? _aniListCatalog;
     private readonly SourceRegistry? _sourceRegistry;
+    private readonly SeerrDirectScanService? _seerrDirectScan;
     private readonly ConcurrentDictionary<string, StreamRequestRecord> _requests = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -64,7 +65,8 @@ public class StreamRequestService
         MovieTvConsumetClient? movieTvClient = null,
         DexterSyncService? dexterSyncService = null,
         AniListCatalog? aniListCatalog = null,
-        SourceRegistry? sourceRegistry = null)
+        SourceRegistry? sourceRegistry = null,
+        SeerrDirectScanService? seerrDirectScan = null)
     {
         _syncService = syncService;
         _seerrBridge = seerrBridge;
@@ -75,6 +77,7 @@ public class StreamRequestService
         _dexterSyncService = dexterSyncService;
         _aniListCatalog = aniListCatalog;
         _sourceRegistry = sourceRegistry;
+        _seerrDirectScan = seerrDirectScan;
         LoadPersistedPendingRequests();
     }
 
@@ -190,6 +193,23 @@ public class StreamRequestService
 
             try
             {
+                if (_seerrDirectScan is not null && config.Streaming.SeerrEnabledProviders.Length > 0)
+                {
+                    var probeAnime = new Anime(0, rec.Title, [], null, string.Empty, null, null, false, []);
+                    var directHit = await _seerrDirectScan.ScanAnimeAsync(probeAnime, 1, config, cancellationToken).ConfigureAwait(false);
+                    if (directHit.Found)
+                    {
+                        _requests[rec.RequestId] = rec with
+                        {
+                            Status = "Available",
+                            Message = directHit.Message,
+                            EpisodesSynced = 1
+                        };
+                        fulfilled++;
+                        continue;
+                    }
+                }
+
                 var slugs = await ResolveConsumetFranchiseSlugsAsync(rec.Title, config, cancellationToken).ConfigureAwait(false);
                 if (slugs.Count == 0)
                 {

@@ -15,17 +15,12 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
     private readonly VideoHealth health = health ?? new VideoHealth();
     public VideoHealth Health => health;
     private static int Revision => StreamingRuntime.Config.CacheRevision;
-    public static readonly string[] Order = ["zoko", "animegg", "animeheaven"];
+    public static readonly string[] Order = StreamingProviderCatalog.OrderFor(StreamingProviderKind.Anime);
     private readonly IAnimeSource[] ordered = providers.OrderBy(p => Array.IndexOf(Order, p.Id) is var i and >= 0 ? i : Order.Length).ToArray();
     private readonly IReadOnlyDictionary<string, IAnimeSource> sources = providers.ToDictionary(p => p.Id, StringComparer.Ordinal);
     public static bool IsEnabled(string id) => IsEnabled(id, StreamingRuntime.Config);
-    public static bool IsEnabled(string id, StreamingConfiguration? config) => config is { EnableStreamingChannels: true } && id switch
-    {
-        "zoko" => config.EnableHiAnime,
-        "animegg" => config.EnableAnimeGg,
-        "animeheaven" => config.EnableAnimeHeaven,
-        _ => false
-    };
+    public static bool IsEnabled(string id, StreamingConfiguration? config) =>
+        config is { EnableStreamingChannels: true } && config.IsProviderEnabled(id);
     public static bool AnyEnabled => Order.Any(IsEnabled);
     public static string CacheKey => string.Join('-', Order.Select(id => IsEnabled(id)));
 
@@ -103,8 +98,10 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
     }
     public string Name(string key) => Get(key, out _).Name;
 
-    public async Task<IReadOnlyList<SourceMatches>> SearchAsync(Anime anime, CancellationToken ct)
-        => await Task.WhenAll(ordered.Where(p => IsEnabled(p.Id)).Select(p => MatchCachedAsync(p, anime, ct)));
+    public async Task<IReadOnlyList<SourceMatches>> SearchAsync(Anime anime, CancellationToken ct, IReadOnlySet<string>? allowedProviderIds = null)
+        => await Task.WhenAll(ordered
+            .Where(p => allowedProviderIds is not null ? allowedProviderIds.Contains(p.Id) : IsEnabled(p.Id))
+            .Select(p => MatchCachedAsync(p, anime, ct)));
 
     // The chosen site first. When it cannot play the episode, the same episode from another site: only when the chosen
     // episode belongs to that site's one exact match for the title (known from the listing, or asked), it has a real

@@ -24,7 +24,7 @@ public static class TestLimit
 
 public sealed class VideoHealth(ILogger<VideoHealth>? logger = null)
 {
-    public static readonly string[] Sources = [.. SourceRegistry.Order, .. FilmSources.Order];
+    public static readonly string[] Sources = StreamingProviderCatalog.All.Select(d => d.Id).ToArray();
     private static readonly TimeSpan Slow = TimeSpan.FromSeconds(60);
     private readonly ConcurrentDictionary<string, CatalogBreaker> breakers = new();
     private readonly ConcurrentDictionary<string, double> speeds = new();
@@ -37,20 +37,7 @@ public sealed class VideoHealth(ILogger<VideoHealth>? logger = null)
             Logger = logger
         });
 
-    public static string Label(string source) => source switch
-    {
-        "zoko" => "HiAnime",
-        "animegg" => "AnimeGG",
-        "animeheaven" => "AnimeHeaven",
-        "flix" => "FlixHQ",
-        "vidly" => "Vidly",
-        "astra" => "Astra",
-        "vidbolt" => "VidBolt",
-        "punkflix" => "Punkflix",
-        "vidrift" => "VidRift",
-        "rive" => "Rive",
-        _ => source
-    };
+    public static string Label(string source) => StreamingProviderCatalog.Label(source);
 
     public bool Usable(string source) => Breaker(source).Usable(DateTime.UtcNow);
 
@@ -121,7 +108,7 @@ public sealed record VideoCheck(string? Problem, bool Outage)
     public static readonly VideoCheck Works = new(null, false);
 }
 
-public sealed class VideoChecks(IEnumerable<IAnimeSource> anime, TmdbCatalog tmdb, FlixSource flix, IEnumerable<IFilmSource> films)
+public sealed class VideoChecks(IEnumerable<IAnimeSource> anime, TmdbCatalog tmdb, FlixSource flix, IEnumerable<IFilmSource> films, LiveTvPlaylistService? liveTv = null)
 {
     private static readonly Anime Frieren = new(154587, "Sousou no Frieren", ["Frieren: Beyond Journey's End", "Frieren"], 2023, "", null, 24, false, [], MalId: 52991, AvailableEpisodes: 28);
     private static readonly Film Inception = new(27205, FilmKind.Movie, "Inception", 2010, "", null, 148, false);
@@ -149,6 +136,14 @@ public sealed class VideoChecks(IEnumerable<IAnimeSource> anime, TmdbCatalog tmd
 
                 case var film when films.FirstOrDefault(f => f.Id == film) is { } fallback:
                     return (await fallback.ResolveAsync(Inception, null, null, limit.Token)).Count > 0 ? VideoCheck.Works : new("no video was found", false);
+
+                case var live when StreamingProviderCatalog.Get(live)?.Kind == StreamingProviderKind.LiveTv:
+                    if (liveTv is null)
+                    {
+                        return new("live tv service unavailable", false);
+                    }
+
+                    return await liveTv.ProbeSourceAsync(live, StreamingRuntime.Config, limit.Token);
 
                 default:
                     if (anime.FirstOrDefault(a => a.Id == source) is not { } site)
@@ -231,7 +226,17 @@ public sealed class VideoProbe(VideoHealth health, VideoChecks checks, ILogger<V
     }
 }
 
-public sealed record VideoSourceLine(string Name, HealthLine Health, double? TypicalSeconds);
+public sealed record VideoSourceLine(
+    string Id,
+    string Name,
+    string Kind,
+    string Description,
+    bool RequiresVpn,
+    bool SupportsSeerrScan,
+    bool Enabled,
+    bool SeerrEnabled,
+    HealthLine Health,
+    double? TypicalSeconds);
 
 [ApiController]
 [Authorize(Policy = Policies.RequiresElevation)]
@@ -241,9 +246,23 @@ public sealed class VideoSourcesController(VideoHealth health, VideoChecks check
     public static readonly string[] Sources = [.. VideoHealth.Sources, "tmdb"];
 
     [HttpGet]
-    public ActionResult<Dictionary<string, VideoSourceLine>> Get() => Ok(VideoHealth.Sources.ToDictionary(
-        source => source,
-        source => new VideoSourceLine(VideoHealth.Label(source), HealthLine.From(health.Breaker(source).Status(DateTime.UtcNow)), health.Typical(source))));
+    public ActionResult<Dictionary<string, VideoSourceLine>> Get()
+    {
+        var cfg = StreamingRuntime.Config;
+        return Ok(StreamingProviderCatalog.All.ToDictionary(
+            d => d.Id,
+            d => new VideoSourceLine(
+                d.Id,
+                d.DisplayName,
+                d.Kind.ToString(),
+                d.Description,
+                d.RequiresVpn,
+                d.SupportsSeerrScan,
+                cfg.IsProviderEnabled(d.Id),
+                cfg.IsSeerrProviderEnabled(d.Id),
+                HealthLine.From(health.Breaker(d.Id).Status(DateTime.UtcNow)),
+                health.Typical(d.Id))));
+    }
 
     [HttpPost("Test")]
     public async Task<ActionResult<SourceTest>> Test([FromQuery] string source, CancellationToken ct)

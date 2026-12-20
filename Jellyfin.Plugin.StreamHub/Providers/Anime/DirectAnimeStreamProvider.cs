@@ -16,13 +16,13 @@ public sealed class DirectAnimeStreamProvider(
 {
     public string ProviderId => "direct-anime";
 
-    public string DisplayName => "Direct Anime Sources (HiAnime / AnimeGG / AnimeHeaven)";
+    public string DisplayName => "Direct Anime Sources (HiAnime / AnimeGG / AnimeHeaven / AniZone / AllAnime)";
 
     public ProviderCategory Category => ProviderCategory.AnimeKai;
 
     public bool IsEnabled(PluginConfiguration config) =>
         config.Streaming.EnableStreamingChannels
-        && (config.Streaming.EnableHiAnime || config.Streaming.EnableAnimeGg || config.Streaming.EnableAnimeHeaven);
+        && SourceRegistry.Order.Any(id => SourceRegistry.IsEnabled(id, config.Streaming));
 
     public Task<ProviderSyncResult> SyncEpisodesAsync(SyncContext context, IProgress<double>? progress, CancellationToken cancellationToken)
     {

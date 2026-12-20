@@ -23,10 +23,13 @@ public sealed class StreamingConfiguration
     public bool EnableStreamingChannels { get; set; }
     public string[] AllowedUserIds { get; set; } = [];
 
-    // Direct Anime Sources (off by default)
-    public bool EnableHiAnime { get; set; }
-    public bool EnableAnimeGg { get; set; }
-    public bool EnableAnimeHeaven { get; set; }
+    // Direct Anime Sources (off by default; synced with EnabledProviders when mutated)
+    private bool _enableHiAnime;
+    public bool EnableHiAnime { get => _enableHiAnime; set { _enableHiAnime = value; SyncLegacyToggle("zoko", value); } }
+    private bool _enableAnimeGg;
+    public bool EnableAnimeGg { get => _enableAnimeGg; set { _enableAnimeGg = value; SyncLegacyToggle("animegg", value); } }
+    private bool _enableAnimeHeaven;
+    public bool EnableAnimeHeaven { get => _enableAnimeHeaven; set { _enableAnimeHeaven = value; SyncLegacyToggle("animeheaven", value); } }
     public bool AnimeProviderFallback { get; set; } = true;
     public bool PrepareNextEpisode { get; set; } = true;
     public bool HideAdultContent { get; set; } = true;
@@ -86,6 +89,89 @@ public sealed class StreamingConfiguration
     public bool SubsonicPreferLossless { get; set; } = true;
     public SubsonicPassword[] SubsonicPasswords { get; set; } = [];
     public int CacheRevision { get; set; }
+
+    // Centralized provider selection & unified VPN / Seerr / Live TV settings
+    public string[] EnabledProviders { get; set; } = [];
+    public string[] SeerrEnabledProviders { get; set; } = [];
+    public bool ProvidersMigrated { get; set; }
+    public bool RequireVpnForUncertainProviders { get; set; } = true;
+    public bool PreferHighestQualityOnSeerrScan { get; set; } = true;
+    public bool DeduplicateStreamsAcrossProviders { get; set; } = true;
+    public string LiveTvCountries { get; set; } = "DE,AT,CH";
+    public string LiveTvVavooProxyUrl { get; set; } = string.Empty;
+    public string LiveTvExportPath { get; set; } = string.Empty;
+
+    public bool IsProviderEnabled(string id)
+    {
+        StreamingConfigurationMigrator.EnsureMigrated(this);
+        return EnabledProviders.Contains(id, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public bool IsSeerrProviderEnabled(string id)
+    {
+        StreamingConfigurationMigrator.EnsureMigrated(this);
+        return SeerrEnabledProviders.Contains(id, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private void SyncLegacyToggle(string id, bool enabled)
+    {
+        if (!ProvidersMigrated)
+        {
+            return;
+        }
+
+        var set = new HashSet<string>(EnabledProviders ?? [], StringComparer.OrdinalIgnoreCase);
+        if (enabled)
+        {
+            set.Add(id);
+        }
+        else
+        {
+            set.Remove(id);
+        }
+
+        EnabledProviders = set.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+}
+
+/// <summary>
+/// Performs automatic, idempotent one-time migration from legacy per-provider booleans
+/// to the unified <see cref="StreamingConfiguration.EnabledProviders"/> list.
+/// </summary>
+public static class StreamingConfigurationMigrator
+{
+    public static void EnsureMigrated(StreamingConfiguration config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        if (config.ProvidersMigrated)
+        {
+            return;
+        }
+
+        var enabled = new HashSet<string>(config.EnabledProviders ?? [], StringComparer.OrdinalIgnoreCase);
+        var seerrEnabled = new HashSet<string>(config.SeerrEnabledProviders ?? [], StringComparer.OrdinalIgnoreCase);
+
+        foreach (var descriptor in StreamingProviderCatalog.All)
+        {
+            if (descriptor.LegacyEnabledSelector?.Invoke(config) == true)
+            {
+                enabled.Add(descriptor.Id);
+                if (descriptor.SupportsSeerrScan)
+                {
+                    seerrEnabled.Add(descriptor.Id);
+                }
+            }
+        }
+
+        if (!config.DexterRequireVpn)
+        {
+            config.RequireVpnForUncertainProviders = false;
+        }
+
+        config.EnabledProviders = enabled.OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToArray();
+        config.SeerrEnabledProviders = seerrEnabled.OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToArray();
+        config.ProvidersMigrated = true;
+    }
 }
 
 /// <summary>

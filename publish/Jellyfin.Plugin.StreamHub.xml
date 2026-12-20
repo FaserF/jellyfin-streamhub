@@ -781,6 +781,16 @@
             Pre-seeded with verified playlists from @AnimationDubVerseEnglish.
             </summary>
         </member>
+        <member name="P:Jellyfin.Plugin.StreamHub.Configuration.PluginConfiguration.SeerrBackoffMinutes">
+            <summary>
+            Gets or sets the backoff window (minutes) when Seerr cannot be reached.
+            </summary>
+        </member>
+        <member name="P:Jellyfin.Plugin.StreamHub.Configuration.PluginConfiguration.DirectHostNegativeCacheMinutes">
+            <summary>
+            Gets or sets the negative-cache duration (minutes) for direct hosts failing health probes.
+            </summary>
+        </member>
         <member name="M:Jellyfin.Plugin.StreamHub.Configuration.PluginConfiguration.Clone">
             <summary>
             Clones this configuration.
@@ -1312,6 +1322,18 @@
             <summary>
             Remuxes a Consumet HLS stream + all proxied VTT subtitles into a cached, seekable Matroska (.mkv) file
             with full HTTP Range support and proper audio/subtitle language metadata.
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Controllers.AnimeController.ProxyConsumetHls(System.String,System.String,System.String,System.Threading.CancellationToken)">
+            <summary>
+            Proxies Consumet HLS playlists, segments, and VTT subtitles directly through Jellyfin with zero ffmpeg CPU
+            so clients get instant playback start, native VOD seeking, and dual-audio HLS support.
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Controllers.AnimeController.ProxyDirectHlsAsset(System.String,System.String,System.String,System.Threading.CancellationToken)">
+            <summary>
+            Proxies allowlisted direct anime HLS playlists and segments through the configured VPN proxy
+            to bypass origin Cloudflare 403 and datacenter 429 limits with zero ffmpeg CPU.
             </summary>
         </member>
         <member name="M:Jellyfin.Plugin.StreamHub.Controllers.AnimeController.ProxyConsumetSubtitle(System.String,System.Threading.CancellationToken)">
@@ -3852,6 +3874,31 @@
             and the current entry's episode count, cached for TitleLifetime.
             </summary>
         </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.AnimeSourceHelpers">
+            <summary>
+            Shared helpers for direct Anime streaming sources (title normalization, HTTPS stream validation, and deduplication).
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.AniZoneSource">
+            <summary>
+            AniZone direct HTML/HLS anime source (FMHY Anime Streaming).
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.AniZoneSource.#ctor(Jellyfin.Plugin.StreamHub.Features.Streaming.SafeHttp)">
+            <summary>
+            AniZone direct HTML/HLS anime source (FMHY Anime Streaming).
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.AllAnimeSource">
+            <summary>
+            AllAnime / AllManga GraphQL anime source (FMHY Anime Streaming; VPN required due to CF edge filtering).
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.AllAnimeSource.#ctor(Jellyfin.Plugin.StreamHub.Features.Streaming.SafeHttp)">
+            <summary>
+            AllAnime / AllManga GraphQL anime source (FMHY Anime Streaming; VPN required due to CF edge filtering).
+            </summary>
+        </member>
         <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.Configuration.StreamingLibraryLink">
             <summary>
             Library link entry placing a StreamHub entry at the top of an existing Jellyfin library.
@@ -3862,6 +3909,12 @@
             Configuration for StreamHub direct streaming channels (Anime, Movies &amp; TV, Lossless Music),
             OpenSubsonic API, playlist import, and catalog caching.
             All external providers default to false until explicitly enabled by an administrator.
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.Configuration.StreamingConfigurationMigrator">
+            <summary>
+            Performs automatic, idempotent one-time migration from legacy per-provider booleans
+            to the unified <see cref="P:Jellyfin.Plugin.StreamHub.Features.Streaming.Configuration.StreamingConfiguration.EnabledProviders"/> list.
             </summary>
         </member>
         <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.Configuration.StreamingRuntime">
@@ -3887,6 +3940,70 @@
         <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.DexterSource.#ctor(Jellyfin.Plugin.StreamHub.Features.Streaming.SafeHttp)">
             <summary>
             Resolves Movies and TV episodes from dexter.pw JSON download endpoints and a.111477.xyz HTTPS directory indexes.
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.VixSrcSource">
+            <summary>
+            VixSrc / StreamingUnity TMDB-keyed HLS provider (FMHY Dedicated-Server).
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.VixSrcSource.#ctor(Jellyfin.Plugin.StreamHub.Features.Streaming.SafeHttp)">
+            <summary>
+            VixSrc / StreamingUnity TMDB-keyed HLS provider (FMHY Dedicated-Server).
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.VidSrcEmbedSource">
+            <summary>
+            VidSrc embed-to-HLS resolver (FMHY Streaming APIs).
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.VidSrcEmbedSource.#ctor(Jellyfin.Plugin.StreamHub.Features.Streaming.SafeHttp)">
+            <summary>
+            VidSrc embed-to-HLS resolver (FMHY Streaming APIs).
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.VidLinkSource">
+            <summary>
+            VidLink Pro TMDB-keyed HLS provider (FMHY Streaming APIs).
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.VidLinkSource.#ctor(Jellyfin.Plugin.StreamHub.Features.Streaming.SafeHttp)">
+            <summary>
+            VidLink Pro TMDB-keyed HLS provider (FMHY Streaming APIs).
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.TmdbFilmSourceBase">
+            <summary>
+            Shared base class for TMDB-keyed direct film/TV streaming providers.
+            Centralizes catalog identity, HLS playlist verification, subtitle fallback, and ResolvedVideo construction.
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.TmdbFilmSourceBase.#ctor(Jellyfin.Plugin.StreamHub.Features.Streaming.SafeHttp)">
+            <summary>
+            Shared base class for TMDB-keyed direct film/TV streaming providers.
+            Centralizes catalog identity, HLS playlist verification, subtitle fallback, and ResolvedVideo construction.
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.LiveTvController">
+            <summary>
+            Exposes merged FMHY Live TV / IPTV M3U8 playlists and admin source diagnostics.
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.LiveTvController.#ctor(Jellyfin.Plugin.StreamHub.Features.Streaming.LiveTvPlaylistService)">
+            <summary>
+            Exposes merged FMHY Live TV / IPTV M3U8 playlists and admin source diagnostics.
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.LiveTvPlaylistService">
+            <summary>
+            Fetches, caches, filters, deduplicates, and merges FMHY Live TV / IPTV M3U8 playlists
+            and Vavoo JSON channel lists through StreamHub's unified SafeHttp &amp; VPN layer.
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.LiveTvPlaylistService.#ctor(Jellyfin.Plugin.StreamHub.Features.Streaming.SafeHttp,Microsoft.Extensions.Logging.ILogger{Jellyfin.Plugin.StreamHub.Features.Streaming.LiveTvPlaylistService})">
+            <summary>
+            Fetches, caches, filters, deduplicates, and merges FMHY Live TV / IPTV M3U8 playlists
+            and Vavoo JSON channel lists through StreamHub's unified SafeHttp &amp; VPN layer.
             </summary>
         </member>
         <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.CatalogBreaker">
@@ -3917,6 +4034,59 @@
         <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.InFlight`1.#ctor(System.TimeSpan)">
             <summary>
             Coalesces concurrent requests for the same key so only one upstream load runs at a time.
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.StreamingParsingHelpers">
+            <summary>
+            Shared HTTP, JSON, HLS playlist, and TMDB URL helpers used across all direct Film and Anime providers.
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.StreamingProviderKind">
+            <summary>
+            Category of a direct StreamHub streaming provider.
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.StreamingProviderDescriptor">
+            <summary>
+            Single source-of-truth descriptor for a StreamHub provider across routing, VPN policy,
+            Seerr scanning, health checks, and the configuration UI.
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.StreamingProviderDescriptor.#ctor(System.String,System.String,Jellyfin.Plugin.StreamHub.Features.Streaming.StreamingProviderKind,System.Int32,System.Boolean,System.String[],System.String,System.Boolean,System.Func{Jellyfin.Plugin.StreamHub.Features.Streaming.Configuration.StreamingConfiguration,System.Boolean})">
+            <summary>
+            Single source-of-truth descriptor for a StreamHub provider across routing, VPN policy,
+            Seerr scanning, health checks, and the configuration UI.
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.StreamingProviderCatalog">
+            <summary>
+            Centralized immutable catalog of all direct Film, Anime, and Live TV providers.
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.UnifiedStreamDeduplicator">
+            <summary>
+            Centralizes stream deduplication and consistent quality ranking across all Film and Anime providers.
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.UnifiedStreamDeduplicator.CanonicalStreamKey(System.Uri)">
+            <summary>
+            Computes a stable canonical key for a stream URL by stripping volatile signing query parameters.
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.UnifiedStreamDeduplicator.DeduplicateVideos(System.Collections.Generic.IEnumerable{Jellyfin.Plugin.StreamHub.Features.Streaming.ResolvedVideo})">
+            <summary>
+            Removes duplicate resolved videos (same canonical URL) while keeping the richest entry first.
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.UnifiedStreamDeduplicator.DeduplicateAndRank(System.Collections.Generic.IEnumerable{Jellyfin.Plugin.StreamHub.Features.Streaming.FilmVersion},System.Nullable{System.Int32},System.Boolean,System.Boolean)">
+            <summary>
+            Deduplicates and ranks film versions consistently across all providers.
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.Streaming.UnifiedStreamDeduplicator.IsQualityUpgradeOrMatch(System.Int32,System.Int32)">
+            <summary>
+            Returns true when a remote stream height is strictly better than or equal to the local resolution,
+            helping Seerr scans skip lower-quality duplicates.
             </summary>
         </member>
         <member name="T:Jellyfin.Plugin.StreamHub.Features.Streaming.SafeHttp">
@@ -9483,6 +9653,12 @@
             Cross-root canonical series resolution and duplicate folder consolidation.
             </summary>
         </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Services.CanonicalTvRootHelper.GetLocalHygieneTvRoots(Jellyfin.Plugin.StreamHub.Configuration.PluginConfiguration)">
+            <summary>
+            Returns only local/StreamHub TV roots suitable for fast recursive hygiene scans
+            (excludes huge external Emby profile mirrors that cause multi-hour FUSE walks).
+            </summary>
+        </member>
         <member name="T:Jellyfin.Plugin.StreamHub.Services.ConsumetDynamicDirectResolver">
             <summary>
             Request-time resolution behind Consumet playback URLs. It maps the Consumet provider and
@@ -9981,6 +10157,28 @@
             Triggers throttled Seerr library/availability sync jobs after StreamHub adds or prunes media.
             </summary>
         </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Services.SeerrDirectScanResult">
+            <summary>
+            Result of scanning a Seerr request across all enabled direct StreamHub Film or Anime providers.
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Services.SeerrDirectScanResult.#ctor(System.Boolean,System.String,System.String,System.Uri,System.Int32,System.Nullable{System.Boolean},System.Boolean,System.String)">
+            <summary>
+            Result of scanning a Seerr request across all enabled direct StreamHub Film or Anime providers.
+            </summary>
+        </member>
+        <member name="T:Jellyfin.Plugin.StreamHub.Services.SeerrDirectScanService">
+            <summary>
+            Scans Seerr movie, TV episode, and anime requests against all providers enabled in
+            <see cref="P:Jellyfin.Plugin.StreamHub.Features.Streaming.Configuration.StreamingConfiguration.SeerrEnabledProviders"/> with unified deduplication and quality comparison.
+            </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Services.SeerrDirectScanService.#ctor(Jellyfin.Plugin.StreamHub.Features.Streaming.FilmSources,Jellyfin.Plugin.StreamHub.Features.Streaming.SourceRegistry,Microsoft.Extensions.Logging.ILogger{Jellyfin.Plugin.StreamHub.Services.SeerrDirectScanService})">
+            <summary>
+            Scans Seerr movie, TV episode, and anime requests against all providers enabled in
+            <see cref="P:Jellyfin.Plugin.StreamHub.Features.Streaming.Configuration.StreamingConfiguration.SeerrEnabledProviders"/> with unified deduplication and quality comparison.
+            </summary>
+        </member>
         <member name="T:Jellyfin.Plugin.StreamHub.Services.SeerrRequestGuard">
             <summary>
             Protects media with active or completed Seerr requests from automated hygiene deletion,
@@ -10015,7 +10213,7 @@
             subscribes &amp; syncs .strm/.nfo entries and notifies Seerr on fulfillment.
             </summary>
         </member>
-        <member name="M:Jellyfin.Plugin.StreamHub.Services.StreamRequestService.#ctor(Jellyfin.Plugin.StreamHub.Services.IAnimeSyncService,Jellyfin.Plugin.StreamHub.Services.SeerrBridgeService,Microsoft.Extensions.Logging.ILogger{Jellyfin.Plugin.StreamHub.Services.StreamRequestService},System.Net.Http.IHttpClientFactory,MediathekView.Api.External.IMediathekViewApiClient,Jellyfin.Plugin.StreamHub.Providers.Movies.MovieTvConsumetClient,Jellyfin.Plugin.StreamHub.Services.Dexter.DexterSyncService,Jellyfin.Plugin.StreamHub.Features.Streaming.AniListCatalog,Jellyfin.Plugin.StreamHub.Features.Streaming.SourceRegistry)">
+        <member name="M:Jellyfin.Plugin.StreamHub.Services.StreamRequestService.#ctor(Jellyfin.Plugin.StreamHub.Services.IAnimeSyncService,Jellyfin.Plugin.StreamHub.Services.SeerrBridgeService,Microsoft.Extensions.Logging.ILogger{Jellyfin.Plugin.StreamHub.Services.StreamRequestService},System.Net.Http.IHttpClientFactory,MediathekView.Api.External.IMediathekViewApiClient,Jellyfin.Plugin.StreamHub.Providers.Movies.MovieTvConsumetClient,Jellyfin.Plugin.StreamHub.Services.Dexter.DexterSyncService,Jellyfin.Plugin.StreamHub.Features.Streaming.AniListCatalog,Jellyfin.Plugin.StreamHub.Features.Streaming.SourceRegistry,Jellyfin.Plugin.StreamHub.Services.SeerrDirectScanService)">
             <summary>
             Initializes a new instance of the <see cref="T:Jellyfin.Plugin.StreamHub.Services.StreamRequestService"/> class.
             </summary>

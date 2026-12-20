@@ -696,30 +696,34 @@
                         </div>
                         <div class="checkboxContainer"><label><input id="chkEnableOnlineSearch" type="checkbox" is="emby-checkbox" /><span>Include Streamable Online Titles in Jellyfin Search</span></label></div>
 
-                        <h3 class="sectionTitle" style="margin-top: 16px;">Direct Anime Sources (AniList)</h3>
-                        <div class="checkboxContainer"><label><input id="chkEnableHiAnime" type="checkbox" is="emby-checkbox" /><span>HiAnime (MAL ID, Soft Subs)</span></label></div>
-                        <div class="checkboxContainer"><label><input id="chkEnableAnimeGg" type="checkbox" is="emby-checkbox" /><span>AnimeGG</span></label></div>
-                        <div class="checkboxContainer"><label><input id="chkEnableAnimeHeaven" type="checkbox" is="emby-checkbox" /><span>AnimeHeaven</span></label></div>
+                        <h3 class="sectionTitle" style="margin-top: 16px;">Unified Streaming &amp; Seerr Providers (Catalog)</h3>
+                        <p class="fieldDescription">Enable/disable streaming and Seerr scan independently per provider. All uncertain providers enforce VPN automatically when the fail-closed toggle below is active.</p>
+                        <div class="checkboxContainer"><label><input id="chkRequireVpnForUncertainProviders" type="checkbox" is="emby-checkbox" /><span>Require VPN Exit for All Uncertain Providers (Fail-Closed)</span></label></div>
+                        <div class="checkboxContainer"><label><input id="chkPreferHighestQualityOnSeerrScan" type="checkbox" is="emby-checkbox" /><span>Prefer Highest Quality on Seerr Scans</span></label></div>
+                        <div class="checkboxContainer"><label><input id="chkDeduplicateStreamsAcrossProviders" type="checkbox" is="emby-checkbox" /><span>Deduplicate Identical Streams Across Providers</span></label></div>
+                        <div id="dynamicProvidersContainer" style="margin: 12px 0;">
+                            <div class="fieldDescription">Loading provider catalog...</div>
+                        </div>
+
+                        <h3 class="sectionTitle" style="margin-top: 16px;">Live TV / IPTV (FMHY M3U8 Merger)</h3>
+                        <div class="inputContainer"><label class="inputLabel" for="txtLiveTvCountries">Allowed Countries (comma-separated, e.g. DE,AT,CH or ALL)</label><input id="txtLiveTvCountries" type="text" is="emby-input" placeholder="DE,AT,CH" /></div>
+                        <div class="inputContainer"><label class="inputLabel" for="txtLiveTvVavooProxyUrl">Optional Vavoo Proxy URL (e.g. http://vavoo-proxy:8888)</label><input id="txtLiveTvVavooProxyUrl" type="text" is="emby-input" placeholder="http://vavoo-proxy:8888" /></div>
+                        <div class="inputContainer"><label class="inputLabel" for="txtLiveTvExportPath">Optional Export M3U Path (atomic write on refresh)</label><input id="txtLiveTvExportPath" type="text" is="emby-input" placeholder="/data/livetv/streamhub-fmhy.m3u" /></div>
+                        <div class="inputContainer"><label class="inputLabel" for="txtLiveTvPlaylistUrl">Merged Playlist Endpoint (Jellyfin Live TV M3U Tuner URL)</label><input id="txtLiveTvPlaylistUrl" type="text" is="emby-input" readonly="readonly" /></div>
+
+                        <h3 class="sectionTitle" style="margin-top: 16px;">Direct Anime Options (AniList)</h3>
                         <div class="checkboxContainer"><label><input id="chkAnimeProviderFallback" type="checkbox" is="emby-checkbox" /><span>Auto-Fallback Across Enabled Anime Sources</span></label></div>
                         <div class="checkboxContainer"><label><input id="chkPrepareNextEpisode" type="checkbox" is="emby-checkbox" /><span>Prepare Next Episode While Playing</span></label></div>
                         <div class="checkboxContainer"><label><input id="chkHideAdultContent" type="checkbox" is="emby-checkbox" /><span>Hide Adult Content (18+)</span></label></div>
                         <div class="checkboxContainer"><label><input id="chkHideEcchiContent" type="checkbox" is="emby-checkbox" /><span>Hide Ecchi Content</span></label></div>
 
-                        <h3 class="sectionTitle" style="margin-top: 16px;">Direct Movies &amp; TV Sources (TMDB)</h3>
+                        <h3 class="sectionTitle" style="margin-top: 16px;">Direct Movies &amp; TV Options (TMDB)</h3>
                         <div class="checkboxContainer"><label><input id="chkEnableFilmChannel" type="checkbox" is="emby-checkbox" /><span>Enable Movies &amp; TV Direct Channel</span></label></div>
                         <div class="inputContainer">
                             <label class="inputLabel inputLabelUnfocused" for="txtTmdbApiKey">TMDB API Key or Read Access Token</label>
                             <input id="txtTmdbApiKey" type="password" is="emby-input" />
                         </div>
-                        <div class="checkboxContainer"><label><input id="chkEnableFlixHq" type="checkbox" is="emby-checkbox" /><span>FlixHQ</span></label></div>
-                        <div class="checkboxContainer"><label><input id="chkEnableAstra" type="checkbox" is="emby-checkbox" /><span>Astra</span></label></div>
-                        <div class="checkboxContainer"><label><input id="chkEnableVidRift" type="checkbox" is="emby-checkbox" /><span>VidRift (up to 4K)</span></label></div>
-                        <div class="checkboxContainer"><label><input id="chkEnableVidly" type="checkbox" is="emby-checkbox" /><span>Vidly</span></label></div>
-                        <div class="checkboxContainer"><label><input id="chkEnableVidBolt" type="checkbox" is="emby-checkbox" /><span>VidBolt</span></label></div>
-                        <div class="checkboxContainer"><label><input id="chkEnableRive" type="checkbox" is="emby-checkbox" /><span>Rive</span></label></div>
-                        <div class="checkboxContainer"><label><input id="chkEnablePunkflix" type="checkbox" is="emby-checkbox" /><span>Punkflix</span></label></div>
-                        <div class="checkboxContainer"><label><input id="chkEnableDexter" type="checkbox" is="emby-checkbox" /><span>Dexter (dexter.pw · 1080p/4K HTTPS)</span></label></div>
-                        <div class="checkboxContainer"><label><input id="chkDexterRequireVpn" type="checkbox" is="emby-checkbox" /><span>Require VPN Exit for Dexter (Fail-Closed)</span></label></div>
+                        <div class="checkboxContainer"><label><input id="chkDexterRequireVpn" type="checkbox" is="emby-checkbox" /><span>Legacy Dexter VPN Flag (synced with global Fail-Closed setting)</span></label></div>
                         <div class="checkboxContainer"><label><input id="chkEnableDexterLibrarySync" type="checkbox" is="emby-checkbox" /><span>Enable Dedicated Dexter Library Sync (Subscriptions, Seerr &amp; Recommendations)</span></label></div>
                         <div class="inputContainer"><label class="inputLabel" for="txtDexterLibraryName">Dexter Library Name</label><input id="txtDexterLibraryName" type="text" is="emby-input" placeholder="Dexter" /></div>
                         <div class="inputContainer"><label class="inputLabel" for="txtDexterStoragePath">Dexter Library Path</label><input id="txtDexterStoragePath" type="text" is="emby-input" placeholder="/data/streams/dexter" /></div>
@@ -1315,24 +1319,21 @@
                     page.querySelector("#txtStreamingAllowedUserIds").value = (st.AllowedUserIds || []).join(", ");
                     page.querySelector("#selectStreamingNavMode").value = st.StreamingNavigationMode || "Channels";
                     page.querySelector("#chkEnableOnlineSearch").checked = st.EnableOnlineSearch !== false;
-                    page.querySelector("#chkEnableHiAnime").checked = st.EnableHiAnime === true;
-                    page.querySelector("#chkEnableAnimeGg").checked = st.EnableAnimeGg === true;
-                    page.querySelector("#chkEnableAnimeHeaven").checked = st.EnableAnimeHeaven === true;
+                    page.querySelector("#chkRequireVpnForUncertainProviders").checked = st.RequireVpnForUncertainProviders !== false;
+                    page.querySelector("#chkPreferHighestQualityOnSeerrScan").checked = st.PreferHighestQualityOnSeerrScan !== false;
+                    page.querySelector("#chkDeduplicateStreamsAcrossProviders").checked = st.DeduplicateStreamsAcrossProviders !== false;
+                    page.querySelector("#txtLiveTvCountries").value = st.LiveTvCountries || "DE,AT,CH";
+                    page.querySelector("#txtLiveTvVavooProxyUrl").value = st.LiveTvVavooProxyUrl || "";
+                    page.querySelector("#txtLiveTvExportPath").value = st.LiveTvExportPath || "";
+                    page.querySelector("#txtLiveTvPlaylistUrl").value = ApiClient.getUrl("StreamHub/LiveTv/playlist.m3u");
                     page.querySelector("#chkAnimeProviderFallback").checked = st.AnimeProviderFallback !== false;
                     page.querySelector("#chkPrepareNextEpisode").checked = st.PrepareNextEpisode !== false;
                     page.querySelector("#chkHideAdultContent").checked = st.HideAdultContent !== false;
                     page.querySelector("#chkHideEcchiContent").checked = st.HideEcchiContent !== false;
                     page.querySelector("#chkEnableFilmChannel").checked = st.EnableFilmChannel === true;
                     page.querySelector("#txtTmdbApiKey").value = st.TmdbApiKey || "";
-                    page.querySelector("#chkEnableFlixHq").checked = st.EnableFlixHq === true;
-                    page.querySelector("#chkEnableAstra").checked = st.EnableAstra === true;
-                    page.querySelector("#chkEnableVidRift").checked = st.EnableVidRift === true;
-                    page.querySelector("#chkEnableVidly").checked = st.EnableVidly === true;
-                    page.querySelector("#chkEnableVidBolt").checked = st.EnableVidBolt === true;
-                    page.querySelector("#chkEnableRive").checked = st.EnableRive === true;
-                    page.querySelector("#chkEnablePunkflix").checked = st.EnablePunkflix === true;
-                    page.querySelector("#chkEnableDexter").checked = st.EnableDexter === true;
                     page.querySelector("#chkDexterRequireVpn").checked = st.DexterRequireVpn !== false;
+                    renderDynamicProviders(page, st.EnabledProviders || [], st.SeerrEnabledProviders || []);
                     page.querySelector("#chkEnableDexterLibrarySync").checked = st.EnableDexterLibrarySync === true;
                     page.querySelector("#txtDexterLibraryName").value = st.DexterLibraryName || "Dexter";
                     page.querySelector("#txtDexterStoragePath").value = st.DexterStoragePath || "/data/streams/dexter";
@@ -1712,23 +1713,25 @@
                         config.Streaming.AllowedUserIds = page.querySelector("#txtStreamingAllowedUserIds").value.split(",").map(function(x) { return x.trim(); }).filter(Boolean);
                         config.Streaming.StreamingNavigationMode = page.querySelector("#selectStreamingNavMode").value || "Channels";
                         config.Streaming.EnableOnlineSearch = page.querySelector("#chkEnableOnlineSearch").checked;
-                        config.Streaming.EnableHiAnime = page.querySelector("#chkEnableHiAnime").checked;
-                        config.Streaming.EnableAnimeGg = page.querySelector("#chkEnableAnimeGg").checked;
-                        config.Streaming.EnableAnimeHeaven = page.querySelector("#chkEnableAnimeHeaven").checked;
+                        config.Streaming.RequireVpnForUncertainProviders = page.querySelector("#chkRequireVpnForUncertainProviders").checked;
+                        config.Streaming.PreferHighestQualityOnSeerrScan = page.querySelector("#chkPreferHighestQualityOnSeerrScan").checked;
+                        config.Streaming.DeduplicateStreamsAcrossProviders = page.querySelector("#chkDeduplicateStreamsAcrossProviders").checked;
+                        config.Streaming.LiveTvCountries = page.querySelector("#txtLiveTvCountries").value.trim() || "DE,AT,CH";
+                        config.Streaming.LiveTvVavooProxyUrl = page.querySelector("#txtLiveTvVavooProxyUrl").value.trim();
+                        config.Streaming.LiveTvExportPath = page.querySelector("#txtLiveTvExportPath").value.trim();
+                        var enabledProviders = [];
+                        var seerrProviders = [];
+                        page.querySelectorAll(".chkDynProviderStream").forEach(function(cb) { if (cb.checked) enabledProviders.push(cb.getAttribute("data-id")); });
+                        page.querySelectorAll(".chkDynProviderSeerr").forEach(function(cb) { if (cb.checked) seerrProviders.push(cb.getAttribute("data-id")); });
+                        config.Streaming.EnabledProviders = enabledProviders;
+                        config.Streaming.SeerrEnabledProviders = seerrProviders;
+                        config.Streaming.ProvidersMigrated = true;
                         config.Streaming.AnimeProviderFallback = page.querySelector("#chkAnimeProviderFallback").checked;
                         config.Streaming.PrepareNextEpisode = page.querySelector("#chkPrepareNextEpisode").checked;
                         config.Streaming.HideAdultContent = page.querySelector("#chkHideAdultContent").checked;
                         config.Streaming.HideEcchiContent = page.querySelector("#chkHideEcchiContent").checked;
                         config.Streaming.EnableFilmChannel = page.querySelector("#chkEnableFilmChannel").checked;
                         config.Streaming.TmdbApiKey = page.querySelector("#txtTmdbApiKey").value.trim();
-                        config.Streaming.EnableFlixHq = page.querySelector("#chkEnableFlixHq").checked;
-                        config.Streaming.EnableAstra = page.querySelector("#chkEnableAstra").checked;
-                        config.Streaming.EnableVidRift = page.querySelector("#chkEnableVidRift").checked;
-                        config.Streaming.EnableVidly = page.querySelector("#chkEnableVidly").checked;
-                        config.Streaming.EnableVidBolt = page.querySelector("#chkEnableVidBolt").checked;
-                        config.Streaming.EnableRive = page.querySelector("#chkEnableRive").checked;
-                        config.Streaming.EnablePunkflix = page.querySelector("#chkEnablePunkflix").checked;
-                        config.Streaming.EnableDexter = page.querySelector("#chkEnableDexter").checked;
                         config.Streaming.DexterRequireVpn = page.querySelector("#chkDexterRequireVpn").checked;
                         config.Streaming.EnableDexterLibrarySync = page.querySelector("#chkEnableDexterLibrarySync").checked;
                         config.Streaming.DexterLibraryName = page.querySelector("#txtDexterLibraryName").value.trim() || "Dexter";
@@ -2263,6 +2266,60 @@
                     });
                 });
             });
+
+            function renderDynamicProviders(page, enabledIds, seerrIds) {
+                var container = page.querySelector("#dynamicProvidersContainer");
+                if (!container) return;
+                var enabledSet = {};
+                var seerrSet = {};
+                (enabledIds || []).forEach(function (id) { enabledSet[String(id).toLowerCase()] = true; });
+                (seerrIds || []).forEach(function (id) { seerrSet[String(id).toLowerCase()] = true; });
+                ApiClient.ajax({ type: "GET", url: ApiClient.getUrl("StreamHub/VideoSources"), dataType: "json" }).then(function (data) {
+                    var groups = { Film: [], Anime: [], LiveTv: [] };
+                    Object.keys(data || {}).forEach(function (k) {
+                        var item = data[k];
+                        if (!item || !item.Kind) return;
+                        if (!groups[item.Kind]) groups[item.Kind] = [];
+                        groups[item.Kind].push(item);
+                    });
+                    var labels = { Film: "Movies & TV (TMDB)", Anime: "Anime (AniList)", LiveTv: "Live TV / IPTV Playlists" };
+                    var html = "";
+                    ["Film", "Anime", "LiveTv"].forEach(function (kind) {
+                        var list = groups[kind] || [];
+                        if (!list.length) return;
+                        html += '<div style="margin:10px 0 6px;font-weight:600;">' + labels[kind] + '</div>';
+                        html += '<table style="width:100%;border-collapse:collapse;font-size:0.9em;"><thead><tr style="text-align:left;opacity:0.75;"><th>Provider</th><th>VPN</th><th>Stream</th><th>Seerr Scan</th><th>Test</th></tr></thead><tbody>';
+                        list.forEach(function (p) {
+                            var id = p.Id;
+                            var isOn = enabledSet[id.toLowerCase()] || p.Enabled === true;
+                            var isSeerrOn = seerrSet[id.toLowerCase()] || p.SeerrEnabled === true;
+                            var vpnBadge = p.RequiresVpn ? '<span style="color:#f59e0b;">VPN Required</span>' : '<span style="color:#10b981;">Direct</span>';
+                            var seerrCell = p.SupportsSeerrScan ? '<input type="checkbox" class="chkDynProviderSeerr" data-id="' + id + '"' + (isSeerrOn ? ' checked' : '') + ' />' : '—';
+                            html += '<tr style="border-top:1px solid rgba(255,255,255,0.08);">' +
+                                '<td style="padding:6px 4px;"><strong>' + p.Name + '</strong><div style="opacity:0.7;font-size:0.85em;">' + (p.Description || '') + '</div></td>' +
+                                '<td>' + vpnBadge + '</td>' +
+                                '<td><input type="checkbox" class="chkDynProviderStream" data-id="' + id + '"' + (isOn ? ' checked' : '') + ' /></td>' +
+                                '<td>' + seerrCell + '</td>' +
+                                '<td><button type="button" is="emby-button" class="raised btnTestDynProvider" data-id="' + id + '" style="padding:4px 10px;">Test</button> <span class="dynTestOut" data-id="' + id + '" style="font-size:0.85em;"></span></td>' +
+                                '</tr>';
+                        });
+                        html += '</tbody></table>';
+                    });
+                    container.innerHTML = html || '<div class="fieldDescription">No providers found in catalog.</div>';
+                    container.querySelectorAll(".btnTestDynProvider").forEach(function (btn) {
+                        btn.addEventListener("click", function () {
+                            var id = btn.getAttribute("data-id");
+                            var out = container.querySelector('.dynTestOut[data-id="' + id + '"]');
+                            if (out) out.innerText = "Testing...";
+                            ApiClient.ajax({ type: "POST", url: ApiClient.getUrl("StreamHub/VideoSources/Test?source=" + encodeURIComponent(id)), dataType: "json" })
+                                .then(function (r) { if (out) out.innerText = r && r.Problem ? ("FAIL: " + r.Problem) : ("OK (" + (r && r.Seconds ? r.Seconds.toFixed(1) : "?") + "s)"); })
+                                .catch(function () { if (out) out.innerText = "Error"; });
+                        });
+                    });
+                }).catch(function () {
+                    container.innerHTML = '<div class="fieldDescription">Failed to load provider catalog.</div>';
+                });
+            }
         </script>
     </div>
 </body>

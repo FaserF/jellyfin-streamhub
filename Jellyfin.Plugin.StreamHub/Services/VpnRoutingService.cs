@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
+using Jellyfin.Plugin.StreamHub.Features.Streaming;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.StreamHub.Services;
@@ -18,13 +19,18 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 /// </summary>
 public class VpnRoutingService
 {
-    private static readonly HashSet<string> UncertainProviders = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> UncertainProviders = BuildUncertainProviders();
+
+    private static HashSet<string> BuildUncertainProviders()
     {
-        "consumet", "hianime", "gogoanime", "zoro", "animepahe", "animekai",
-        "zoko", "animegg", "animeheaven", "vixsrc", "vidsrc", "monochrome",
-        "movietv", "flixhq", "sflix", "himovies", "goku", "dramacool",
-        "narutokai", "bleachkai", "rezero", "dexter", "dexter.pw", "a.111477.xyz"
-    };
+        var set = new HashSet<string>(StreamingProviderCatalog.AllUncertainIds, StringComparer.OrdinalIgnoreCase)
+        {
+            "consumet", "hianime", "gogoanime", "zoro", "animepahe", "animekai",
+            "movietv", "flixhq", "sflix", "himovies", "goku", "dramacool",
+            "narutokai", "bleachkai", "rezero", "dexter.pw", "a.111477.xyz", "monochrome"
+        };
+        return set;
+    }
 
     private static readonly HashSet<string> SafeMetadataHosts = new(StringComparer.OrdinalIgnoreCase)
     {

@@ -20,6 +20,7 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
         : base(applicationPaths, xmlSerializer)
     {
         Instance = this;
+        Features.Streaming.Configuration.StreamingConfigurationMigrator.EnsureMigrated(Configuration.Streaming);
     }
 
     /// <summary>
@@ -53,6 +54,11 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
     /// <inheritdoc />
     public override void UpdateConfiguration(BasePluginConfiguration configuration)
     {
+        if (configuration is PluginConfiguration migratingCfg)
+        {
+            Features.Streaming.Configuration.StreamingConfigurationMigrator.EnsureMigrated(migratingCfg.Streaming);
+        }
+
         base.UpdateConfiguration(configuration);
         RaiseConfigurationSaved();
 

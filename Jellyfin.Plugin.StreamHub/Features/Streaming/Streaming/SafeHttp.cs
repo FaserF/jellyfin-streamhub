@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Jellyfin.Plugin.StreamHub.Configuration;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Features.Streaming;
 
@@ -12,6 +13,7 @@ public sealed class SafeHttp : IDisposable
 {
     public const string UserAgent = "Mozilla/5.0 StreamHub/1.2";
     private readonly HttpClient client;
+    private readonly VpnRoutingService? vpnRouting;
     private readonly object proxyLock = new();
     private HttpClient? proxyClient;
     private string? activeProxyUrl;
@@ -31,6 +33,8 @@ public sealed class SafeHttp : IDisposable
         "e-cdns-images.dzcdn.net",
         "cdn-images.dzcdn.net",
         "api.spotify.com",
+        "iptv-org.github.io",
+        "raw.githubusercontent.com",
         "127.0.0.1",
         "localhost"
     };
@@ -38,8 +42,9 @@ public sealed class SafeHttp : IDisposable
     private sealed record Interfaces(DateTime At, IPAddress[] Addresses);
     private static Interfaces own = new(DateTime.MinValue, []);
 
-    public SafeHttp()
+    public SafeHttp(VpnRoutingService? vpnRouting = null)
     {
+        this.vpnRouting = vpnRouting;
         var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -148,11 +153,12 @@ public sealed class SafeHttp : IDisposable
                 && local.GetAddressBytes().AsSpan(0, 8).SequenceEqual(bytes.AsSpan(0, 8))));
     }
 
-    public static bool IsKnownSite(string host) => host is "www.animegg.org" or "animegg.org" or "graphql.anilist.co" or "animeheaven.me"
-        or "zokoanime.video" or "api.themoviedb.org" or "flixhqz.net" or "flixhq.ws" or "dexter.pw" or "111477.xyz" or MusicLyrics.Host
-        or MusicRadio.MusicBrainzHost or MusicRadio.ListenBrainzHost or MusicRadio.LastFmHost or Deezer.Host or Deezer.ImageHost
-        || host == MusicCatalog.ApiHost
-        || host.EndsWith(".111477.xyz", StringComparison.Ordinal);
+    public static bool IsKnownSite(string host) =>
+        StreamingProviderCatalog.IsKnownHost(host)
+        || host is "graphql.anilist.co" or "api.themoviedb.org" or MusicLyrics.Host
+            or MusicRadio.MusicBrainzHost or MusicRadio.ListenBrainzHost or MusicRadio.LastFmHost
+            or Deezer.Host or Deezer.ImageHost or "iptv-org.github.io" or "raw.githubusercontent.com"
+        || host == MusicCatalog.ApiHost;
 
     private static string Host(Uri uri)
     {
@@ -230,7 +236,24 @@ public sealed class SafeHttp : IDisposable
         return !DirectMetadataHosts.Contains(host);
     }
 
-    private HttpClient SelectClient(Uri uri)
+    internal static bool IsVpnRequiredForRequest(PluginConfiguration? config, Uri uri, string? providerId = null)
+    {
+        var host = Host(uri);
+        if (DirectMetadataHosts.Contains(host))
+        {
+            return false;
+        }
+
+        var requiresVpn = StreamingProviderCatalog.RequiresVpn(providerId, host);
+        if (!requiresVpn)
+        {
+            return false;
+        }
+
+        return config?.Streaming.RequireVpnForUncertainProviders != false;
+    }
+
+    internal async Task<HttpClient> SelectClientAsync(Uri uri, string? providerId, CancellationToken ct)
     {
         var config = Plugin.Instance?.Configuration;
         var host = Host(uri);
@@ -238,22 +261,26 @@ public sealed class SafeHttp : IDisposable
             || host.EndsWith(".dexter.pw", StringComparison.OrdinalIgnoreCase)
             || string.Equals(host, "111477.xyz", StringComparison.OrdinalIgnoreCase)
             || host.EndsWith(".111477.xyz", StringComparison.OrdinalIgnoreCase);
-        if (isDexterHost)
-        {
-            if (uri.Scheme != Uri.UriSchemeHttps)
-            {
-                throw new ProviderException("Dexter sources require HTTPS.");
-            }
 
-            if (config?.Streaming.DexterRequireVpn != false && !ShouldUseVpnProxy(config, uri))
-            {
-                throw new ProviderException("Dexter requires an active VPN proxy (EnableVpn and VpnProxyUrl).");
-            }
+        if (isDexterHost && uri.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new ProviderException("Dexter sources require HTTPS.");
         }
 
-        if (!ShouldUseVpnProxy(config, uri) || config is null)
+        var useProxy = ShouldUseVpnProxy(config, uri);
+        if (IsVpnRequiredForRequest(config, uri, providerId) && !useProxy)
+        {
+            throw new ProviderException($"Provider '{providerId ?? host}' requires an active VPN proxy (EnableVpn and VpnProxyUrl).");
+        }
+
+        if (!useProxy || config is null)
         {
             return client;
+        }
+
+        if (vpnRouting is not null && string.Equals(config.VpnMode, "KomodoOnDemand", StringComparison.OrdinalIgnoreCase))
+        {
+            await vpnRouting.EnsureStartedAsync(config, ct).ConfigureAwait(false);
         }
 
         var rawProxy = config.VpnProxyUrl.Trim();
@@ -347,7 +374,7 @@ public sealed class SafeHttp : IDisposable
                 request.Headers.Range = System.Net.Http.Headers.RangeHeaderValue.Parse(range);
             }
 
-            var response = await SelectClient(uri).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            var response = await (await SelectClientAsync(uri, providerId: null, ct).ConfigureAwait(false)).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
             {
                 var next = new Uri(uri, location);

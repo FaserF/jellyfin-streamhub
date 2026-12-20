@@ -5,9 +5,12 @@ const tls = require('tls');
 const { URL } = require('url');
 
 const UNCERTAIN_PROVIDERS = new Set([
-    'hianime', 'gogoanime', 'zoro', 'animepahe', 'animekai',
-    'narutokai', 'bleachkai',
-    'flixhq', 'sflix', 'himovies', 'goku', 'dramacool'
+    'hianime', 'gogoanime', 'zoro', 'animepahe', 'animekai', 'zoko', 'animegg', 'animeheaven',
+    'anizone', 'allanime',
+    'narutokai', 'bleachkai', 'rezero',
+    'flixhq', 'flix', 'sflix', 'himovies', 'goku', 'dramacool',
+    'dexter', 'astra', 'vidrift', 'vidly', 'vidbolt', 'rive', 'punkflix',
+    'vixsrc', 'vidsrc', 'vidlink', 'vavoo'
 ]);
 
 class HttpProxyHttpsAgent extends https.Agent {
