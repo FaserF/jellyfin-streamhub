@@ -168,24 +168,24 @@ public class CanonicalRootAndHygieneTests : IDisposable
     }
 
     [Fact]
-    public void CanonicalizeReleaseEpisodeFileNames_RenamesRawReleaseAndWritesMinimalNfo()
+    public void CanonicalizeReleaseEpisodeFileNames_RenamesRawReleaseStrmAndWritesMinimalNfo()
     {
         var tvRoot = Path.Combine(_tempRoot, "tv-canonical-rename");
         var seasonDir = Path.Combine(tvRoot, "Reincarnated as a Sword (2022)", "Season 02");
         Directory.CreateDirectory(seasonDir);
         var rawBase = "Reincarnated.as.a.Sword.S02E08.The.Island.Kingdoms.Got.Problems.1080p.HIDIVE.WEB-DL.DUAL.AAC2.0.H.264.ESub-ToonsHub";
-        var rawMkv = Path.Combine(seasonDir, rawBase + ".mkv");
+        var rawStrm = Path.Combine(seasonDir, rawBase + ".strm");
         var rawThumb = Path.Combine(seasonDir, rawBase + "-thumb.jpg");
-        File.WriteAllText(rawMkv, "mkv");
+        File.WriteAllText(rawStrm, "https://example/stream");
         File.WriteAllText(rawThumb, "jpg");
 
         var renamed = ConsumetLibraryHygieneHelper.CanonicalizeReleaseEpisodeFileNames(new[] { tvRoot }, NullLogger.Instance);
 
         Assert.Equal(1, renamed);
-        Assert.False(File.Exists(rawMkv));
+        Assert.False(File.Exists(rawStrm));
         var expectedBase = "Reincarnated as a Sword (2022) - S02E08 - The Island Kingdoms Got Problems";
-        var expectedMkv = Path.Combine(seasonDir, expectedBase + ".mkv");
-        Assert.True(File.Exists(expectedMkv));
+        var expectedStrm = Path.Combine(seasonDir, expectedBase + ".strm");
+        Assert.True(File.Exists(expectedStrm));
         Assert.True(File.Exists(Path.Combine(seasonDir, expectedBase + "-thumb.jpg")));
         var nfoText = File.ReadAllText(Path.Combine(seasonDir, expectedBase + ".nfo"));
         Assert.Contains("<title>The Island Kingdoms Got Problems</title>", nfoText);
@@ -194,13 +194,13 @@ public class CanonicalRootAndHygieneTests : IDisposable
     }
 
     [Fact]
-    public void CanonicalizeReleaseEpisodeFileNames_WritesNfoForCanonicalFileMissingSidecar()
+    public void CanonicalizeReleaseEpisodeFileNames_WritesNfoForCanonicalStrmMissingSidecar()
     {
         var tvRoot = Path.Combine(_tempRoot, "tv-canonical-nfo");
         var seasonDir = Path.Combine(tvRoot, "Reincarnated as a Sword (2022)", "Season 02");
         Directory.CreateDirectory(seasonDir);
         var baseName = "Reincarnated as a Sword (2022) - S02E12 - 024 - The Last Supper of Curry [WEBDL-1080p][AAC 2.0][JA][x264 8bit]-Erai-raws";
-        File.WriteAllText(Path.Combine(seasonDir, baseName + ".mkv"), "mkv");
+        File.WriteAllText(Path.Combine(seasonDir, baseName + ".strm"), "https://example/stream");
 
         var renamed = ConsumetLibraryHygieneHelper.CanonicalizeReleaseEpisodeFileNames(new[] { tvRoot }, NullLogger.Instance);
 
