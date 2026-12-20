@@ -663,6 +663,11 @@ public class AnimeController : ControllerBase
                         {
                             var refHdr = direct.Primary.Headers.TryGetValue("Referer", out var rv) ? rv : "https://zokoanime.video/";
                             var dRewritten = MkvRemuxHelper.RewriteDirectHlsPlaylist(dBody, direct.Primary.Url.ToString(), refHdr);
+                            if (await HasConsumetSubtitleAsync(consumetBase, provider, episodeId, cancellationToken).ConfigureAwait(false))
+                            {
+                                dRewritten = MkvRemuxHelper.InjectEnglishSubtitle(dRewritten, provider, episodeId);
+                            }
+
                             _masterPlaylistCache[masterCacheKey] = (DateTime.UtcNow.AddSeconds(120), dRewritten);
                             Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
                             return Content(dRewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);

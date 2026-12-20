@@ -277,26 +277,40 @@ internal static class MkvRemuxHelper
 
         if (hasEnglishSubtitle && !rewritten.Contains("TYPE=SUBTITLES", StringComparison.OrdinalIgnoreCase))
         {
-            var insertAt = lineList.FindIndex(l => l.TrimStart().StartsWith("#EXT-X-VERSION", StringComparison.OrdinalIgnoreCase));
-            if (insertAt < 0)
-            {
-                insertAt = lineList.FindIndex(l => l.TrimStart().StartsWith("#EXTM3U", StringComparison.OrdinalIgnoreCase));
-            }
+            return InjectEnglishSubtitle(string.Join('\n', lineList), provider, episodeId);
+        }
 
-            if (insertAt >= 0)
+        return string.Join('\n', lineList);
+    }
+
+    internal static string InjectEnglishSubtitle(string playlist, string provider, string episodeId)
+    {
+        if (string.IsNullOrEmpty(playlist) || playlist.Contains("TYPE=SUBTITLES", StringComparison.OrdinalIgnoreCase))
+        {
+            return playlist;
+        }
+
+        var proxyPrefix = $"/AnimeKai/ConsumetHls/{Uri.EscapeDataString(provider)}/{Uri.EscapeDataString(episodeId)}/";
+        var lineList = playlist.Split('\n').ToList();
+        var insertAt = lineList.FindIndex(l => l.TrimStart().StartsWith("#EXT-X-VERSION", StringComparison.OrdinalIgnoreCase));
+        if (insertAt < 0)
+        {
+            insertAt = lineList.FindIndex(l => l.TrimStart().StartsWith("#EXTM3U", StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (insertAt >= 0)
+        {
+            var subTag = $"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"en\",URI=\"{proxyPrefix}sub_0.vtt?category=sub\"";
+            lineList.Insert(insertAt + 1, subTag);
+            for (var i = insertAt + 2; i < lineList.Count; i++)
             {
-                var subTag = $"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"en\",URI=\"{proxyPrefix}sub_0.vtt?category=sub\"";
-                lineList.Insert(insertAt + 1, subTag);
-                for (var i = insertAt + 2; i < lineList.Count; i++)
+                var hasCr = lineList[i].EndsWith('\r');
+                var clean = hasCr ? lineList[i][..^1] : lineList[i];
+                if (clean.TrimStart().StartsWith("#EXT-X-STREAM-INF:", StringComparison.OrdinalIgnoreCase) &&
+                    !clean.Contains("SUBTITLES=", StringComparison.OrdinalIgnoreCase))
                 {
-                    var hasCr = lineList[i].EndsWith('\r');
-                    var clean = hasCr ? lineList[i][..^1] : lineList[i];
-                    if (clean.TrimStart().StartsWith("#EXT-X-STREAM-INF:", StringComparison.OrdinalIgnoreCase) &&
-                        !clean.Contains("SUBTITLES=", StringComparison.OrdinalIgnoreCase))
-                    {
-                        clean += ",SUBTITLES=\"subs\"";
-                        lineList[i] = hasCr ? clean + "\r" : clean;
-                    }
+                    clean += ",SUBTITLES=\"subs\"";
+                    lineList[i] = hasCr ? clean + "\r" : clean;
                 }
             }
         }

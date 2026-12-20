@@ -166,4 +166,18 @@ public class ConsumetDynamicDirectResolverTests
         rewritten.Should().Contain("SUBTITLES=\"subs\"");
         rewritten.Should().NotContain("http://consumet-proxy:3000/");
     }
+
+    [Fact]
+    public void InjectEnglishSubtitle_ShouldAddSubtitleMediaAndAttributeToDirectProxyPlaylist()
+    {
+        var raw = "#EXTM3U\n"
+            + "#EXT-X-VERSION:4\n"
+            + "#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720\n"
+            + "/AnimeKai/DirectProxy/playlist.m3u8?u=https%3A%2F%2Fhls.dramahot.top%2F720.m3u8&ref=https%3A%2F%2Fzokoanime.video%2F\n";
+
+        var updated = MkvRemuxHelper.InjectEnglishSubtitle(raw, "hianime", "8129");
+
+        updated.Should().Contain("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"en\",URI=\"/AnimeKai/ConsumetHls/hianime/8129/sub_0.vtt?category=sub\"");
+        updated.Should().Contain("#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720,SUBTITLES=\"subs\"");
+    }
 }
