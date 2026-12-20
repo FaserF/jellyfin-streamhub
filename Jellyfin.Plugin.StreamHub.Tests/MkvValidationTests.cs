@@ -324,8 +324,8 @@ public class MkvValidationTests
             """;
 
         var output = MkvRemuxHelper.RewriteDirectHlsPlaylist(input, "https://hls.dramahot.top/p/abc/master.m3u8?v=1", "https://zokoanime.video/");
-        Assert.Contains("/AnimeKai/DirectProxy?u=https%3A%2F%2Fhls.dramahot.top%2Fp%2Fabc%2Finit.mp4&ref=https%3A%2F%2Fzokoanime.video%2F", output);
-        Assert.Contains("/AnimeKai/DirectProxy?u=https%3A%2F%2Fhls.dramahot.top%2Fp%2Fabc%2F360%2Findex.m3u8&ref=https%3A%2F%2Fzokoanime.video%2F", output);
-        Assert.Contains("/AnimeKai/DirectProxy?u=https%3A%2F%2Fhls1.drama1.cfd%2Fs%2Fabc%2F1080%2Fseg_00000.ts.jpg&ref=https%3A%2F%2Fzokoanime.video%2F", output);
+        Assert.Contains("/AnimeKai/DirectProxy/segment.ts?u=https%3A%2F%2Fhls.dramahot.top%2Fp%2Fabc%2Finit.mp4&ref=https%3A%2F%2Fzokoanime.video%2F", output);
+        Assert.Contains("/AnimeKai/DirectProxy/playlist.m3u8?u=https%3A%2F%2Fhls.dramahot.top%2Fp%2Fabc%2F360%2Findex.m3u8&ref=https%3A%2F%2Fzokoanime.video%2F", output);
+        Assert.Contains("/AnimeKai/DirectProxy/segment.ts?u=https%3A%2F%2Fhls1.drama1.cfd%2Fs%2Fabc%2F1080%2Fseg_00000.ts.jpg&ref=https%3A%2F%2Fzokoanime.video%2F", output);
     }
 }

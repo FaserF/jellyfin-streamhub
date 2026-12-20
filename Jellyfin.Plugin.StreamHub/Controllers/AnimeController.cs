@@ -701,10 +701,13 @@ public class AnimeController : ControllerBase
     /// </summary>
     [HttpGet("DirectProxy")]
     [HttpHead("DirectProxy")]
+    [HttpGet("DirectProxy/{extName}")]
+    [HttpHead("DirectProxy/{extName}")]
     [AllowAnonymous]
     public async Task<IActionResult> ProxyDirectHlsAsset(
         [FromQuery] string u,
         [FromQuery(Name = "ref")] string? referer = null,
+        string? extName = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(u) || !Uri.TryCreate(u, UriKind.Absolute, out var uri) ||

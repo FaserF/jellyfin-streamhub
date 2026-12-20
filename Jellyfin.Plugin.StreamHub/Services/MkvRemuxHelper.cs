@@ -150,7 +150,9 @@ internal static class MkvRemuxHelper
                     m =>
                     {
                         var abs = Uri.TryCreate(baseUri, m.Groups[1].Value, out var u) ? u.ToString() : m.Groups[1].Value;
-                        return $"URI=\"/AnimeKai/DirectProxy?u={Uri.EscapeDataString(abs)}&ref={encRef}\"";
+                        var isList = abs.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
+                        var name = isList ? "playlist.m3u8" : "segment.ts";
+                        return $"URI=\"/AnimeKai/DirectProxy/{name}?u={Uri.EscapeDataString(abs)}&ref={encRef}\"";
                     },
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                 lines[i] = hasCr ? updated + "\r" : updated;
@@ -158,7 +160,8 @@ internal static class MkvRemuxHelper
             }
 
             var targetAbs = Uri.TryCreate(baseUri, trimmed, out var resolved) ? resolved.ToString() : trimmed;
-            var proxied = $"/AnimeKai/DirectProxy?u={Uri.EscapeDataString(targetAbs)}&ref={encRef}";
+            var segName = targetAbs.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ? "playlist.m3u8" : "segment.ts";
+            var proxied = $"/AnimeKai/DirectProxy/{segName}?u={Uri.EscapeDataString(targetAbs)}&ref={encRef}";
             lines[i] = hasCr ? proxied + "\r" : proxied;
         }
 
@@ -871,6 +874,8 @@ internal static class MkvRemuxHelper
         psi.ArgumentList.Add(isPipe ? "1500000" : "5000000");
         psi.ArgumentList.Add("-probesize");
         psi.ArgumentList.Add(isPipe ? "1500000" : "5000000");
+        psi.ArgumentList.Add("-allowed_extensions");
+        psi.ArgumentList.Add("ALL");
         AddHttpHeaders(psi, headers);
         foreach (var opt in new[] { "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "429,500,502,503,504", "-reconnect_delay_max", "2", "-rw_timeout", "15000000", "-i", streamUrl })
         {
