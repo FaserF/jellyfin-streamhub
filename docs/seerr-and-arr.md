@@ -1,4 +1,4 @@
-# Seerr & `*Arr` Integration Guide
+## Seerr & `*Arr` Integration Guide
 
 `Jellyfin.Plugin.StreamHub` integrates natively with **Seerr (Jellyseerr / Overseerr)**, **Prowlarr**, **Sonarr**, and **Radarr**, allowing users to discover and request anime (and non-anime Movies/TV) with instant `.strm` fulfillment.
 
