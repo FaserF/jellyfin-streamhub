@@ -542,7 +542,7 @@ public sealed class DirectStreamController(
             label,
             logger,
             cancellationToken,
-            onLiveStarted: () => _ = DirectMkvCacheHelper.StartOrJoinBackgroundRemux(cacheKey, BuildDiskArgs, logger)).ConfigureAwait(false);
+            onLiveStarted: null).ConfigureAwait(false);
 
         return new EmptyResult();
     }

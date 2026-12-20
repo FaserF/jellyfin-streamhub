@@ -192,6 +192,22 @@ internal static class MkvRemuxHelper
         CancellationToken cancellationToken) =>
         EnsureConsumetMkvAsync(consumetBaseUrl, provider, episodeId, "sub", logger, cancellationToken);
 
+    private static readonly ConcurrentDictionary<string, DateTime> ConsumetNegativeCache = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static bool IsInConsumetNegativeCache(string provider, string episodeId, string category)
+    {
+        var cat = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
+        return ConsumetNegativeCache.TryGetValue($"{provider}:{episodeId}:{cat}", out var until) && DateTime.UtcNow < until;
+    }
+
+    internal static void MarkConsumetFailure(string provider, string episodeId, string category)
+    {
+        var cat = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
+        ConsumetNegativeCache[$"{provider}:{episodeId}:{cat}"] = DateTime.UtcNow.AddMinutes(5);
+    }
+
+    internal static void ClearConsumetNegativeCache() => ConsumetNegativeCache.Clear();
+
     internal static async Task<string?> EnsureConsumetMkvAsync(
         string consumetBaseUrl,
         string provider,
@@ -201,10 +217,12 @@ internal static class MkvRemuxHelper
         CancellationToken cancellationToken,
         string? ytDubId = null,
         string? ytDubAudioUrl = null,
-        ConsumetDynamicDirectResolver? dynamicResolver = null)
+        ConsumetDynamicDirectResolver? dynamicResolver = null,
+        bool isPrefetch = false)
     {
         const string cacheDir = "/tmp/animekai-consumet-cache";
-        const int maxFiles = 8;
+        const int maxFiles = MkvDualAudioHelper.DefaultMaxCacheFiles;
+        const long maxBytes = MkvDualAudioHelper.DefaultMaxCacheBytes;
         Directory.CreateDirectory(cacheDir);
 
         var cat = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
@@ -223,8 +241,21 @@ internal static class MkvRemuxHelper
             try { File.Delete(cachePath); } catch (IOException) { /* busy */ }
         }
 
+        if (IsInConsumetNegativeCache(provider, episodeId, cat) && dynamicResolver is null)
+        {
+            logger.LogDebug("ConsumetNegativeCache hit for {Provider}/{Ep} ({Cat}); failing fast.", provider, episodeId, cat);
+            return null;
+        }
+
+        var globalGate = isPrefetch ? MkvDualAudioHelper.GlobalPrefetchGate : MkvDualAudioHelper.GlobalActiveRemuxGate;
+        if (!isPrefetch)
+        {
+            await globalGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         var gate = RemuxLocks.GetOrAdd($"c_{safeKey}", _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var partPath = $"{cachePath}.part";
         try
         {
             if (File.Exists(cachePath))
@@ -238,13 +269,27 @@ internal static class MkvRemuxHelper
                 try { File.Delete(cachePath); } catch (IOException) { /* busy */ }
             }
 
-            MkvDualAudioHelper.PruneCache(cacheDir, maxFiles);
-            var partPath = $"{cachePath}.part";
+            MkvDualAudioHelper.PruneCache(cacheDir, maxFiles, maxBytes);
             for (var attempt = 0; attempt < 2; attempt++)
             {
-                var resolved = await ResolveFfmpegInputsAsync(consumetBaseUrl, provider, episodeId, cat, cancellationToken, dynamicResolver).ConfigureAwait(false);
+                using var resolveCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                resolveCts.CancelAfter(TimeSpan.FromSeconds(15));
+                (string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers)? resolved;
+                try
+                {
+                    resolved = await ResolveFfmpegInputsAsync(consumetBaseUrl, provider, episodeId, cat, resolveCts.Token, dynamicResolver).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    logger.LogWarning("ResolveFfmpegInputs timed out after 15s for {Provider}/{Ep} ({Cat}, attempt {Attempt}).", provider, episodeId, cat, attempt + 1);
+                    if (attempt == 0) continue;
+                    MarkConsumetFailure(provider, episodeId, cat);
+                    return null;
+                }
+
                 if (resolved == null)
                 {
+                    MarkConsumetFailure(provider, episodeId, cat);
                     return null;
                 }
 
@@ -257,6 +302,7 @@ internal static class MkvRemuxHelper
                 using var proc = Process.Start(psi);
                 if (proc == null)
                 {
+                    MarkConsumetFailure(provider, episodeId, cat);
                     return null;
                 }
 
@@ -282,19 +328,35 @@ internal static class MkvRemuxHelper
                         continue;
                     }
 
+                    MarkConsumetFailure(provider, episodeId, cat);
                     return null;
                 }
 
+                ConsumetNegativeCache.TryRemove($"{provider}:{episodeId}:{cat}", out _);
                 File.Move(partPath, cachePath, overwrite: true);
                 MkvDualAudioHelper.Touch(cachePath);
                 return cachePath;
             }
 
+            MarkConsumetFailure(provider, episodeId, cat);
             return null;
+        }
+        catch
+        {
+            if (File.Exists(partPath))
+            {
+                try { File.Delete(partPath); } catch (IOException) { /* busy */ }
+            }
+
+            throw;
         }
         finally
         {
             gate.Release();
+            if (!isPrefetch)
+            {
+                globalGate.Release();
+            }
         }
     }
 

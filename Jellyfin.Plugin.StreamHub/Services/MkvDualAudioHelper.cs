@@ -80,29 +80,45 @@ internal static class MkvDualAudioHelper
         return ConsumetMetadataEnricher.MapSubtitleLanguage(title);
     }
 
-    internal static void PruneCache(string cacheDir, int maxFiles)
+    internal const int DefaultMaxCacheFiles = 4;
+    internal const long DefaultMaxCacheBytes = 3L * 1024 * 1024 * 1024;
+    internal static readonly SemaphoreSlim GlobalActiveRemuxGate = new(1, 1);
+    internal static readonly SemaphoreSlim GlobalPrefetchGate = new(1, 1);
+
+    internal static void PruneCache(string cacheDir, int maxFiles, long maxBytes = DefaultMaxCacheBytes)
     {
         if (!Directory.Exists(cacheDir))
         {
             return;
         }
 
-        var files = new DirectoryInfo(cacheDir)
-            .GetFiles("*.mkv")
-            .OrderByDescending(f => f.LastAccessTimeUtc)
-            .ToList();
-
-        foreach (var stalePart in new DirectoryInfo(cacheDir).GetFiles("*.part"))
+        var dirInfo = new DirectoryInfo(cacheDir);
+        foreach (var stalePart in dirInfo.GetFiles("*.part"))
         {
-            if (stalePart.LastWriteTimeUtc < DateTime.UtcNow.AddMinutes(-15))
+            if (stalePart.LastWriteTimeUtc < DateTime.UtcNow.AddMinutes(-2))
             {
                 try { stalePart.Delete(); } catch (IOException) { /* busy */ }
             }
         }
 
-        for (var i = Math.Max(0, maxFiles - 1); i < files.Count; i++)
+        var files = dirInfo
+            .GetFiles("*.mkv")
+            .OrderByDescending(f => f.LastAccessTimeUtc)
+            .ToList();
+
+        var keptCount = 0;
+        var keptBytes = 0L;
+        foreach (var file in files)
         {
-            try { files[i].Delete(); } catch (IOException) { /* busy */ }
+            var len = file.Length;
+            if (keptCount < Math.Max(1, maxFiles) && (maxBytes <= 0 || keptBytes + len <= maxBytes))
+            {
+                keptCount++;
+                keptBytes += len;
+                continue;
+            }
+
+            try { file.Delete(); } catch (IOException) { /* busy */ }
         }
     }
 
@@ -160,14 +176,30 @@ internal static class MkvDualAudioHelper
 
         _ = Task.Run(async () =>
         {
+            if (!await GlobalPrefetchGate.WaitAsync(0).ConfigureAwait(false))
+            {
+                logger.LogDebug("Skipping prefetch for {Provider}/{EpisodeId}: another prefetch is already running.", next.Provider, next.EpisodeId);
+                return;
+            }
+
             try
             {
+                if (MkvRemuxHelper.IsInConsumetNegativeCache(next.Provider, next.EpisodeId, category))
+                {
+                    logger.LogDebug("Skipping prefetch for {Provider}/{EpisodeId}: in 5-min negative cache.", next.Provider, next.EpisodeId);
+                    return;
+                }
+
                 logger.LogInformation("Prefetching next episode {Provider}/{EpisodeId} (cat={Cat}, ytDub={Yt})", next.Provider, next.EpisodeId, category, next.YtDubId ?? "none");
-                await MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, next.Provider, next.EpisodeId, category, logger, CancellationToken.None, next.YtDubId, ytAudioUrl, dynamicResolver).ConfigureAwait(false);
+                await MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, next.Provider, next.EpisodeId, category, logger, CancellationToken.None, next.YtDubId, ytAudioUrl, dynamicResolver, isPrefetch: true).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
                 logger.LogDebug(ex, "Next-episode prefetch failed for {Provider}/{EpisodeId}", next.Provider, next.EpisodeId);
+            }
+            finally
+            {
+                GlobalPrefetchGate.Release();
             }
         });
     }

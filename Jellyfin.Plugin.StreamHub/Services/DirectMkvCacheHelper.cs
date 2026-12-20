@@ -12,7 +12,8 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 internal static class DirectMkvCacheHelper
 {
     private const string CacheDir = "/tmp/animekai-direct-cache";
-    private const int MaxCacheFiles = 8;
+    private const int MaxCacheFiles = MkvDualAudioHelper.DefaultMaxCacheFiles;
+    private const long MaxCacheBytes = MkvDualAudioHelper.DefaultMaxCacheBytes;
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> RemuxLocks = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Task<string?>> InProgressRemuxes = new(StringComparer.OrdinalIgnoreCase);
@@ -383,8 +384,11 @@ internal static class DirectMkvCacheHelper
             try { File.Delete(cachePath); } catch (IOException) { /* busy */ }
         }
 
+        var globalGate = MkvDualAudioHelper.GlobalActiveRemuxGate;
+        await globalGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         var gate = RemuxLocks.GetOrAdd(safeKey, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var partPath = Path.Combine(CacheDir, $"{safeKey}.mkv.part");
         try
         {
             if (File.Exists(cachePath))
@@ -398,8 +402,7 @@ internal static class DirectMkvCacheHelper
                 try { File.Delete(cachePath); } catch (IOException) { /* busy */ }
             }
 
-            MkvDualAudioHelper.PruneCache(CacheDir, MaxCacheFiles);
-            var partPath = $"{cachePath}.part";
+            MkvDualAudioHelper.PruneCache(CacheDir, MaxCacheFiles, MaxCacheBytes);
             var ffmpegPath = File.Exists("/usr/lib/jellyfin-ffmpeg/ffmpeg") ? "/usr/lib/jellyfin-ffmpeg/ffmpeg" : "ffmpeg";
             var args = buildDiskArgs();
             using var proc = StartFfmpeg(ffmpegPath, args);
@@ -431,9 +434,19 @@ internal static class DirectMkvCacheHelper
             MkvDualAudioHelper.Touch(cachePath);
             return cachePath;
         }
+        catch
+        {
+            if (File.Exists(partPath))
+            {
+                try { File.Delete(partPath); } catch (IOException) { /* busy */ }
+            }
+
+            throw;
+        }
         finally
         {
             gate.Release();
+            globalGate.Release();
         }
     }
 

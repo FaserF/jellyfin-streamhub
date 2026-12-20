@@ -105,4 +105,51 @@ public class MkvValidationTests
         var ok = MkvDualAudioHelper.HasAudioVideoDurationSkew(1421.1, new[] { 1420.1 }, out _);
         Assert.False(ok);
     }
+
+    [Fact]
+    public void PruneCache_EnforcesMaxFilesMaxBytesAndStalePartCleanup()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"streamhub-cache-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var stalePart = Path.Combine(dir, "failed.mkv.part");
+            File.WriteAllBytes(stalePart, new byte[16]);
+            File.SetLastWriteTimeUtc(stalePart, DateTime.UtcNow.AddMinutes(-5));
+
+            var now = DateTime.UtcNow;
+            for (var i = 1; i <= 5; i++)
+            {
+                var p = Path.Combine(dir, $"ep{i}.mkv");
+                File.WriteAllBytes(p, new byte[1024]);
+                File.SetLastAccessTimeUtc(p, now.AddMinutes(-10 + i));
+            }
+
+            // Cap at 4 files and 2500 bytes -> keeps only the 2 newest (ep5, ep4 = 2048 bytes <= 2500).
+            MkvDualAudioHelper.PruneCache(dir, maxFiles: 4, maxBytes: 2500);
+
+            Assert.False(File.Exists(stalePart));
+            Assert.True(File.Exists(Path.Combine(dir, "ep5.mkv")));
+            Assert.True(File.Exists(Path.Combine(dir, "ep4.mkv")));
+            Assert.False(File.Exists(Path.Combine(dir, "ep3.mkv")));
+            Assert.False(File.Exists(Path.Combine(dir, "ep2.mkv")));
+            Assert.False(File.Exists(Path.Combine(dir, "ep1.mkv")));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ConsumetNegativeCache_BlocksRepeatedLookupsAfterFailure()
+    {
+        MkvRemuxHelper.ClearConsumetNegativeCache();
+        Assert.False(MkvRemuxHelper.IsInConsumetNegativeCache("hianime", "99999", "dub"));
+
+        MkvRemuxHelper.MarkConsumetFailure("hianime", "99999", "dub");
+        Assert.True(MkvRemuxHelper.IsInConsumetNegativeCache("hianime", "99999", "dub"));
+        Assert.False(MkvRemuxHelper.IsInConsumetNegativeCache("hianime", "99999", "sub"));
+        MkvRemuxHelper.ClearConsumetNegativeCache();
+    }
 }
