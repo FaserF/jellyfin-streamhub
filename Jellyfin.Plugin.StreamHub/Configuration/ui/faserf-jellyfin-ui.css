@@ -1,14 +1,15 @@
-/* FaserF Universal Jellyfin Plugin UI — Built on shared-tokens/faserf-tokens.css */
+@layer faserf.components {
 :root {
-  --fj-accent: #00a4dc;
-  --fj-accent-2: #aa5cc3;
-  --fj-ok: #22c55e;
-  --fj-warn: #f59e0b;
-  --fj-err: #ef4444;
-  --fj-text: rgba(255, 255, 255, 0.94);
-  --fj-muted: rgba(255, 255, 255, 0.62);
-  --fj-radius: 16px;
-  --fj-radius-sm: 10px;
+  --fj-accent: var(--faserf-accent);
+  --fj-on-accent: var(--faserf-on-accent);
+  --fj-accent-text: var(--faserf-accent-text);
+  --fj-ok: var(--faserf-ok);
+  --fj-warn: var(--faserf-warn);
+  --fj-err: var(--faserf-err);
+  --fj-text: var(--faserf-text);
+  --fj-muted: var(--faserf-text-muted);
+  --fj-radius: var(--faserf-radius-lg);
+  --fj-radius-sm: var(--faserf-radius-sm);
 }
 
 .fj-shell {
@@ -160,12 +161,14 @@
   font-size: 0.88rem;
 }
 
-.fj-input:focus,
-.fj-select:focus,
-.fj-textarea:focus {
-  outline: none;
+.fj-input:focus-visible,
+.fj-select:focus-visible,
+.fj-textarea:focus-visible,
+.fj-btn:focus-visible,
+.fj-tab:focus-visible {
+  outline: 2px solid var(--faserf-focus-ring);
+  outline-offset: 2px;
   border-color: var(--fj-accent);
-  box-shadow: 0 0 0 2px rgba(0, 164, 220, 0.22);
 }
 
 .fj-toggle {
@@ -182,15 +185,16 @@
 
 .fj-btn {
   appearance: none;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  min-height: var(--faserf-tap-min, 44px);
+  border: 1px solid var(--faserf-border);
   border-radius: var(--fj-radius-sm);
   padding: 9px 16px;
   font-size: 0.88rem;
   font-weight: 600;
   cursor: pointer;
   color: var(--fj-text);
-  background: rgba(255, 255, 255, 0.07);
-  transition: transform var(--faserf-spring-fast, 180ms cubic-bezier(0.22, 1, 0.36, 1)), background-color 160ms ease;
+  background: var(--faserf-surface-2);
+  transition: transform var(--faserf-duration-fast, 160ms) var(--faserf-ease-standard), background-color 160ms ease;
 }
 
 .fj-btn:hover {
@@ -202,9 +206,9 @@
 }
 
 .fj-btn-primary {
-  background: linear-gradient(135deg, var(--fj-accent), var(--fj-accent-2));
+  background: var(--fj-accent);
   border-color: transparent;
-  color: #fff;
+  color: var(--fj-on-accent);
 }
 
 .fj-btn-danger {
@@ -295,6 +299,7 @@
   color: #fff;
   font-size: 0.88rem;
   font-weight: 600;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
-  animation: faserf-tab-enter 200ms var(--faserf-spring, ease) both;
+  box-shadow: var(--faserf-shadow-3);
+  animation: faserf-tab-enter 200ms var(--faserf-ease-emphasized, ease) both;
+}
 }

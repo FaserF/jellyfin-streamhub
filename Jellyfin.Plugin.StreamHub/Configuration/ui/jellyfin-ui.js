@@ -35,8 +35,10 @@
     if (existing) existing.remove();
     var el = document.createElement('div');
     el.className = 'fj-toast';
-    if (variant === 'error') el.style.borderColor = 'rgba(239,68,68,0.65)';
-    if (variant === 'ok') el.style.borderColor = 'rgba(34,197,94,0.65)';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    if (variant === 'error') el.style.borderColor = 'var(--faserf-err)';
+    if (variant === 'ok') el.style.borderColor = 'var(--faserf-ok)';
     el.textContent = message;
     document.body.appendChild(el);
     setTimeout(function () {
@@ -65,6 +67,14 @@
   function renderStatsGrid(container, stats) {
     if (!container) return;
     container.innerHTML = '';
+    if (!stats || stats.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'fj-card';
+      empty.setAttribute('role', 'status');
+      empty.textContent = 'No stats available.';
+      container.appendChild(empty);
+      return;
+    }
     var grid = document.createElement('div');
     grid.className = 'fj-grid';
     (stats || []).forEach(function (st) {

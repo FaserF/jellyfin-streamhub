@@ -18,7 +18,11 @@ public class StreamHubUiController : ControllerBase
         var contentType = asset switch
         {
             "faserf-tokens.css" => "text/css; charset=utf-8",
+            "faserf-themes.css" => "text/css; charset=utf-8",
+            "faserf-base.css" => "text/css; charset=utf-8",
+            "ui-core.css" => "text/css; charset=utf-8",
             "faserf-jellyfin-ui.css" => "text/css; charset=utf-8",
+            "ui-core.js" => "application/javascript; charset=utf-8",
             "jellyfin-ui.js" => "application/javascript; charset=utf-8",
             _ => null
         };

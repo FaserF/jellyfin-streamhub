@@ -1,8 +1,85 @@
 type: jellyfin-plugin
+eco: jellyfin
+branch: main
 site:
   title: jellyfin-streamhub
+  description: Universal multi-platform streaming and download hub for Jellyfin (AnimeKai, Movies/TV, CloudStream, Lossless Music, and Mediathek).
+theme:
+  default_mode: auto
+hero:
+  title: jellyfin-streamhub
+  tagline: Direct HTTPS streaming and download hub for Jellyfin — AnimeKai, Movies/TV, Lossless Music, Mediathek, and Seerr integration.
+  badges:
+    - type: version
+    - type: license
+    - type: custom
+      label: Jellyfin
+      value: Plugin
+  actions:
+    - text: Supported Providers
+      link: /jellyfin-streamhub/providers/
+      variant: primary
+    - text: Configuration
+      link: /jellyfin-streamhub/configuration/
+      variant: secondary
+    - text: GitHub
+      link: https://github.com/FaserF/jellyfin-streamhub
+      variant: minimal
+      external: true
+quick_links:
+  - label: Providers
+    href: /jellyfin-streamhub/providers/
+  - label: Configuration
+    href: /jellyfin-streamhub/configuration/
+  - label: Consumet Setup
+    href: /jellyfin-streamhub/consumet-setup/
+  - label: Seerr & *Arr
+    href: /jellyfin-streamhub/seerr-and-arr/
+  - label: Features & API
+    href: /jellyfin-streamhub/features/
+  - label: VPN & Privacy
+    href: /jellyfin-streamhub/vpn-and-privacy/
+  - label: Newsletter
+    href: /jellyfin-streamhub/newsletter/
+  - label: Credits & Legal
+    href: /jellyfin-streamhub/credits-and-legal/
 features:
-  search: true
-  edit_link: true
-  last_updated: true
-  github_alerts: true
+  - title: Direct HTTPS & Zero-Torrent
+    body: Streams via direct TLS/HTTPS .strm pointers with zero BitTorrent swarms, DHT, or seeding.
+    icon: rocket
+    link: /jellyfin-streamhub/providers/
+  - title: AnimeKai & Direct Anime
+    body: Re:Zero Perfect Run, One Pace, Naruto Kai, Bleach Kai, Consumet HLS, and native AniList scrapers.
+    icon: star
+    link: /jellyfin-streamhub/providers/
+  - title: Movies, TV & CloudStream
+    body: Multi-source direct TMDB streaming, CloudStream parity, and H.264 priority with quality caps.
+    icon: laptop
+    link: /jellyfin-streamhub/providers/
+  - title: Lossless Music & OpenSubsonic
+    body: Monochrome FLAC and Deezer fallback with LRCLIB synced lyrics, ListenBrainz radio, and playlist import.
+    icon: approve-check
+    link: /jellyfin-streamhub/providers/
+  - title: Mediathek & Newsletter
+    body: ARD, ZDF, ORF, SRF, KiKA, ARTE, and 3sat integration plus built-in weekly highlights newsletter.
+    icon: open-book
+    link: /jellyfin-streamhub/newsletter/
+  - title: Seerr, *Arr & VPN Routing
+    body: Non-blocking request portal, Newznab/SABnzbd emulation, and optional selective Gluetun/SOCKS5 VPN routing.
+    icon: setting
+    link: /jellyfin-streamhub/seerr-and-arr/
+content:
+  docs_dir: docs
+  include_root_files:
+    changelog: true
+    security: true
+  sidebar_order:
+    - providers
+    - configuration
+    - consumet-setup
+    - seerr-and-arr
+    - features
+    - newsletter
+    - vpn-and-privacy
+    - credits-and-legal
+    - security

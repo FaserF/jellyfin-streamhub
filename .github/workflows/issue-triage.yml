@@ -30,7 +30,7 @@ jobs:
         !contains(github.event.issue.title, 'Renovate') &&
         !contains(github.event.issue.title, 'Dependabot')
       )
-    uses: FaserF/repo-template/.github/workflows/reusable-issue-triage.yml@main
+    uses: FaserF/repo-template/.github/workflows/reusable-issue-triage.yml@v5
     with:
       issue_number: ${{ github.event.inputs.issue_number || '' }}
     secrets: inherit
