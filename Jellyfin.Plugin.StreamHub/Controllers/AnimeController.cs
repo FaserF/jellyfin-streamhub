@@ -583,7 +583,16 @@ public class AnimeController : ControllerBase
         }
 
         var consumetBase = (string.IsNullOrWhiteSpace(Config.ConsumetApiUrl) ? "http://consumet-proxy:3000" : Config.ConsumetApiUrl!).TrimEnd('/');
-        var upstreamUrl = $"{consumetBase}/anime/{Uri.EscapeDataString(provider)}/stream/{Uri.EscapeDataString(episodeId)}/{asset.TrimStart('/')}{Request.QueryString}";
+        var reqCategory = Request.Query.TryGetValue("category", out var qCatVal) ? qCatVal.ToString() : Config.ConsumetPreferredAudio;
+        var normCat = string.Equals(reqCategory, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
+        var upstreamQs = Request.QueryString.HasValue ? Request.QueryString.Value! : string.Empty;
+        if (!Request.Query.ContainsKey("category"))
+        {
+            var sep = string.IsNullOrEmpty(upstreamQs) ? "?" : "&";
+            upstreamQs = $"{upstreamQs}{sep}category={Uri.EscapeDataString(normCat)}";
+        }
+
+        var upstreamUrl = $"{consumetBase}/anime/{Uri.EscapeDataString(provider)}/stream/{Uri.EscapeDataString(episodeId)}/{asset.TrimStart('/')}{upstreamQs}";
 
         Response.Headers["Access-Control-Allow-Origin"] = "*";
         Response.Headers["X-Accel-Buffering"] = "no";
@@ -607,8 +616,6 @@ public class AnimeController : ControllerBase
         }
 
         var isMasterPlaylist = string.Equals(cleanAsset, "master.m3u8", StringComparison.OrdinalIgnoreCase);
-        var reqCategory = Request.Query.TryGetValue("category", out var qCatVal) ? qCatVal.ToString() : Config.ConsumetPreferredAudio;
-        var normCat = string.Equals(reqCategory, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
         var masterCacheKey = $"{provider}|{episodeId}|{normCat}";
         if (isMasterPlaylist && _masterPlaylistCache.TryGetValue(masterCacheKey, out var cachedMaster) && cachedMaster.ExpiresUtc > DateTime.UtcNow)
         {

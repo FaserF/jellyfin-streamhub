@@ -162,6 +162,7 @@ public class ConsumetDynamicDirectResolverTests
 
         rewritten.Should().Contain("NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE=\"en\"");
         rewritten.Should().Contain("NAME=\"Japanese\",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE=\"ja\"");
+        rewritten.IndexOf("NAME=\"English\"", StringComparison.Ordinal).Should().BeLessThan(rewritten.IndexOf("NAME=\"Japanese\"", StringComparison.Ordinal));
         rewritten.Should().Contain("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"en\",URI=\"/AnimeKai/ConsumetHls/hianime/26631/sub_0.m3u8?category=sub\"");
         rewritten.Should().Contain("SUBTITLES=\"subs\"");
         rewritten.Should().NotContain("http://consumet-proxy:3000/");

@@ -271,6 +271,15 @@ internal static class MkvRemuxHelper
                         clean = System.Text.RegularExpressions.Regex.Replace(clean, @"AUTOSELECT=(?:YES|NO)", $"AUTOSELECT={flag}", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                         lineList[idx] = hasCr ? clean + "\r" : clean;
                     }
+
+                    // Place the selected DEFAULT=YES audio track first so players that pick index 0 or ignore DEFAULT=YES choose the right language.
+                    var firstAudioIdx = audioIndices[0].Index;
+                    if (selectedLine != firstAudioIdx)
+                    {
+                        var preferredLine = lineList[selectedLine];
+                        lineList.RemoveAt(selectedLine);
+                        lineList.Insert(firstAudioIdx, preferredLine);
+                    }
                 }
             }
         }
