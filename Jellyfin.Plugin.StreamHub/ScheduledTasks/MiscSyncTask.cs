@@ -40,7 +40,7 @@ public sealed class MiscSyncTask(MiscSyncService syncService) : IScheduledTask
             new TaskTriggerInfo
             {
                 Type = TaskTriggerInfoType.IntervalTrigger,
-                IntervalTicks = TimeSpan.FromHours(12).Ticks
+                IntervalTicks = TimeSpan.FromHours(18).Ticks
             }
         };
     }

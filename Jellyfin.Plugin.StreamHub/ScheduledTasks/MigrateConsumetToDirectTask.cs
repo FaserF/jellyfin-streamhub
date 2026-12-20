@@ -42,7 +42,7 @@ public sealed class MigrateConsumetToDirectTask : IScheduledTask
         new TaskTriggerInfo
         {
             Type = TaskTriggerInfoType.IntervalTrigger,
-            IntervalTicks = TimeSpan.FromHours(12).Ticks
+            IntervalTicks = TimeSpan.FromHours(24).Ticks
         }
     };
 

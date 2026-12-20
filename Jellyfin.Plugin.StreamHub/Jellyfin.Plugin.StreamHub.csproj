@@ -84,4 +84,14 @@
     <InternalsVisibleTo Include="Jellyfin.Plugin.StreamHub.Tests" />
   </ItemGroup>
 
+  <!-- Strip host-provided EF Core assemblies so PluginLoadContext reuses Jellyfin's single EF Core 10.0.14 ALC -->
+  <Target Name="RemoveHostEfCoreAssemblies" AfterTargets="Publish">
+    <ItemGroup>
+      <_HostEfCoreFiles Include="$(PublishDir)Microsoft.EntityFrameworkCore.dll" />
+      <_HostEfCoreFiles Include="$(PublishDir)Microsoft.EntityFrameworkCore.Abstractions.dll" />
+      <_HostEfCoreFiles Include="$(PublishDir)Microsoft.EntityFrameworkCore.Relational.dll" />
+    </ItemGroup>
+    <Delete Files="@(_HostEfCoreFiles)" />
+  </Target>
+
 </Project>

@@ -141,7 +141,6 @@ public sealed class CatalogWarmTask(CatalogWarmer warmer) : IScheduledTask
 
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() =>
     [
-        new TaskTriggerInfo { Type = TaskTriggerInfoType.StartupTrigger },
         new TaskTriggerInfo { Type = TaskTriggerInfoType.IntervalTrigger, IntervalTicks = TimeSpan.FromHours(6).Ticks }
     ];
 }

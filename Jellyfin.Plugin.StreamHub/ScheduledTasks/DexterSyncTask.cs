@@ -31,7 +31,7 @@ public sealed class DexterSyncTask(DexterSyncService syncService) : IScheduledTa
             new TaskTriggerInfo
             {
                 Type = TaskTriggerInfoType.IntervalTrigger,
-                IntervalTicks = TimeSpan.FromHours(12).Ticks
+                IntervalTicks = TimeSpan.FromHours(14).Ticks
             }
         };
     }

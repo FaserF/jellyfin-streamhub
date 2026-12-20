@@ -113,10 +113,6 @@ public class AnimeSyncTask : IScheduledTask
             {
                 Type = TaskTriggerInfoType.IntervalTrigger,
                 IntervalTicks = TimeSpan.FromHours(intervalHours).Ticks
-            },
-            new TaskTriggerInfo
-            {
-                Type = TaskTriggerInfoType.StartupTrigger
             }
         };
     }
