@@ -430,7 +430,7 @@ internal static class AnimeStorageLinker
         int? runtimeMinutes = null) =>
         AnimeNfoBuilder.BuildMovieNfo(title, plot, originalTitle, genres, studio, posterUrl, imdbId, imdbRating, tmdbId, year, runtimeMinutes);
 
-    internal static string BuildSeasonNfo(string title, int seasonNumber, string? plot = null, bool lockData = true) =>
+    internal static string BuildSeasonNfo(string title, int seasonNumber, string? plot = null, bool lockData = false) =>
         AnimeNfoBuilder.BuildSeasonNfo(title, seasonNumber, plot, lockData);
 
     internal static async Task SanitizeSpecialsPlacementAsync(

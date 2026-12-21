@@ -46,7 +46,7 @@ public class EpisodeTitleNfoTests
     }
 
     [Fact]
-    public void BuildEpisodeNfo_KeepsTitleAndLocksWhenTitleIsReal()
+    public void BuildEpisodeNfo_KeepsTitleAndUnlocksSoJellyfinCanRefresh()
     {
         var xml = AnimeNfoBuilder.BuildEpisodeNfo(
             "Asta and Yuno",
@@ -57,7 +57,7 @@ public class EpisodeTitleNfoTests
             null);
 
         Assert.Contains("<title>Asta and Yuno</title>", xml, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("<lockdata>true</lockdata>", xml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("<lockdata>false</lockdata>", xml, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

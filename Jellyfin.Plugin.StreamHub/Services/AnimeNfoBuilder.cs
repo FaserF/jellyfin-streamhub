@@ -264,7 +264,7 @@ internal static class AnimeNfoBuilder
         elements.Add(new XElement("season", seasonNumber));
         elements.Add(new XElement("episode", episodeNumber));
         elements.Add(new XElement("plot", hasValidPlot ? plot! : string.Empty));
-        elements.Add(new XElement("lockdata", !isGenericTitle && hasValidPlot ? "true" : "false"));
+        elements.Add(new XElement("lockdata", "false"));
 
         if (!string.IsNullOrWhiteSpace(mangaChapters))
         {
@@ -315,7 +315,7 @@ internal static class AnimeNfoBuilder
         return doc.Declaration + Environment.NewLine + doc;
     }
 
-    internal static string BuildSeasonNfo(string title, int seasonNumber, string? plot = null, bool lockData = true)
+    internal static string BuildSeasonNfo(string title, int seasonNumber, string? plot = null, bool lockData = false)
     {
         var doc = new XDocument(
             new XDeclaration("1.0", "utf-8", "yes"),

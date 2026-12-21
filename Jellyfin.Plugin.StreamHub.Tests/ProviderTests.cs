@@ -245,7 +245,7 @@ public class ProviderTests
             "Episode plot.",
             thumbUrl: "https://archive.org/download/bleach-kai-covers/vol_01.jpg");
 
-        epNfo.Should().Contain("<lockdata>true</lockdata>");
+        epNfo.Should().Contain("<lockdata>false</lockdata>");
         epNfo.Should().NotContain("archive.org/download");
         epNfo.Should().NotContain("<thumb");
     }
