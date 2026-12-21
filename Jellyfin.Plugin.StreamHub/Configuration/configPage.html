@@ -1723,13 +1723,17 @@
                         config.Streaming.LiveTvCountries = page.querySelector("#txtLiveTvCountries").value.trim() || "DE,AT,CH";
                         config.Streaming.LiveTvVavooProxyUrl = page.querySelector("#txtLiveTvVavooProxyUrl").value.trim();
                         config.Streaming.LiveTvExportPath = page.querySelector("#txtLiveTvExportPath").value.trim();
-                        var enabledProviders = [];
-                        var seerrProviders = [];
-                        page.querySelectorAll(".chkDynProviderStream").forEach(function(cb) { if (cb.checked) enabledProviders.push(cb.getAttribute("data-id")); });
-                        page.querySelectorAll(".chkDynProviderSeerr").forEach(function(cb) { if (cb.checked) seerrProviders.push(cb.getAttribute("data-id")); });
-                        config.Streaming.EnabledProviders = enabledProviders;
-                        config.Streaming.SeerrEnabledProviders = seerrProviders;
-                        config.Streaming.ProvidersMigrated = true;
+                        var dynContainer = page.querySelector("#dynamicProvidersContainer");
+                        var dynCheckboxes = page.querySelectorAll(".chkDynProviderStream");
+                        if (dynContainer && dynContainer.getAttribute("data-loaded") === "true" && dynCheckboxes.length > 0) {
+                            var enabledProviders = [];
+                            var seerrProviders = [];
+                            dynCheckboxes.forEach(function(cb) { if (cb.checked) enabledProviders.push(cb.getAttribute("data-id")); });
+                            page.querySelectorAll(".chkDynProviderSeerr").forEach(function(cb) { if (cb.checked) seerrProviders.push(cb.getAttribute("data-id")); });
+                            config.Streaming.EnabledProviders = enabledProviders;
+                            config.Streaming.SeerrEnabledProviders = seerrProviders;
+                            config.Streaming.ProvidersMigrated = true;
+                        }
                         config.Streaming.AnimeProviderFallback = page.querySelector("#chkAnimeProviderFallback").checked;
                         config.Streaming.PrepareNextEpisode = page.querySelector("#chkPrepareNextEpisode").checked;
                         config.Streaming.HideAdultContent = page.querySelector("#chkHideAdultContent").checked;
@@ -2310,6 +2314,9 @@
                         html += '</tbody></table>';
                     });
                     container.innerHTML = html || '<div class="fieldDescription">No providers found in catalog.</div>';
+                    if (html) {
+                        container.setAttribute("data-loaded", "true");
+                    }
                     container.querySelectorAll(".btnTestDynProvider").forEach(function (btn) {
                         btn.addEventListener("click", function () {
                             var id = btn.getAttribute("data-id");

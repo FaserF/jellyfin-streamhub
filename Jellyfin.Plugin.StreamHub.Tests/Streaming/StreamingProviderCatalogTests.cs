@@ -32,6 +32,49 @@ public class StreamingProviderCatalogTests
     }
 
     [Fact]
+    public void Migration_SelfHeals_WhenProvidersMigratedTrueButEnabledProvidersEmptyAndLegacyFlagsTrue()
+    {
+        var cfg = new StreamingConfiguration
+        {
+            EnableHiAnime = true,
+            EnableAnimeGg = true,
+            EnableAnimeHeaven = true,
+            EnableFlixHq = true,
+            EnableVidly = true,
+            EnableAstra = true,
+            EnableVidBolt = true,
+            EnablePunkflix = true,
+            EnableVidRift = true,
+            EnableRive = true,
+            EnableDexter = true,
+            ProvidersMigrated = true,
+            EnabledProviders = [],
+            SeerrEnabledProviders = []
+        };
+
+        StreamingConfigurationMigrator.EnsureMigrated(cfg);
+
+        cfg.EnabledProviders.Should().Contain(["zoko", "animegg", "animeheaven", "flix", "vidly", "astra", "vidbolt", "punkflix", "vidrift", "rive", "dexter"]);
+        cfg.SeerrEnabledProviders.Should().Contain(["zoko", "animegg", "animeheaven", "flix", "vidly", "astra", "vidbolt", "punkflix", "vidrift", "rive", "dexter"]);
+    }
+
+    [Fact]
+    public void Migration_RespectsExplicitDisable_WhenLegacyFlagsAreFalse()
+    {
+        var cfg = new StreamingConfiguration
+        {
+            ProvidersMigrated = true,
+            EnabledProviders = [],
+            SeerrEnabledProviders = []
+        };
+
+        StreamingConfigurationMigrator.EnsureMigrated(cfg);
+
+        cfg.EnabledProviders.Should().BeEmpty();
+        cfg.SeerrEnabledProviders.Should().BeEmpty();
+    }
+
+    [Fact]
     public void Catalog_CoversAllFmhyAndLiveTvProviders_AndKnownHosts()
     {
         StreamingProviderCatalog.Get("vixsrc")!.RequiresVpn.Should().BeTrue();

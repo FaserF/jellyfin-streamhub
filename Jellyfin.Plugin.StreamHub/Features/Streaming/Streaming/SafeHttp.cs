@@ -51,8 +51,9 @@ public sealed class SafeHttp : IDisposable
             UseCookies = false,
             UseProxy = false,
             AutomaticDecompression = DecompressionMethods.All,
-            ConnectTimeout = TimeSpan.FromSeconds(15),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            EnableMultipleHttp2Connections = true,
             ConnectCallback = async (context, ct) =>
             {
                 var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct);
@@ -299,8 +300,9 @@ public sealed class SafeHttp : IDisposable
                 UseProxy = true,
                 Proxy = new WebProxy(new Uri(rawProxy, UriKind.Absolute)),
                 AutomaticDecompression = DecompressionMethods.All,
-                ConnectTimeout = TimeSpan.FromSeconds(15),
-                PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+                ConnectTimeout = TimeSpan.FromSeconds(10),
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                EnableMultipleHttp2Connections = true
             };
             var created = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
             created.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);

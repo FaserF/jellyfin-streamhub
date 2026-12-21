@@ -229,7 +229,20 @@ public sealed class ConsumetDynamicDirectResolver
             {
                 if (alternateTask is not null)
                 {
-                    await Task.WhenAll(primaryTask, alternateTask).ConfigureAwait(false);
+                    var firstDone = await Task.WhenAny(primaryTask, alternateTask).ConfigureAwait(false);
+                    if (firstDone == primaryTask)
+                    {
+                        await primaryTask.ConfigureAwait(false);
+                        // Give the alternate track a short grace window so slow dub/sub lookups never delay playback start.
+                        if (!alternateTask.IsCompleted)
+                        {
+                            await Task.WhenAny(alternateTask, Task.Delay(TimeSpan.FromSeconds(2), ct)).ConfigureAwait(false);
+                        }
+                    }
+                    else
+                    {
+                        await primaryTask.ConfigureAwait(false);
+                    }
                 }
                 else
                 {

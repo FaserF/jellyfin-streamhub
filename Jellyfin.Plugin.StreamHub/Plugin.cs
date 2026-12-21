@@ -57,6 +57,10 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
         if (configuration is PluginConfiguration migratingCfg)
         {
             Features.Streaming.Configuration.StreamingConfigurationMigrator.EnsureMigrated(migratingCfg.Streaming);
+            if (migratingCfg.Streaming.ProvidersMigrated && migratingCfg.Streaming.EnabledProviders is { Length: > 0 })
+            {
+                Features.Streaming.Configuration.StreamingConfigurationMigrator.SyncLegacyFlagsFromEnabledProviders(migratingCfg.Streaming);
+            }
         }
 
         base.UpdateConfiguration(configuration);

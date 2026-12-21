@@ -51,7 +51,7 @@ public static class StreamingProviderCatalog
         new("vidlink", "VidLink", StreamingProviderKind.Film, 10, true, ["vidlink.pro"], "FMHY VidLink Pro TMDB HLS API", true),
 
         // Anime (direct sources)
-        new("zoko", "HiAnime", StreamingProviderKind.Anime, 0, true, ["zokoanime.video"], "HiAnime / ZokoAnime direct soft-sub HLS", true, c => c.EnableHiAnime),
+        new("zoko", "HiAnime", StreamingProviderKind.Anime, 0, true, ["zokoanime.video", "hianime.fm"], "HiAnime / ZokoAnime direct soft-sub HLS", true, c => c.EnableHiAnime),
         new("animegg", "AnimeGG", StreamingProviderKind.Anime, 1, true, ["www.animegg.org", "animegg.org"], "AnimeGG direct MP4/HLS", true, c => c.EnableAnimeGg),
         new("animeheaven", "AnimeHeaven", StreamingProviderKind.Anime, 2, true, ["animeheaven.me"], "AnimeHeaven direct streams", true, c => c.EnableAnimeHeaven),
         new("anizone", "AniZone", StreamingProviderKind.Anime, 3, true, ["anizone.to"], "FMHY AniZone direct HTML/HLS anime", true),

@@ -36,16 +36,24 @@ public sealed class StreamingConfiguration
     public bool HideEcchiContent { get; set; } = true;
     public int MetadataCacheMinutes { get; set; } = 60;
 
-    // Direct Movies & TV Sources (off by default)
+    // Direct Movies & TV Sources (off by default; synced with EnabledProviders when mutated)
     public bool EnableFilmChannel { get; set; }
-    public bool EnableFlixHq { get; set; }
-    public bool EnableVidly { get; set; }
-    public bool EnableAstra { get; set; }
-    public bool EnableVidBolt { get; set; }
-    public bool EnablePunkflix { get; set; }
-    public bool EnableVidRift { get; set; }
-    public bool EnableRive { get; set; }
-    public bool EnableDexter { get; set; }
+    private bool _enableFlixHq;
+    public bool EnableFlixHq { get => _enableFlixHq; set { _enableFlixHq = value; SyncLegacyToggle("flix", value); } }
+    private bool _enableVidly;
+    public bool EnableVidly { get => _enableVidly; set { _enableVidly = value; SyncLegacyToggle("vidly", value); } }
+    private bool _enableAstra;
+    public bool EnableAstra { get => _enableAstra; set { _enableAstra = value; SyncLegacyToggle("astra", value); } }
+    private bool _enableVidBolt;
+    public bool EnableVidBolt { get => _enableVidBolt; set { _enableVidBolt = value; SyncLegacyToggle("vidbolt", value); } }
+    private bool _enablePunkflix;
+    public bool EnablePunkflix { get => _enablePunkflix; set { _enablePunkflix = value; SyncLegacyToggle("punkflix", value); } }
+    private bool _enableVidRift;
+    public bool EnableVidRift { get => _enableVidRift; set { _enableVidRift = value; SyncLegacyToggle("vidrift", value); } }
+    private bool _enableRive;
+    public bool EnableRive { get => _enableRive; set { _enableRive = value; SyncLegacyToggle("rive", value); } }
+    private bool _enableDexter;
+    public bool EnableDexter { get => _enableDexter; set { _enableDexter = value; SyncLegacyToggle("dexter", value); } }
     public bool DexterRequireVpn { get; set; } = true;
     public bool EnableDexterLibrarySync { get; set; }
     public string DexterLibraryName { get; set; } = "Dexter";
@@ -143,7 +151,11 @@ public static class StreamingConfigurationMigrator
     public static void EnsureMigrated(StreamingConfiguration config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        if (config.ProvidersMigrated)
+        var hasEnabled = config.EnabledProviders is { Length: > 0 };
+        var anyLegacyEnabled = StreamingProviderCatalog.All.Any(d => d.LegacyEnabledSelector?.Invoke(config) == true);
+
+        // Self-heal broken state where ProvidersMigrated=true but EnabledProviders[] is empty despite legacy flags=true.
+        if (config.ProvidersMigrated && (hasEnabled || !anyLegacyEnabled))
         {
             return;
         }
@@ -171,6 +183,23 @@ public static class StreamingConfigurationMigrator
         config.EnabledProviders = enabled.OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToArray();
         config.SeerrEnabledProviders = seerrEnabled.OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToArray();
         config.ProvidersMigrated = true;
+    }
+
+    public static void SyncLegacyFlagsFromEnabledProviders(StreamingConfiguration config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var set = new HashSet<string>(config.EnabledProviders ?? [], StringComparer.OrdinalIgnoreCase);
+        config.EnableHiAnime = set.Contains("zoko");
+        config.EnableAnimeGg = set.Contains("animegg");
+        config.EnableAnimeHeaven = set.Contains("animeheaven");
+        config.EnableFlixHq = set.Contains("flix");
+        config.EnableVidly = set.Contains("vidly");
+        config.EnableAstra = set.Contains("astra");
+        config.EnableVidBolt = set.Contains("vidbolt");
+        config.EnablePunkflix = set.Contains("punkflix");
+        config.EnableVidRift = set.Contains("vidrift");
+        config.EnableRive = set.Contains("rive");
+        config.EnableDexter = set.Contains("dexter");
     }
 }
 
