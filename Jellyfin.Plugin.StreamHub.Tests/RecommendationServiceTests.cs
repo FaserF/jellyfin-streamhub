@@ -52,6 +52,24 @@ public class RecommendationServiceTests
             seriesQuota: null,
             rejectedFeedback: rejected);
 
+        // Wait for consistent quota math in BuildPrompts
+        var (sysQ, usrQ) = AiRecommendationService.BuildPrompts(
+            profile,
+            dismissed,
+            trending,
+            count: 16,
+            mediaType: "mix_all",
+            minEpisodes: 12,
+            audioPref: "en_dub",
+            moodPrompt: null,
+            minYear: 0,
+            movieQuota: 8,
+            seriesQuota: 8);
+        Assert.Contains("STRICT QUOTA: Return 8 movies", usrQ);
+        Assert.Contains("and 8 series", usrQ);
+        Assert.Contains("Return exactly 16 recommendations", usrQ);
+        Assert.NotNull(sysQ);
+
         Assert.Contains("JSON array", systemPrompt);
         Assert.Contains("Return exactly 6 recommendations", userPrompt);
         Assert.Contains("24+ episodes", userPrompt);

@@ -211,7 +211,28 @@ public partial class AiRecommendationService
                 break;
             }
 
-            var requestCount = round == 0 ? Math.Min(needed + 6, 25) : Math.Min(needed + 6, 20);
+            var buffer = round == 0 ? 6 : 6;
+            var requestCount = Math.Min(needed + buffer, round == 0 ? 25 : 20);
+            int? promptMovieQuota = null;
+            int? promptSeriesQuota = null;
+            if (hasExplicitQuotas)
+            {
+                var extraMovies = remMovies > 0 && remSeries == 0
+                    ? requestCount - remMovies
+                    : (remMovies > 0 ? Math.Min(Math.Max(0, requestCount - needed) / 2, Math.Max(0, 20 - remMovies)) : 0);
+                var extraSeries = remSeries > 0
+                    ? Math.Max(0, (requestCount - needed) - extraMovies)
+                    : 0;
+                if (remMovies > 0 && remSeries == 0)
+                {
+                    extraSeries = 0;
+                }
+
+                promptMovieQuota = remMovies + extraMovies;
+                promptSeriesQuota = remSeries + extraSeries;
+                requestCount = promptMovieQuota.Value + promptSeriesQuota.Value;
+            }
+
             var (systemPrompt, userPrompt) = BuildPrompts(
                 profile,
                 dismissed,
@@ -222,8 +243,8 @@ public partial class AiRecommendationService
                 audioPref,
                 request.MoodPrompt,
                 request.MinYear ?? config.RecommendationMinYear,
-                hasExplicitQuotas ? remMovies : null,
-                hasExplicitQuotas ? remSeries : null,
+                promptMovieQuota,
+                promptSeriesQuota,
                 round > 0 ? rejectedNotes : null);
 
             var rawContent = await _chatClient.CompleteAsync(config, systemPrompt, userPrompt, cancellationToken).ConfigureAwait(false);

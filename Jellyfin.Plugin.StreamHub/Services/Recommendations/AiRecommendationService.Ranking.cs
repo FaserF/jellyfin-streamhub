@@ -166,6 +166,7 @@ public partial class AiRecommendationService
         }
 
         var selected = new List<RecommendationItem>();
+        var usedFranchises = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var moviesAdded = 0;
         var seriesAdded = 0;
         foreach (var item in candidates)
@@ -176,14 +177,24 @@ public partial class AiRecommendationService
             }
 
             var isMovie = string.Equals(item.MediaType, "movie", StringComparison.OrdinalIgnoreCase);
-            if (isMovie && moviesAdded < targetMovies)
+            if ((isMovie && moviesAdded >= targetMovies) || (!isMovie && seriesAdded >= targetSeries))
             {
-                selected.Add(item);
+                continue;
+            }
+
+            var franchiseKey = NormalizeTitleKey(StripFranchiseSuffix(item.Title));
+            if (!string.IsNullOrEmpty(franchiseKey) && franchiseKey.Length >= 5 && !usedFranchises.Add(franchiseKey))
+            {
+                continue;
+            }
+
+            selected.Add(item);
+            if (isMovie)
+            {
                 moviesAdded++;
             }
-            else if (!isMovie && seriesAdded < targetSeries)
+            else
             {
-                selected.Add(item);
                 seriesAdded++;
             }
         }
@@ -240,9 +251,15 @@ public partial class AiRecommendationService
             cleaned = cleaned[..colonIdx].Trim();
         }
 
+        var dashSubIdx = cleaned.IndexOf(" -", StringComparison.Ordinal);
+        if (dashSubIdx > 4)
+        {
+            cleaned = cleaned[..dashSubIdx].Trim();
+        }
+
         return Regex.Replace(
             cleaned,
-            @"\s+(Kai|One Pace|Season\s*\d+|Part\s*\d+|Movie\s*\d*)$",
+            @"\s+(Kai|One Pace|Season\s*\d+|Part\s*\d+|Movie\s*\d*|0)$",
             string.Empty,
             RegexOptions.IgnoreCase).Trim();
     }
