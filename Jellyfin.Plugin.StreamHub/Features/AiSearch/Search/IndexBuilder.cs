@@ -94,6 +94,20 @@ public class IndexBuilder
         var startedAt = DateTime.UtcNow;
         try
         {
+            if (EmbeddingsClient.IsCircuitOpen)
+            {
+                _logger.LogInformation("AiSearch: embeddings circuit breaker open; skipping index build and preserving {Count} items.", _index.Current?.Entries.Count ?? 0);
+                LastRun = new IndexBuildResult(startedAt, DateTime.UtcNow, 0, _index.Current?.Entries.Count ?? 0, _index.Current?.Entries.Count ?? 0, "Embeddings circuit breaker open.");
+                return LastRun;
+            }
+
+            // Fast 5s single-string preflight avoids scanning 20k+ library items when the endpoint is down.
+            using (var preflightCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                preflightCts.CancelAfter(TimeSpan.FromSeconds(5));
+                await _embeddings.EmbedAsync(target, ["ping"], preflightCts.Token).ConfigureAwait(false);
+            }
+
             var result = await RunBuildAsync(target, config.EmbeddingDocumentPrefix ?? string.Empty, startedAt, progress, cancellationToken)
                 .ConfigureAwait(false);
             LastRun = result;

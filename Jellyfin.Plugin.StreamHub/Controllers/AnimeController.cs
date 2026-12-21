@@ -624,44 +624,9 @@ public class AnimeController : ControllerBase
         }
 
         var vpnProxyUrl = Config.VpnProxyUrl;
-        string? consumetFallbackBody = null;
-        if (isMasterPlaylist)
-        {
-            // Prefer consumet-proxy when it returns a rich multi-audio language-tagged playlist (e.g. ja + en + VTT subtitles);
-            // untagged direct streams (e.g. zoko) drop audio language names and subtitles.
-            try
-            {
-                using var cCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                cCts.CancelAfter(TimeSpan.FromSeconds(10));
-                using var cResp = await SharedProxyHttpClient.GetAsync(upstreamUrl, System.Net.Http.HttpCompletionOption.ResponseContentRead, cCts.Token).ConfigureAwait(false);
-                if (cResp.IsSuccessStatusCode)
-                {
-                    var cBody = await cResp.Content.ReadAsStringAsync(cCts.Token).ConfigureAwait(false);
-                    if (cBody.Contains("#EXTM3U", StringComparison.Ordinal))
-                    {
-                        var isRichMultiAudio = cBody.Contains("#EXT-X-MEDIA:TYPE=AUDIO", StringComparison.OrdinalIgnoreCase) &&
-                                               cBody.Contains("LANGUAGE=\"", StringComparison.OrdinalIgnoreCase);
-                        if (isRichMultiAudio)
-                        {
-                            var hasSub = await HasConsumetSubtitleAsync(consumetBase, provider, episodeId, cancellationToken).ConfigureAwait(false);
-                            var richRewritten = MkvRemuxHelper.RewriteConsumetHlsPlaylist(cBody, consumetBase, provider, episodeId, normCat, preferGerman: true, hasEnglishSubtitle: hasSub);
-                            _masterPlaylistCache[masterCacheKey] = (DateTime.UtcNow.AddSeconds(120), richRewritten);
-                            Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
-                            return Content(richRewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
-                        }
-
-                        consumetFallbackBody = cBody;
-                    }
-                }
-            }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException or IOException)
-            {
-                _logger.LogDebug(ex, "ConsumetHls rich master check skipped for {Provider}/{Ep}; trying DirectProxy.", provider, episodeId);
-            }
-        }
-
         if (isMasterPlaylist && Config.ConsumetDynamicDirectEnabled && !string.IsNullOrWhiteSpace(vpnProxyUrl))
         {
+            // Direct VPN exit (zoko -> privado-vpn-media) runs FIRST so playback starts in ~1s without waiting on consumet-proxy.
             var direct = await _dynamicDirectResolver.TryResolveAsync(provider, episodeId, normCat, cancellationToken, includeAlternate: false).ConfigureAwait(false);
             if (direct is not null && MkvRemuxHelper.IsAllowedDirectProxyHost(direct.Primary.Url.Host))
             {
@@ -669,8 +634,14 @@ public class AnimeController : ControllerBase
                 {
                     using var dCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     dCts.CancelAfter(TimeSpan.FromSeconds(8));
-                    using var dHttp = MkvRemuxHelper.CreateHttpClient(direct.Primary.Headers, vpnProxyUrl);
-                    using var dResp = await dHttp.GetAsync(direct.Primary.Url, dCts.Token).ConfigureAwait(false);
+                    var dHttp = GetPooledProxyHttpClient(vpnProxyUrl);
+                    using var dReq = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, direct.Primary.Url);
+                    foreach (var (hk, hv) in direct.Primary.Headers)
+                    {
+                        dReq.Headers.TryAddWithoutValidation(hk, hv);
+                    }
+
+                    using var dResp = await dHttp.SendAsync(dReq, System.Net.Http.HttpCompletionOption.ResponseContentRead, dCts.Token).ConfigureAwait(false);
                     if (dResp.IsSuccessStatusCode)
                     {
                         var dBody = await dResp.Content.ReadAsStringAsync(dCts.Token).ConfigureAwait(false);
@@ -678,12 +649,14 @@ public class AnimeController : ControllerBase
                         {
                             var refHdr = direct.Primary.Headers.TryGetValue("Referer", out var rv) ? rv : "https://zokoanime.video/";
                             var dRewritten = MkvRemuxHelper.RewriteDirectHlsPlaylist(dBody, direct.Primary.Url.ToString(), refHdr);
-                            if (await HasConsumetSubtitleAsync(consumetBase, provider, episodeId, cancellationToken).ConfigureAwait(false))
+                            using var subCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                            subCts.CancelAfter(TimeSpan.FromSeconds(2));
+                            if (await HasConsumetSubtitleAsync(consumetBase, provider, episodeId, subCts.Token).ConfigureAwait(false))
                             {
                                 dRewritten = MkvRemuxHelper.InjectEnglishSubtitle(dRewritten, provider, episodeId);
                             }
 
-                            _masterPlaylistCache[masterCacheKey] = (DateTime.UtcNow.AddSeconds(15), dRewritten);
+                            _masterPlaylistCache[masterCacheKey] = (DateTime.UtcNow.AddSeconds(60), dRewritten);
                             Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
                             return Content(dRewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
                         }
@@ -696,13 +669,33 @@ public class AnimeController : ControllerBase
             }
         }
 
-        if (consumetFallbackBody is not null)
+        if (isMasterPlaylist)
         {
-            var hasSub = await HasConsumetSubtitleAsync(consumetBase, provider, episodeId, cancellationToken).ConfigureAwait(false);
-            var fallbackRewritten = MkvRemuxHelper.RewriteConsumetHlsPlaylist(consumetFallbackBody, consumetBase, provider, episodeId, normCat, preferGerman: true, hasEnglishSubtitle: hasSub);
-            _masterPlaylistCache[masterCacheKey] = (DateTime.UtcNow.AddSeconds(120), fallbackRewritten);
-            Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
-            return Content(fallbackRewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
+            // Fallback to consumet-proxy strictly capped at 6s so dead upstreams fail fast.
+            try
+            {
+                using var cCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                cCts.CancelAfter(TimeSpan.FromSeconds(6));
+                using var cResp = await SharedProxyHttpClient.GetAsync(upstreamUrl, System.Net.Http.HttpCompletionOption.ResponseContentRead, cCts.Token).ConfigureAwait(false);
+                if (cResp.IsSuccessStatusCode)
+                {
+                    var cBody = await cResp.Content.ReadAsStringAsync(cCts.Token).ConfigureAwait(false);
+                    if (cBody.Contains("#EXTM3U", StringComparison.Ordinal))
+                    {
+                        using var subCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        subCts.CancelAfter(TimeSpan.FromSeconds(2));
+                        var hasSub = await HasConsumetSubtitleAsync(consumetBase, provider, episodeId, subCts.Token).ConfigureAwait(false);
+                        var rewritten = MkvRemuxHelper.RewriteConsumetHlsPlaylist(cBody, consumetBase, provider, episodeId, normCat, preferGerman: true, hasEnglishSubtitle: hasSub);
+                        _masterPlaylistCache[masterCacheKey] = (DateTime.UtcNow.AddSeconds(120), rewritten);
+                        Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+                        return Content(rewritten, "application/vnd.apple.mpegurl", System.Text.Encoding.UTF8);
+                    }
+                }
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException or IOException)
+            {
+                _logger.LogDebug(ex, "ConsumetHls fallback failed (6s cap) for {Provider}/{Ep}.", provider, episodeId);
+            }
         }
 
         using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -768,11 +761,24 @@ public class AnimeController : ControllerBase
         return ProxyClientCache.GetOrAdd(key, k =>
         {
             if (k == "__direct__")
+            if (k == "__direct__")
             {
-                return new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(3) }) { Timeout = TimeSpan.FromSeconds(20) };
+                return new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler
+                {
+                    PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                    ConnectTimeout = TimeSpan.FromSeconds(10),
+                    EnableMultipleHttp2Connections = true
+                }) { Timeout = TimeSpan.FromSeconds(20) };
             }
 
-            return new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { Proxy = new System.Net.WebProxy(k), UseProxy = true }) { Timeout = TimeSpan.FromSeconds(20) };
+            return new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler
+            {
+                Proxy = new System.Net.WebProxy(k),
+                UseProxy = true,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                ConnectTimeout = TimeSpan.FromSeconds(10),
+                EnableMultipleHttp2Connections = true
+            }) { Timeout = TimeSpan.FromSeconds(20) };
         });
     }
 
@@ -937,8 +943,7 @@ public class AnimeController : ControllerBase
         }
 
         var upstreamUrl = $"https://media.rezeroperfect.run/{path.TrimStart('/')}{Request.QueryString}";
-        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        using var resp = await http.GetAsync(upstreamUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        using var resp = await SharedProxyHttpClient.GetAsync(upstreamUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
         {
             return StatusCode((int)resp.StatusCode);

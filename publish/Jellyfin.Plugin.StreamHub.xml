@@ -2968,6 +2968,12 @@
             configuration changes apply immediately.
             </summary>
         </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Features.AiSearch.Search.EmbeddingsClient.ResetCircuitBreaker">
+            <summary>Resets static circuit-breaker and sticky URL state (for tests).</summary>
+        </member>
+        <member name="P:Jellyfin.Plugin.StreamHub.Features.AiSearch.Search.EmbeddingsClient.IsCircuitOpen">
+            <summary>Returns true when the embeddings endpoint circuit breaker is currently open.</summary>
+        </member>
         <member name="M:Jellyfin.Plugin.StreamHub.Features.AiSearch.Search.EmbeddingsClient.#ctor(System.Net.Http.IHttpClientFactory)">
             <summary>Initializes a new instance of the <see cref="T:Jellyfin.Plugin.StreamHub.Features.AiSearch.Search.EmbeddingsClient"/> class.</summary>
             <param name="httpClientFactory">Factory for outbound HTTP clients.</param>
@@ -4725,6 +4731,9 @@
             Enforces normalized exclusion matching, disk pruning of excluded folders,
             and retroactive deduplication of multi-version .strm files.
             </summary>
+        </member>
+        <member name="M:Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.ResetHygieneCooldownForTests">
+            <summary>Resets hygiene cooldown state (for unit tests).</summary>
         </member>
         <member name="T:Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetMetadataEnricher">
             <summary>

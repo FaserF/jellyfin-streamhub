@@ -185,57 +185,88 @@ internal static partial class ConsumetLibraryHygieneHelper
         return removed;
     }
 
+    private static readonly SemaphoreSlim HygieneLock = new(1, 1);
+    private static readonly TimeSpan HygieneCooldown = TimeSpan.FromMinutes(10);
+    private static DateTime _lastHygieneUtc = DateTime.MinValue;
+
+    /// <summary>Resets hygiene cooldown state (for unit tests).</summary>
+    internal static void ResetHygieneCooldownForTests() => _lastHygieneUtc = DateTime.MinValue;
+
     internal static int DeduplicateSeasonAndMovieStrms(
         IEnumerable<string> tvRoots,
         IEnumerable<string> movieRoots,
         bool enableMultiVersionFiles,
-        ILogger logger)
+        ILogger logger,
+        bool bypassCooldown = false)
     {
         if (enableMultiVersionFiles)
         {
             return 0;
         }
 
-        var collapsed = 0;
-        foreach (var tvRoot in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
+        if (!bypassCooldown && DateTime.UtcNow - _lastHygieneUtc < HygieneCooldown)
         {
-            try
+            return 0;
+        }
+
+        if (!HygieneLock.Wait(0))
+        {
+            return 0;
+        }
+
+        try
+        {
+            if (!bypassCooldown && DateTime.UtcNow - _lastHygieneUtc < HygieneCooldown)
             {
-                foreach (var showDir in Directory.EnumerateDirectories(tvRoot))
+                return 0;
+            }
+
+            var collapsed = 0;
+            foreach (var tvRoot in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                try
                 {
-                    foreach (var seasonDir in Directory.EnumerateDirectories(showDir, "Season *"))
+                    foreach (var showDir in Directory.EnumerateDirectories(tvRoot))
                     {
-                        collapsed += CollapseDuplicateStrmsInDir(seasonDir, isSeasonDir: true);
+                        foreach (var seasonDir in Directory.EnumerateDirectories(showDir, "Season *"))
+                        {
+                            collapsed += CollapseDuplicateStrmsInDir(seasonDir, isSeasonDir: true);
+                        }
                     }
                 }
-            }
-            catch (IOException)
-            {
-                // Ignore transient FUSE errors
-            }
-        }
-
-        foreach (var movieRoot in movieRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            try
-            {
-                foreach (var movieDir in Directory.EnumerateDirectories(movieRoot))
+                catch (IOException)
                 {
-                    collapsed += CollapseDuplicateStrmsInDir(movieDir, isSeasonDir: false);
+                    // Ignore transient FUSE errors
                 }
             }
-            catch (IOException)
+
+            foreach (var movieRoot in movieRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                // Ignore transient FUSE errors
+                try
+                {
+                    foreach (var movieDir in Directory.EnumerateDirectories(movieRoot))
+                    {
+                        collapsed += CollapseDuplicateStrmsInDir(movieDir, isSeasonDir: false);
+                    }
+                }
+                catch (IOException)
+                {
+                    // Ignore transient FUSE errors
+                }
             }
-        }
 
-        if (collapsed > 0)
+            _lastHygieneUtc = DateTime.UtcNow;
+            if (collapsed > 0)
+            {
+                logger.LogInformation("Library hygiene: collapsed {Count} duplicate multi-version/stale .strm files.", collapsed);
+            }
+
+            return collapsed;
+        }
+        finally
         {
-            logger.LogInformation("Library hygiene: collapsed {Count} duplicate multi-version/stale .strm files.", collapsed);
+            HygieneLock.Release();
         }
-
-        return collapsed;
     }
 
     internal static int CollapseDuplicateStrmsInDir(string dir, bool isSeasonDir)

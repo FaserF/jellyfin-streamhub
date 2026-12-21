@@ -48,29 +48,35 @@ public class AnimeMediaSourceProvider : IMediaSourceProvider, IHasOrder
             return Array.Empty<MediaSourceInfo>();
         }
 
-        var results = new List<MediaSourceInfo>();
-        foreach (var provider in _providers)
+        var enabled = _providers.Where(p => p.IsEnabled(config)).ToArray();
+        if (enabled.Length == 0)
         {
-            if (!provider.IsEnabled(config))
-            {
-                continue;
-            }
-
-            try
-            {
-                var sources = await provider.GetMediaSourcesAsync(item, cancellationToken).ConfigureAwait(false);
-                if (sources != null)
-                {
-                    results.AddRange(sources);
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Error checking media sources for provider {Provider}", provider.ProviderId);
-            }
+            return Array.Empty<MediaSourceInfo>();
         }
 
-        return results;
+        var tasks = enabled.Select(async provider =>
+        {
+            using var providerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            providerCts.CancelAfter(TimeSpan.FromMilliseconds(2500));
+            try
+            {
+                var sources = await provider.GetMediaSourcesAsync(item, providerCts.Token).ConfigureAwait(false);
+                return sources?.ToArray() ?? Array.Empty<MediaSourceInfo>();
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogDebug("MediaSources lookup timed out (2.5s) for provider {Provider}", provider.ProviderId);
+                return Array.Empty<MediaSourceInfo>();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogDebug(ex, "Error checking media sources for provider {Provider}", provider.ProviderId);
+                return Array.Empty<MediaSourceInfo>();
+            }
+        });
+
+        var batches = await Task.WhenAll(tasks).ConfigureAwait(false);
+        return batches.SelectMany(b => b).ToList();
     }
 
     /// <inheritdoc />

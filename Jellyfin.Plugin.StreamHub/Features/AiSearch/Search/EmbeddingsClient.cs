@@ -16,6 +16,25 @@ namespace Jellyfin.Plugin.StreamHub.Features.AiSearch.Search;
 /// </summary>
 public class EmbeddingsClient
 {
+    private static readonly TimeSpan UnreachableBreakerDuration = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan StickyUrlDuration = TimeSpan.FromMinutes(10);
+    private static string? _stickyUrl;
+    private static DateTime _stickyUrlExpiresUtc = DateTime.MinValue;
+    private static DateTime _circuitOpenUntilUtc = DateTime.MinValue;
+    private static int _consecutiveUnreachable;
+
+    /// <summary>Resets static circuit-breaker and sticky URL state (for tests).</summary>
+    public static void ResetCircuitBreaker()
+    {
+        _stickyUrl = null;
+        _stickyUrlExpiresUtc = DateTime.MinValue;
+        _circuitOpenUntilUtc = DateTime.MinValue;
+        _consecutiveUnreachable = 0;
+    }
+
+    /// <summary>Returns true when the embeddings endpoint circuit breaker is currently open.</summary>
+    public static bool IsCircuitOpen => DateTime.UtcNow < _circuitOpenUntilUtc;
+
     private readonly IHttpClientFactory _httpClientFactory;
 
     /// <summary>Initializes a new instance of the <see cref="EmbeddingsClient"/> class.</summary>
@@ -41,6 +60,11 @@ public class EmbeddingsClient
             return new List<float[]>();
         }
 
+        if (IsCircuitOpen)
+        {
+            throw new EmbeddingsException("Embeddings endpoint unreachable (circuit breaker open).", new HttpRequestException("Embeddings circuit breaker open"));
+        }
+
         using var client = _httpClientFactory.CreateClient();
         client.Timeout = TimeSpan.FromSeconds(Math.Clamp(target.TimeoutSeconds, 5, 120));
         if (!string.IsNullOrEmpty(target.ApiKey))
@@ -56,12 +80,27 @@ public class EmbeddingsClient
             client.DefaultRequestHeaders.TryAddWithoutValidation("X-Failover-Zero-Delay", "true");
         }
 
-        var candidateUrls = new List<string> { target.BaseUrl };
+        var candidateUrls = new List<string>();
+        if (_stickyUrl is not null && DateTime.UtcNow < _stickyUrlExpiresUtc)
+        {
+            candidateUrls.Add(_stickyUrl);
+        }
+
+        if (!candidateUrls.Contains(target.BaseUrl, StringComparer.OrdinalIgnoreCase))
+        {
+            candidateUrls.Add(target.BaseUrl);
+        }
+
         if (target.BaseUrl.Contains("omniroute", StringComparison.OrdinalIgnoreCase))
         {
-            candidateUrls.Add(target.BaseUrl.Replace("omniroute", "100.64.0.1", StringComparison.OrdinalIgnoreCase));
-            candidateUrls.Add(target.BaseUrl.Replace("omniroute", "172.17.0.1", StringComparison.OrdinalIgnoreCase));
-            candidateUrls.Add(target.BaseUrl.Replace("omniroute", "127.0.0.1", StringComparison.OrdinalIgnoreCase));
+            foreach (var host in new[] { "100.64.0.1", "172.17.0.1", "127.0.0.1" })
+            {
+                var alt = target.BaseUrl.Replace("omniroute", host, StringComparison.OrdinalIgnoreCase);
+                if (!candidateUrls.Contains(alt, StringComparer.OrdinalIgnoreCase))
+                {
+                    candidateUrls.Add(alt);
+                }
+            }
         }
 
         HttpResponseMessage? response = null;
@@ -79,6 +118,10 @@ public class EmbeddingsClient
                 body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 if (response.IsSuccessStatusCode)
                 {
+                    _stickyUrl = url;
+                    _stickyUrlExpiresUtc = DateTime.UtcNow.Add(StickyUrlDuration);
+                    _consecutiveUnreachable = 0;
+                    _circuitOpenUntilUtc = DateTime.MinValue;
                     lastEx = null;
                     break;
                 }
@@ -93,6 +136,11 @@ public class EmbeddingsClient
         {
             if (lastEx != null)
             {
+                if (Interlocked.Increment(ref _consecutiveUnreachable) >= 3)
+                {
+                    _circuitOpenUntilUtc = DateTime.UtcNow.Add(UnreachableBreakerDuration);
+                }
+
                 throw new EmbeddingsException($"Embeddings request failed: {lastEx.Message}", lastEx);
             }
 

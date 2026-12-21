@@ -77,7 +77,6 @@ public sealed class MusicUpgradeTask(MusicAudio sources, MusicCatalog catalog, M
 
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() =>
     [
-        new TaskTriggerInfo { Type = TaskTriggerInfoType.StartupTrigger },
-        new TaskTriggerInfo { Type = TaskTriggerInfoType.IntervalTrigger, IntervalTicks = TimeSpan.FromHours(1).Ticks }
+        new TaskTriggerInfo { Type = TaskTriggerInfoType.IntervalTrigger, IntervalTicks = TimeSpan.FromHours(6).Ticks }
     ];
 }
