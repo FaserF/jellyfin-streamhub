@@ -1,0 +1,331 @@
+const crypto = require('crypto');
+const http = require('http');
+const https = require('https');
+const { URL } = require('url');
+const { httpAgent, httpsAgent } = require('./security');
+const vpnClient = require('./vpnClient');
+
+const episodeCache = new Map();
+const animeInfoCache = new Map();
+const trendingCache = new Map();
+
+// Naruto Kai Volume to Episode mapping (Vol 1-27: Naruto 1335, Vol 28-72: Shippuden 600)
+const NARUTO_KAI_STARTS = [1, 6, 11, 16, 21, 26, 31, 37, 42, 46, 51, 56, 61, 67, 72, 77, 82, 87, 92, 97, 102, 107, 112, 118, 123, 128, 133];
+const NARUTO_KAI_MAP = {};
+NARUTO_KAI_STARTS.forEach((epNum, idx) => { NARUTO_KAI_MAP[idx + 1] = { anime: 'naruto-1335', epNum }; });
+for (let v = 28; v <= 72; v++) {
+    const epNum = Math.min(500, Math.max(1, Math.round((v - 28) * (479 / 44)) + 1));
+    NARUTO_KAI_MAP[v] = { anime: 'naruto-shippuden-600', epNum: epNum };
+}
+
+// Bleach Kai Volume to Episode mapping (36 volumes across canon episodes)
+const BLEACH_CANON_STARTS = [
+    1, 4, 8, 11, 14, 17, 19, 20,
+    21, 25, 30, 35, 40, 45, 50, 53, 56, 59, 61, 62, 63,
+    110, 115, 120, 125, 138, 145, 150, 160, 190, 200, 215, 270, 290, 305,
+    343
+];
+const BLEACH_KAI_MAP = {};
+for (let v = 1; v <= 36; v++) {
+    const epNum = BLEACH_CANON_STARTS[v - 1] || Math.min(366, v * 8);
+    BLEACH_KAI_MAP[v] = { anime: 'bleach-1369', epNum: epNum };
+}
+
+function fetchUrl(targetUrl, headers = {}, retriesLeft = 2, provider = 'hianime') {
+    return new Promise((resolve, reject) => {
+        const u = new URL(targetUrl);
+        const client = u.protocol === 'https:' ? https : http;
+        const agent = u.protocol === 'https:' ? (vpnClient.getHttpsAgent(provider) || httpsAgent) : httpAgent;
+        const req = client.get(targetUrl, {
+            agent,
+            timeout: 20000,
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+                ...headers
+            }
+        }, (res) => {
+            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+                res.resume();
+                const nextUrl = new URL(res.headers.location, targetUrl).toString();
+                return resolve(fetchUrl(nextUrl, headers, retriesLeft, provider));
+            }
+            const data = [];
+            res.on('data', chunk => data.push(chunk));
+            res.on('end', () => {
+                if ((res.statusCode === 429 || res.statusCode >= 500) && retriesLeft > 0) {
+                    const retrySec = res.statusCode === 429
+                        ? Math.min(15, Math.max(2, parseInt(res.headers['retry-after'] || '5', 10) || 5))
+                        : 1;
+                    return setTimeout(() => {
+                        fetchUrl(targetUrl, headers, retriesLeft - 1, provider).then(resolve, reject);
+                    }, retrySec * 1000);
+                }
+                const buf = Buffer.concat(data);
+                resolve({
+                    status: res.statusCode,
+                    headers: res.headers,
+                    body: buf.toString('utf-8'),
+                    buffer: buf
+                });
+            });
+            res.on('error', (err) => {
+                if (retriesLeft > 0) {
+                    return setTimeout(() => fetchUrl(targetUrl, headers, retriesLeft - 1, provider).then(resolve, reject), 600);
+                }
+                reject(err);
+            });
+        });
+        req.on('timeout', () => req.destroy(new Error('Request timeout')));
+        req.on('error', (err) => {
+            if (retriesLeft > 0) {
+                return setTimeout(() => fetchUrl(targetUrl, headers, retriesLeft - 1, provider).then(resolve, reject), 600);
+            }
+            reject(err);
+        });
+    });
+}
+
+function deobfuscate(blob) {
+    const key = Buffer.from('otaku-embed-v1');
+    const raw = Buffer.from(blob, 'base64');
+    const out = Buffer.alloc(raw.length);
+    for (let i = 0; i < raw.length; i++) {
+        out[i] = raw[i] ^ key[i % key.length];
+    }
+    return out.toString('utf-8');
+}
+
+let infoQueue = Promise.resolve();
+async function getAnimeInfo(animeId) {
+    if (animeInfoCache.has(animeId)) return animeInfoCache.get(animeId);
+    const rawId = animeId.split('-').pop();
+    const run = async () => {
+        if (animeInfoCache.has(animeId)) return animeInfoCache.get(animeId);
+        let listData = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                await new Promise(r => setTimeout(r, attempt === 0 ? 250 : 800 * attempt));
+                const resp = await fetchUrl(`https://hianime.fm/api/theme/episode/list/${rawId}`);
+                listData = JSON.parse(resp.body);
+                break;
+            } catch (e) {
+                if (attempt === 2) throw e;
+            }
+        }
+        const epHtml = (listData && listData.html) || '';
+        const episodes = [];
+        const epRegex = /data-number="(\d+)"[^>]*data-id="(\d+)"/g;
+        let epMatch;
+        while ((epMatch = epRegex.exec(epHtml)) !== null) {
+            episodes.push({
+                id: epMatch[2],
+                number: parseInt(epMatch[1], 10),
+                title: `Episode ${epMatch[1]}`
+            });
+        }
+        animeInfoCache.set(animeId, episodes);
+        return episodes;
+    };
+    const p = infoQueue.then(run, run);
+    infoQueue = p.catch(() => {});
+    return p;
+}
+
+async function computePlaylistDuration(m3u8Url, referer) {
+    try {
+        const res = await fetchUrl(m3u8Url, { 'Referer': referer });
+        let body = res.body || '';
+        let base = m3u8Url;
+        if (!body.includes('#EXTINF:')) {
+            const firstVariant = body.split('\n').map(l => l.trim()).find(l => l && !l.startsWith('#'));
+            if (!firstVariant) return null;
+            base = new URL(firstVariant, m3u8Url).toString();
+            body = (await fetchUrl(base, { 'Referer': referer })).body || '';
+        }
+        let total = 0;
+        for (const m of body.matchAll(/#EXTINF:\s*([\d.]+)/g)) {
+            total += parseFloat(m[1]);
+        }
+        return total > 0 ? Math.round(total) : null;
+    } catch {
+        return null;
+    }
+}
+
+async function resolveEpisodeStream(episodeId, category = 'sub') {
+    const cat = category === 'dub' ? 'dub' : 'sub';
+    const cacheKey = `${episodeId}:${cat}`;
+    const existing = episodeCache.get(cacheKey);
+    if (existing && (Date.now() - existing.fetchedAt < 4 * 3600 * 1000)) {
+        return existing;
+    }
+
+    const srvData = JSON.parse((await fetchUrl(`https://hianime.fm/api/theme/episode/servers?episodeId=${episodeId}`)).body);
+    const srvHtml = srvData.html || '';
+    const hasDub = /data-type="dub"/i.test(srvHtml);
+
+    const hashes = [];
+    const preferredServer = cat === 'dub' ? 'HD-1' : 'ZokoAnime';
+    const prefRe = new RegExp(`data-type="${cat}"[^>]*data-server-name="${preferredServer}"[^>]*data-hash="([^"]+)"`);
+    const prefMatch = srvHtml.match(prefRe);
+    if (prefMatch) hashes.push(prefMatch[1]);
+    const allRe = new RegExp(`data-type="${cat}"[^>]*data-hash="([^"]+)"`, 'g');
+    for (const m of srvHtml.matchAll(allRe)) {
+        if (!hashes.includes(m[1])) hashes.push(m[1]);
+    }
+    if (hashes.length === 0) {
+        for (const m of srvHtml.matchAll(/data-hash="([^"]+)"/g)) {
+            if (!hashes.includes(m[1])) hashes.push(m[1]);
+        }
+    }
+
+    if (hashes.length === 0) {
+        throw new Error('No video server found for episode');
+    }
+
+    let embedUrl = '';
+    let streamData = null;
+    for (const h of hashes) {
+        try {
+            const candidateEmbed = Buffer.from(h, 'base64').toString('utf-8');
+            if (/megaplay\.buzz/i.test(candidateEmbed)) {
+                const mpHtml = (await fetchUrl(candidateEmbed, { 'Referer': 'https://hianime.fm/' })).body;
+                const idMatch = mpHtml.match(/data-id="(\d+)"/);
+                if (!idMatch) continue;
+                const srcRaw = (await fetchUrl(`https://megaplay.buzz/stream/getSources?id=${idMatch[1]}`, {
+                    'Referer': candidateEmbed,
+                    'X-Requested-With': 'XMLHttpRequest'
+                })).body;
+                const srcJson = JSON.parse(srcRaw);
+                let fileUrl = srcJson.sources?.[0]?.file || srcJson.sources?.[0]?.url || null;
+                if (!fileUrl && srcJson.enc) {
+                    const key = Buffer.alloc(32);
+                    Buffer.from('i?LMTAx0Q6,:}50U').copy(key, 0, 0, 16);
+                    const iv = Buffer.alloc(16);
+                    Buffer.from("W0;27ToaUpl_P%'c").copy(iv, 0, 0, 16);
+                    let b64 = srcJson.enc.replace(/-/g, '+').replace(/_/g, '/');
+                    while (b64.length % 4) b64 += '=';
+                    const dec = crypto.createDecipheriv('aes-256-cbc', key, iv);
+                    const decObj = JSON.parse(Buffer.concat([dec.update(Buffer.from(b64, 'base64')), dec.final()]).toString('utf8'));
+                    fileUrl = decObj.file;
+                }
+                if (fileUrl) {
+                    embedUrl = 'https://megaplay.buzz/';
+                    streamData = {
+                        src: fileUrl,
+                        intro: srcJson.intro && srcJson.intro.end > srcJson.intro.start ? srcJson.intro : null,
+                        outro: srcJson.outro && srcJson.outro.end > srcJson.outro.start ? srcJson.outro : null,
+                        subtitles: (srcJson.tracks || [])
+                            .filter(t => t.kind === 'captions' && t.file)
+                            .map(t => ({ src: t.file, label: t.label || 'English' }))
+                    };
+                    break;
+                }
+                continue;
+            }
+            const embedRes = await fetchUrl(candidateEmbed, { 'Referer': 'https://hianime.fm/' });
+            const blobMatch = embedRes.body.match(/window\.__P\s*=\s*"([^"]+)"/);
+            if (!blobMatch) continue;
+            const parsed = JSON.parse(deobfuscate(blobMatch[1]));
+            const src = parsed.src || (parsed.sources && parsed.sources[0] ? (parsed.sources[0].file || parsed.sources[0].url) : null);
+            if (src) {
+                embedUrl = candidateEmbed;
+                streamData = parsed;
+                break;
+            }
+        } catch {
+            // Try next mirror hash
+        }
+    }
+
+    if (!streamData) {
+        throw new Error('Failed to extract stream payload');
+    }
+
+    const upstreamM3u8 = streamData.src || (streamData.sources && streamData.sources[0] ? (streamData.sources[0].file || streamData.sources[0].url) : null);
+
+    if (!upstreamM3u8) {
+        throw new Error('Stream M3U8 source not found');
+    }
+
+    const durationSeconds = await computePlaylistDuration(upstreamM3u8, embedUrl);
+    const entry = {
+        upstreamM3u8,
+        referer: embedUrl,
+        segments: new Map(),
+        subtitles: (streamData.subtitles || []).map(s => ({ url: s.src, lang: s.label || s.lang })),
+        intro: streamData.intro || null,
+        outro: streamData.outro || null,
+        hasDub,
+        durationSeconds,
+        fetchedAt: Date.now()
+    };
+    episodeCache.set(cacheKey, entry);
+    return entry;
+}
+
+async function resolveKaiVolume(map, volumeNumber) {
+    const mapping = map[volumeNumber];
+    if (!mapping) throw new Error(`Volume ${volumeNumber} not mapped`);
+    const episodes = await getAnimeInfo(mapping.anime);
+    const target = episodes.find(e => e.number === mapping.epNum) || episodes[0];
+    if (!target) throw new Error(`Episode ${mapping.epNum} not found in ${mapping.anime}`);
+    return { episodeId: target.id, anime: mapping.anime, epNum: target.number };
+}
+
+function fetchSegmentBuffer(segUrl, referer, retriesLeft = 3, provider = 'hianime') {
+    return new Promise((resolve, reject) => {
+        const u = new URL(segUrl);
+        const client = u.protocol === 'https:' ? https : http;
+        const agent = u.protocol === 'https:' ? (vpnClient.getHttpsAgent(provider) || httpsAgent) : httpAgent;
+        const retryOrFail = (err) => {
+            if (retriesLeft > 0) {
+                const delay = 300 * (4 - retriesLeft);
+                return setTimeout(() => fetchSegmentBuffer(segUrl, referer, retriesLeft - 1, provider).then(resolve, reject), delay);
+            }
+            reject(err);
+        };
+        let origin = '';
+        try { origin = referer ? new URL(referer).origin : ''; } catch (_) {}
+        const reqHeaders = {
+            'Referer': referer || '',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+        };
+        if (origin) reqHeaders['Origin'] = origin;
+        const upstreamReq = client.get(segUrl, {
+            agent,
+            timeout: 15000,
+            headers: reqHeaders
+        }, (upstreamRes) => {
+            const code = upstreamRes.statusCode || 502;
+            if (code === 408 || code === 429 || code >= 500) {
+                upstreamRes.resume();
+                return retryOrFail(new Error(`Upstream HTTP ${code}`));
+            }
+            const chunks = [];
+            let received = 0;
+            upstreamRes.on('data', (c) => { chunks.push(c); received += c.length; });
+            upstreamRes.on('end', () => {
+                const expected = parseInt(upstreamRes.headers['content-length'] || '0', 10);
+                if (expected > 0 && received < expected) {
+                    return retryOrFail(new Error(`Incomplete segment ${received}/${expected}`));
+                }
+                resolve({ status: code, body: Buffer.concat(chunks) });
+            });
+            upstreamRes.on('error', retryOrFail);
+        });
+        upstreamReq.on('timeout', () => upstreamReq.destroy(new Error('Segment timeout')));
+        upstreamReq.on('error', retryOrFail);
+    });
+}
+
+module.exports = {
+    NARUTO_KAI_MAP,
+    BLEACH_KAI_MAP,
+    trendingCache,
+    fetchUrl,
+    getAnimeInfo,
+    resolveEpisodeStream,
+    resolveKaiVolume,
+    fetchSegmentBuffer
+};

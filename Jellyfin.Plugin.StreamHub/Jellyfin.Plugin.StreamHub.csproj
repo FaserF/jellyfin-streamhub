@@ -70,8 +70,8 @@
     <EmbeddedResource Include="Configuration\ui\*" />
     <None Remove="Web\animeRequestPage.html" />
     <EmbeddedResource Include="Web\animeRequestPage.html" />
-    <None Remove="Features\AiSearch\Web\ai-search.js" />
-    <EmbeddedResource Include="Features\AiSearch\Web\ai-search.js" />
+    <None Remove="Features\AiSearch\Web\*.js" />
+    <EmbeddedResource Include="Features\AiSearch\Web\*.js" />
     <None Remove="thumb.png" />
     <EmbeddedResource Include="thumb.png" />
     <EmbeddedResource Include="Artwork\anime.png" />

@@ -1,0 +1,213 @@
+                <!-- Interactive On-Demand AI Recommendations Panel -->
+                <div class="verticalSection" style="margin-top: 32px; border-top: 1px solid rgba(255,255,255,0.15); padding-top: 20px;">
+                    <h2>On-Demand AI Recommendations</h2>
+                    <div class="selectContainer">
+                        <label class="selectLabel" for="selectRecUser">Jellyfin User</label>
+                        <select is="emby-select" id="selectRecUser" class="emby-select-withcolor emby-select"></select>
+                    </div>
+                    <div id="recLibrariesContainer" style="margin: 10px 0 14px 0; display: flex; flex-wrap: wrap; gap: 12px;"></div>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px;">
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtRecCount">Count (1-20)</label>
+                            <input id="txtRecCount" type="number" is="emby-input" min="1" max="20" value="8" />
+                        </div>
+                        <div class="selectContainer">
+                            <label class="selectLabel" for="selectRecMediaType">Media Type</label>
+                            <select is="emby-select" id="selectRecMediaType" class="emby-select-withcolor emby-select">
+                                <option value="mix_all">Mix All (Movies, Series &amp; Anime)</option>
+                                <option value="movies">Movies Only</option>
+                                <option value="series">TV Series Only</option>
+                                <option value="anime_mix">Anime Mix (Series &amp; Movies)</option>
+                                <option value="anime_series">Anime Series</option>
+                                <option value="anime_movies">Anime Movies</option>
+                            </select>
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtRecMinEpisodes">Min Episodes</label>
+                            <input id="txtRecMinEpisodes" type="number" is="emby-input" min="1" max="500" value="24" />
+                        </div>
+                        <div class="selectContainer">
+                            <label class="selectLabel" for="selectRecAudio">Audio / Dub</label>
+                            <select is="emby-select" id="selectRecAudio" class="emby-select-withcolor emby-select">
+                                <option value="en_dub">EN Dub</option>
+                                <option value="de_dub">DE Dub</option>
+                                <option value="sub">Sub</option>
+                                <option value="any">Any</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="txtRecMoodPrompt">Optional Mood / Genre / Theme Request</label>
+                        <input id="txtRecMoodPrompt" type="text" is="emby-input" placeholder="e.g. Epic Fantasy with strong story from Episode 1, no generic isekai" />
+                    </div>
+                    <div style="margin: 12px 0;">
+                        <button is="emby-button" type="button" id="btnGenerateRecommendations" class="raised button-submit">
+                            <span>Generate Recommendations</span>
+                        </button>
+                        <span id="recStatusText" style="margin-left: 12px; font-size: 0.9em; opacity: 0.85;"></span>
+                    </div>
+                    <div id="recResultsGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 16px;"></div>
+                    <!-- Category 3: Mediathek (ARD, ZDF, ORF, SRF, KiKA, ARTE, 3sat) -->
+                    <div class="verticalSection" style="margin-top: 24px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 16px;">
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input is="emby-checkbox" type="checkbox" id="chkEnableMediathek" />
+                                <span style="font-size: 1.2em; font-weight: bold;">Enable Mediathek Provider (ARD, ZDF, ORF, SRF, KiKA, ARTE, 3sat)</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">
+                                Integrates MediathekViewWeb VOD streaming (.strm) and local downloads with smart subscriptions, missing-episode sync, instance merging, Seerr/Arr bridges, and Top Streams/Recommendations.
+                            </div>
+                        </div>
+                        <div id="sectionMediathekSettings" style="display: none; padding-left: 16px; border-left: 2px solid #00a4dc; margin-top: 12px;">
+                            <div class="selectContainer">
+                                <label class="selectLabel" for="selectMediathekSyncMode">Mediathek Provisioning Mode</label>
+                                <select is="emby-select" id="selectMediathekSyncMode" class="emby-select">
+                                    <option value="Stream">Stream (.strm pointers &mdash; zero disk usage)</option>
+                                    <option value="Download">Download (Full local video/subtitle downloads via FFmpeg/HTTPS)</option>
+                                </select>
+                            </div>
+                            <div class="checkboxContainer checkboxContainer-withDescription">
+                                <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkMediathekAutoRegister" />
+                                    <span>Auto-Register Mediathek Storage Folder in Jellyfin Libraries</span>
+                                </label>
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtMediathekShowPath">Mediathek TV Shows Path</label>
+                                <input is="emby-input" type="text" id="txtMediathekShowPath" class="emby-input" placeholder="/data/mediathek/tv" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtMediathekMoviePath">Mediathek Movies Path</label>
+                                <input is="emby-input" type="text" id="txtMediathekMoviePath" class="emby-input" placeholder="/data/mediathek/movies" />
+                            </div>
+                            <div class="checkboxContainer checkboxContainer-withDescription">
+                                <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkMediathekTrending" />
+                                    <span>Enable Mediathek Top Streams Sync</span>
+                                </label>
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtMediathekTrendingChannels">Top Streams Channels (Comma-Separated)</label>
+                                <input is="emby-input" type="text" id="txtMediathekTrendingChannels" class="emby-input" placeholder="ARD,ZDF,ARTE.DE,3Sat" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtMediathekTrendingLimit">Top Streams Limit</label>
+                                <input is="emby-input" type="number" id="txtMediathekTrendingLimit" class="emby-input" min="1" max="50" value="15" />
+                            </div>
+                            <div class="checkboxContainer checkboxContainer-withDescription">
+                                <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkMediathekRecommendations" />
+                                    <span>Enable Mediathek Recommendations</span>
+                                </label>
+                            </div>
+                            <div class="checkboxContainer checkboxContainer-withDescription">
+                                <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkMediathekHomeSections" />
+                                    <span>Enable Mediathek Home Screen Sections (Top Streams &amp; Recommended)</span>
+                                </label>
+                            </div>
+                            <div class="checkboxContainer checkboxContainer-withDescription">
+                                <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkMediathekSeerr" />
+                                    <span>Enable Seerr Scan &amp; Request Bridge for Mediathek</span>
+                                </label>
+                            </div>
+                            <div class="checkboxContainer checkboxContainer-withDescription">
+                                <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkMediathekNewznab" />
+                                    <span>Enable Newznab / SABnzbd Arr Bridge for Mediathek</span>
+                                </label>
+                            </div>
+                            <div class="checkboxContainer checkboxContainer-withDescription">
+                                <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkMediathekMissingEpisodes" />
+                                    <span>Enable Missing Episodes Sync (Fill Library Gaps from Mediathek)</span>
+                                </label>
+                            </div>
+                            <div class="checkboxContainer checkboxContainer-withDescription">
+                                <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkMediathekVirtualLibrary" />
+                                    <span>Enable Virtual Mediathek Library Sync</span>
+                                </label>
+                            </div>
+                            <div class="checkboxContainer checkboxContainer-withDescription">
+                                <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkMediathekMerging" />
+                                    <span>Enable Multi-Source Instance Merging (Local Prio 1 + Stream Prio 2)</span>
+                                </label>
+                            </div>
+                            <div style="margin-top: 14px; padding: 12px; background: rgba(255,255,255,0.04); border-radius: 6px;">
+                                <h3 style="margin-top: 0;">Smart Request / Add Mediathek Subscription</h3>
+                                <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end;">
+                                    <div style="flex: 2; min-width: 180px;">
+                                        <label class="inputLabel inputLabelUnfocused" for="txtMediathekReqQuery">Show / Topic Query</label>
+                                        <input is="emby-input" type="text" id="txtMediathekReqQuery" class="emby-input" placeholder="e.g. Terra X, Tatort, Nano" />
+                                    </div>
+                                    <div style="flex: 1; min-width: 120px;">
+                                        <label class="inputLabel inputLabelUnfocused" for="txtMediathekReqChannel">Channel (Optional)</label>
+                                        <input is="emby-input" type="text" id="txtMediathekReqChannel" class="emby-input" placeholder="ZDF, ARD, ARTE.DE" />
+                                    </div>
+                                    <button is="emby-button" type="button" id="btnMediathekSmartRequest" class="raised button-submit">
+                                        <span>Request &amp; Subscribe</span>
+                                    </button>
+                                </div>
+                                <div id="mediathekSubsSummary" style="margin-top: 10px; font-size: 0.88em; opacity: 0.85;"></div>
+                            </div>
+                            <p class="fieldDescription" style="margin-top: 10px;">
+                                Mediathek integration powered by <a is="emby-linkbutton" class="button-link" href="https://mediathekviewweb.de/" target="_blank" rel="noopener noreferrer">MediathekViewWeb</a> and <a is="emby-linkbutton" class="button-link" href="https://github.com/CatNoir2006/jellyfin-plugin-MediathekViewDL" target="_blank" rel="noopener noreferrer">CatNoir2006/jellyfin-plugin-MediathekViewDL</a>.
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- AI Semantic Search Section -->
+                    <div class="verticalSection" style="margin-top: 24px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 16px;">
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input is="emby-checkbox" type="checkbox" id="chkAiSearchEnabled" />
+                                <span style="font-size: 1.2em; font-weight: bold;">Enable AI Semantic Search &amp; Natural-Language Discovery</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">
+                                Integrates local vector embeddings + natural-language search popup and native Jellyfin semantic fallback (ported from jellyfin-plugin-ai-search).
+                            </div>
+                        </div>
+                        <div id="sectionAiSearchSettings" style="display: none; padding-left: 16px; border-left: 2px solid #9c27b0; margin-top: 12px;">
+                            <div class="checkboxContainer checkboxContainer-withDescription">
+                                <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkAiSemanticSearchEnabled" />
+                                    <span>Enable Semantic Search Inside Native Jellyfin Search</span>
+                                </label>
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtAiEmbeddingEndpoint">Embedding Endpoint URL</label>
+                                <input is="emby-input" type="url" id="txtAiEmbeddingEndpoint" class="emby-input" placeholder="http://omniroute:20128/v1/embeddings" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtAiEmbeddingModel">Embedding Model</label>
+                                <input is="emby-input" type="text" id="txtAiEmbeddingModel" class="emby-input" placeholder="text-embedding-3-small" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtAiEmbeddingApiKey">Embedding API Key</label>
+                                <input is="emby-input" type="password" id="txtAiEmbeddingApiKey" class="emby-input" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtAiChatEndpoint">Chat Endpoint URL (Optional Reranking)</label>
+                                <input is="emby-input" type="url" id="txtAiChatEndpoint" class="emby-input" placeholder="http://omniroute:20128/v1/chat/completions" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtAiChatModel">Chat Model</label>
+                                <input is="emby-input" type="text" id="txtAiChatModel" class="emby-input" placeholder="auto/fast" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtAiChatApiKey">Chat API Key</label>
+                                <input is="emby-input" type="password" id="txtAiChatApiKey" class="emby-input" />
+                            </div>
+                            <button is="emby-button" type="button" id="btnAiRebuildIndex" class="raised">
+                                <span>Rebuild Semantic Vector Index</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <details style="margin-top: 18px;">
+                        <summary style="cursor: pointer; font-weight: 600;">Dismissed / Already Seen Titles (<span id="recDismissedCount">0</span>)</summary>
+                        <div id="recDismissedList" style="margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px;"></div>
+                    </details>

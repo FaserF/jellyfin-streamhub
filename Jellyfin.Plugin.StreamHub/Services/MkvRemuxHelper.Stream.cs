@@ -1,0 +1,334 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Jellyfin.Plugin.StreamHub.Providers.Consumet;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.StreamHub.Services;
+
+internal static partial class MkvRemuxHelper
+{
+    internal static async Task StreamConsumetLiveMkvAsync(
+        string consumetBaseUrl,
+        string provider,
+        string episodeId,
+        string category,
+        Stream outputStream,
+        ILogger logger,
+        CancellationToken cancellationToken,
+        string? ytDubAudioUrl = null,
+        Action? onLiveStarted = null,
+        ConsumetDynamicDirectResolver? dynamicResolver = null)
+    {
+        var preferredCat = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
+        var sourceCat = preferredCat;
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var resolved = await ResolveFfmpegInputsAsync(consumetBaseUrl, provider, episodeId, sourceCat, cancellationToken, dynamicResolver, logger).ConfigureAwait(false);
+            if (resolved == null)
+            {
+                return;
+            }
+
+            var (streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat, headers, proxyUrl) = resolved.Value;
+            var isYtDub = !string.IsNullOrWhiteSpace(ytDubAudioUrl);
+            var finalAltAudio = isYtDub ? ytDubAudioUrl : altAudioUrl;
+            var targetAudioPref = audioTracks.Count > 1 ? preferredCat : effectiveCat;
+            // Sparse subtitle streams make ffprobe (Jellyfin's analyzeduration 200M) wait for the full window on a live pipe,
+            // causing endless loading; subtitles are muxed only into the cached file.
+            var psi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, new List<ConsumetSubtitle>(), bestVideoIdx, audioTracks, "pipe:1", isPipe: true, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl);
+            using var proc = Process.Start(psi);
+            if (proc == null)
+            {
+                return;
+            }
+
+            var stderrTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
+            try
+            {
+                var headBuf = new byte[8192];
+                var headRead = 0;
+                var headTimedOut = false;
+                using var headCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                headCts.CancelAfter(TimeSpan.FromSeconds(12));
+                try
+                {
+                    while (headRead < headBuf.Length)
+                    {
+                        var n = await proc.StandardOutput.BaseStream.ReadAsync(headBuf.AsMemory(headRead, headBuf.Length - headRead), headCts.Token).ConfigureAwait(false);
+                        if (n == 0)
+                        {
+                            break;
+                        }
+
+                        headRead += n;
+                        if (headRead >= 1024)
+                        {
+                            break;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    headTimedOut = true;
+                }
+
+                if (headTimedOut || headRead == 0)
+                {
+                    try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { /* already exited */ }
+                    var errTail = string.Empty;
+                    try
+                    {
+                        var errText = await stderrTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+                        if (!string.IsNullOrWhiteSpace(errText))
+                        {
+                            errTail = errText.Trim().Replace('\n', ' ').Replace('\r', ' ');
+                            if (errTail.Length > 360) errTail = errTail[^360..];
+                        }
+                    }
+                    catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or IOException)
+                    {
+                        // stderr drain is best-effort only
+                    }
+
+                    logger.LogWarning("Consumet live MKV produced no data ({Reason}) for {Provider}/{Ep} source={Src}; {Next}{Err}", headTimedOut ? "timeout" : "exit", provider, episodeId, sourceCat, sourceCat == "dub" ? "falling back to sub" : "retrying", string.IsNullOrEmpty(errTail) ? string.Empty : $" | stderr={errTail}");
+                    InputCache.TryRemove($"{provider}_{episodeId}_{sourceCat}", out _);
+                    dynamicResolver?.Invalidate(provider, episodeId, sourceCat);
+                    if (sourceCat == "dub")
+                    {
+                        sourceCat = "sub";
+                        continue;
+                    }
+
+                    if (attempt == 0)
+                    {
+                        await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    return;
+                }
+
+                MarkLiveStreamed(provider, episodeId, preferredCat);
+                onLiveStarted?.Invoke();
+                await outputStream.WriteAsync(headBuf.AsMemory(0, headRead), cancellationToken).ConfigureAwait(false);
+                await proc.StandardOutput.BaseStream.CopyToAsync(outputStream, 65536, cancellationToken).ConfigureAwait(false);
+                await outputStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                if (proc.ExitCode != 0)
+                {
+                    var err = await stderrTask.ConfigureAwait(false);
+                    logger.LogWarning("Consumet live MKV stream exited with {Code} for {Provider}/{Ep}: {Err}", proc.ExitCode, provider, episodeId, err);
+                }
+
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { /* already exited */ }
+                throw;
+            }
+            catch (IOException)
+            {
+                return;
+            }
+            finally
+            {
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { /* already exited */ }
+            }
+        }
+    }
+
+    internal static Task<string?> EnsureConsumetMkvAsync(
+        string consumetBaseUrl,
+        string provider,
+        string episodeId,
+        ILogger logger,
+        CancellationToken cancellationToken) =>
+        EnsureConsumetMkvAsync(consumetBaseUrl, provider, episodeId, "sub", logger, cancellationToken);
+
+    private static readonly ConcurrentDictionary<string, DateTime> ConsumetNegativeCache = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static bool IsInConsumetNegativeCache(string provider, string episodeId, string category)
+    {
+        var cat = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
+        return ConsumetNegativeCache.TryGetValue($"{provider}:{episodeId}:{cat}", out var until) && DateTime.UtcNow < until;
+    }
+
+    internal static void MarkConsumetFailure(string provider, string episodeId, string category)
+    {
+        var cat = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
+        ConsumetNegativeCache[$"{provider}:{episodeId}:{cat}"] = DateTime.UtcNow.AddMinutes(5);
+    }
+
+    internal static void ClearConsumetNegativeCache() => ConsumetNegativeCache.Clear();
+
+    internal static async Task<string?> EnsureConsumetMkvAsync(
+        string consumetBaseUrl,
+        string provider,
+        string episodeId,
+        string category,
+        ILogger logger,
+        CancellationToken cancellationToken,
+        string? ytDubId = null,
+        string? ytDubAudioUrl = null,
+        ConsumetDynamicDirectResolver? dynamicResolver = null,
+        bool isPrefetch = false)
+    {
+        const string cacheDir = "/tmp/animekai-consumet-cache";
+        const int maxFiles = MkvDualAudioHelper.DefaultMaxCacheFiles;
+        const long maxBytes = MkvDualAudioHelper.DefaultMaxCacheBytes;
+        Directory.CreateDirectory(cacheDir);
+
+        var cat = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
+        var suffix = cat == "dub" ? "_dub" : string.Empty;
+        var ytSuffix = !string.IsNullOrWhiteSpace(ytDubId) ? $"_yt_{ytDubId}" : string.Empty;
+        var safeKey = $"{provider}_{episodeId}{suffix}{ytSuffix}".Replace('/', '_').Replace('\\', '_').Replace(' ', '_');
+        var cachePath = Path.Combine(cacheDir, $"{safeKey}.mkv");
+        if (File.Exists(cachePath))
+        {
+            if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, null, logger, cancellationToken).ConfigureAwait(false))
+            {
+                MkvDualAudioHelper.Touch(cachePath);
+                return cachePath;
+            }
+
+            try { File.Delete(cachePath); } catch (IOException) { /* busy */ }
+        }
+
+        if (IsInConsumetNegativeCache(provider, episodeId, cat) && dynamicResolver is null)
+        {
+            logger.LogDebug("ConsumetNegativeCache hit for {Provider}/{Ep} ({Cat}); failing fast.", provider, episodeId, cat);
+            return null;
+        }
+
+        var globalGate = MkvDualAudioHelper.GlobalActiveRemuxGate;
+        if (isPrefetch)
+        {
+            if (!await globalGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+            {
+                logger.LogDebug("Skipping prefetch for {Provider}/{Ep} ({Cat}): active remux already running.", provider, episodeId, cat);
+                return null;
+            }
+        }
+        else
+        {
+            await globalGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        var sw = Stopwatch.StartNew();
+
+        var gate = RemuxLocks.GetOrAdd($"c_{safeKey}", _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var partPath = $"{cachePath}.part";
+        try
+        {
+            if (File.Exists(cachePath))
+            {
+                if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, null, logger, cancellationToken).ConfigureAwait(false))
+                {
+                    MkvDualAudioHelper.Touch(cachePath);
+                    return cachePath;
+                }
+
+                try { File.Delete(cachePath); } catch (IOException) { /* busy */ }
+            }
+
+            MkvDualAudioHelper.PruneCache(cacheDir, maxFiles, maxBytes);
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                using var resolveCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                resolveCts.CancelAfter(TimeSpan.FromSeconds(15));
+                (string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers, string? ProxyUrl)? resolved;
+                try
+                {
+                    resolved = await ResolveFfmpegInputsAsync(consumetBaseUrl, provider, episodeId, cat, resolveCts.Token, dynamicResolver, logger).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    logger.LogWarning("ResolveFfmpegInputs timed out after 15s for {Provider}/{Ep} ({Cat}, attempt {Attempt}).", provider, episodeId, cat, attempt + 1);
+                    if (attempt == 0) continue;
+                    MarkConsumetFailure(provider, episodeId, cat);
+                    return null;
+                }
+
+                if (resolved == null)
+                {
+                    MarkConsumetFailure(provider, episodeId, cat);
+                    return null;
+                }
+
+                var (streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat, headers, proxyUrl) = resolved.Value;
+                var isYtDub = !string.IsNullOrWhiteSpace(ytDubAudioUrl);
+                var finalAltAudio = isYtDub ? ytDubAudioUrl : altAudioUrl;
+                var targetAudioPref = audioTracks.Count > 1 ? cat : effectiveCat;
+                var psi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, subs, bestVideoIdx, audioTracks, partPath, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl);
+
+                using var proc = Process.Start(psi);
+                if (proc == null)
+                {
+                    MarkConsumetFailure(provider, episodeId, cat);
+                    return null;
+                }
+
+                var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
+                await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                var stderr = await stderrTask.ConfigureAwait(false);
+
+                var validMkv = proc.ExitCode == 0 && File.Exists(partPath) &&
+                    await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(partPath, durationSeconds, logger, cancellationToken).ConfigureAwait(false);
+
+                if (!validMkv)
+                {
+                    logger.LogWarning("Consumet MKV remux incomplete/failed ({ExitCode}, attempt {Attempt}) for {Provider}/{Ep}: {Err}", proc.ExitCode, attempt + 1, provider, episodeId, stderr);
+                    if (File.Exists(partPath))
+                    {
+                        try { File.Delete(partPath); } catch (IOException) { /* busy */ }
+                    }
+
+                    InputCache.TryRemove($"{provider}_{episodeId}_{cat}", out _);
+                    if (attempt == 0)
+                    {
+                        await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    MarkConsumetFailure(provider, episodeId, cat);
+                    return null;
+                }
+
+                ConsumetNegativeCache.TryRemove($"{provider}:{episodeId}:{cat}", out _);
+                File.Move(partPath, cachePath, overwrite: true);
+                MkvDualAudioHelper.Touch(cachePath);
+                var sizeMb = new FileInfo(cachePath).Length / (1024.0 * 1024.0);
+                logger.LogInformation("Cached Consumet MKV {Provider}/{Ep} ({Cat}, prefetch={Prefetch}, size={SizeMb:F1}MB, elapsed={ElapsedMs}ms)", provider, episodeId, cat, isPrefetch, sizeMb, sw.ElapsedMilliseconds);
+                return cachePath;
+            }
+
+            MarkConsumetFailure(provider, episodeId, cat);
+            return null;
+        }
+        catch
+        {
+            if (File.Exists(partPath))
+            {
+                try { File.Delete(partPath); } catch (IOException) { /* busy */ }
+            }
+
+            throw;
+        }
+        finally
+        {
+            gate.Release();
+            globalGate.Release();
+        }
+    }
+
+}
