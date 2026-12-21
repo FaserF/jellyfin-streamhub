@@ -1,21 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "github>FaserF/repo-template//renovate/default"
-  ],
-  "packageRules": [
-    {
-      "description": "Pin Jellyfin 12 (.NET 10) NuGet runtime dependencies below .NET 11 to prevent assembly load failures",
-      "matchManagers": [
-        "nuget"
-      ],
-      "matchPackageNames": [
-        "Microsoft.Data.Sqlite",
-        "Npgsql",
-        "/^Microsoft\\.EntityFrameworkCore/",
-        "/^Microsoft\\.Extensions\\./"
-      ],
-      "allowedVersions": "<11.0.0"
-    }
+    "github>FaserF/repo-template//renovate/default",
+    "github>FaserF/repo-template//renovate/jellyfin-plugin"
   ]
 }
