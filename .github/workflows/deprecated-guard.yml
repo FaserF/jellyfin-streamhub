@@ -1,0 +1,17 @@
+name: Deprecated Repository Guard
+
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  guard:
+    uses: FaserF/repo-template/.github/workflows/reusable-deprecated-guard.yml@v6
+    secrets: inherit
