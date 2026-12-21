@@ -9,6 +9,22 @@
     "imageUrl": "https://raw.githubusercontent.com/FaserF/jellyfin-streamhub/main/Jellyfin.Plugin.StreamHub/thumb.png",
     "versions": [
       {
+        "version": "1.4.4.0",
+        "changelog": "- recommendations: Harden OmniRoute content extraction with retry and shrink round-0 buffer\n- release: Read updated manifest.json from default branch in post-release verify\n- Harden OmniRoute response parsing/retry and fix post-release manifest MD5 verification",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/FaserF/jellyfin-streamhub/releases/download/v1.4.4/animekai.zip",
+        "checksum": "99342fa93098de7bb33370ccfa5ee630",
+        "timestamp": "2026-12-21T16:44:30Z"
+      },
+      {
+        "version": "1.4.4.0",
+        "changelog": "- recommendations: Harden OmniRoute content extraction with retry and shrink round-0 buffer\n- release: Read updated manifest.json from default branch in post-release verify\n- Harden OmniRoute response parsing/retry and fix post-release manifest MD5 verification",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/FaserF/jellyfin-streamhub/releases/download/v1.4.4/animekai.zip",
+        "checksum": "99342fa93098de7bb33370ccfa5ee630",
+        "timestamp": "2026-12-21T16:44:30Z"
+      },
+      {
         "version": "1.4.3.0",
         "changelog": "- recommendations: Keep movie+series quota sum equal to requested count and deduplicate franchises per batch\n- Fix AI recommendation quota contradiction (count == movies + series) and per-batch franchise deduplication",
         "targetAbi": "10.10.0.0",
