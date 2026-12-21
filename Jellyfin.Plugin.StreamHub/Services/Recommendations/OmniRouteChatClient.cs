@@ -13,7 +13,7 @@ namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 
 /// <summary>
 /// OpenAI-compatible chat completions client for OmniRoute (adapted from jellyfin-plugin-ai-search DirectChatClient).
-/// Automatically negotiates <c>max_tokens</c> vs <c>max_completion_tokens</c> and optional <c>response_format</c>.
+/// Automatically negotiates <c>max_tokens</c> vs <c>max_completion_tokens</c> and retries transient empty responses.
 /// </summary>
 public class OmniRouteChatClient
 {
@@ -31,6 +31,14 @@ public class OmniRouteChatClient
         _httpClient = httpClient;
         _logger = logger;
     }
+
+    /// <summary>
+    /// Resolves the effective OmniRoute API key from plugin config or environment variable.
+    /// </summary>
+    public static string? ResolveApiKey(PluginConfiguration config)
+        => !string.IsNullOrWhiteSpace(config.OmniRouteApiKey)
+            ? config.OmniRouteApiKey.Trim()
+            : Environment.GetEnvironmentVariable("OMNIROUTE_API_KEY")?.Trim();
 
     /// <summary>
     /// Calls the configured OmniRoute <c>/chat/completions</c> endpoint and returns the assistant message content.
@@ -57,14 +65,11 @@ public class OmniRouteChatClient
             : (string.IsNullOrWhiteSpace(config.OmniRouteModel) ? "chat-cascade" : config.OmniRouteModel.Trim());
 
         var maxTokens = maxTokensOverride is > 0 ? maxTokensOverride.Value : DefaultMaxTokens;
-        var temperature = temperatureOverride ?? 0.7;
+        var temperature = temperatureOverride ?? 0.6;
 
         var cacheKey = $"{endpoint}|{model}";
         var useMaxCompletionTokens = UseMaxCompletionTokensCache.GetValueOrDefault(cacheKey, false);
-
-        var apiKey = !string.IsNullOrWhiteSpace(config.OmniRouteApiKey)
-            ? config.OmniRouteApiKey.Trim()
-            : Environment.GetEnvironmentVariable("OMNIROUTE_API_KEY")?.Trim();
+        var apiKey = ResolveApiKey(config);
 
         for (var attempt = 0; attempt < 2; attempt++)
         {
@@ -82,7 +87,20 @@ public class OmniRouteChatClient
             if (response.IsSuccessStatusCode)
             {
                 UseMaxCompletionTokensCache[cacheKey] = useMaxCompletionTokens;
-                return ExtractAssistantContent(body);
+                var content = ExtractAssistantContent(body);
+                if (!string.IsNullOrWhiteSpace(content))
+                {
+                    return content;
+                }
+
+                if (attempt == 0)
+                {
+                    _logger.LogDebug("OmniRoute returned empty content on attempt 1; retrying with lower temperature.");
+                    temperature = 0.3;
+                    continue;
+                }
+
+                return string.Empty;
             }
 
             if (attempt == 0 && (int)response.StatusCode is 400 or 422 &&

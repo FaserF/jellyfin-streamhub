@@ -1,22 +1,25 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Models;
-using Jellyfin.Plugin.StreamHub.Providers.Consumet;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 
 public partial class AiRecommendationService
 {
+    private static readonly Regex ThinkBlockRegex = new(@"<think>.*?</think>", RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+    private static readonly Regex CodeFenceRegex = new(@"```(?:json)?\s*(.*?)\s*```", RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
     /// <summary>
-    /// Parses a JSON array of recommendations from LLM output, tolerating markdown code fences.
+    /// Parses a JSON array (or object wrapper like <c>{"recommendations":[...]}</c>) of recommendations from LLM output,
+    /// tolerating <c>&lt;think&gt;</c> blocks, markdown code fences, trailing commas, and individual malformed entries.
     /// </summary>
     public static List<RecommendationItem> ParseRecommendations(string rawContent)
     {
@@ -25,29 +28,141 @@ public partial class AiRecommendationService
             return new List<RecommendationItem>();
         }
 
-        var trimmed = rawContent.Trim();
-        var startIdx = trimmed.IndexOf('[');
-        var endIdx = trimmed.LastIndexOf(']');
-        if (startIdx < 0 || endIdx <= startIdx)
+        var cleaned = ThinkBlockRegex.Replace(rawContent, string.Empty).Trim();
+        var fenceMatch = CodeFenceRegex.Match(cleaned);
+        if (fenceMatch.Success)
+        {
+            cleaned = fenceMatch.Groups[1].Value.Trim();
+        }
+
+        var jsonSlice = ExtractJsonArraySlice(cleaned);
+        if (string.IsNullOrWhiteSpace(jsonSlice))
         {
             return new List<RecommendationItem>();
         }
 
-        var jsonSlice = trimmed.Substring(startIdx, endIdx - startIdx + 1);
-        var items = JsonSerializer.Deserialize<List<RecommendationItem>>(jsonSlice, JsonOptions) ?? new List<RecommendationItem>();
-        foreach (var item in items)
+        try
         {
-            item.Slug = SeerrBridgeService.ToSlug(item.Title);
+            var items = JsonSerializer.Deserialize<List<RecommendationItem>>(jsonSlice, JsonOptions);
+            if (items != null)
+            {
+                return FinalizeParsedItems(items);
+            }
+        }
+        catch (JsonException)
+        {
+            // Fall through to resilient per-element parsing below.
         }
 
-        return items;
+        var recovered = new List<RecommendationItem>();
+        try
+        {
+            using var doc = JsonDocument.Parse(jsonSlice, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    if (el.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        var item = el.Deserialize<RecommendationItem>(JsonOptions);
+                        if (item != null && !string.IsNullOrWhiteSpace(item.Title))
+                        {
+                            recovered.Add(item);
+                        }
+                    }
+                    catch (JsonException)
+                    {
+                        // Skip invalid element without losing the rest of the response.
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            return new List<RecommendationItem>();
+        }
+
+        return FinalizeParsedItems(recovered);
+    }
+
+    private static string? ExtractJsonArraySlice(string cleaned)
+    {
+        var objStart = cleaned.IndexOf('{');
+        var arrStart = cleaned.IndexOf('[');
+        if (objStart >= 0 && (arrStart < 0 || objStart < arrStart))
+        {
+            var objEnd = cleaned.LastIndexOf('}');
+            if (objEnd > objStart)
+            {
+                var objSlice = cleaned.Substring(objStart, objEnd - objStart + 1);
+                try
+                {
+                    using var doc = JsonDocument.Parse(objSlice, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var key in new[] { "recommendations", "items", "results", "data", "picks" })
+                        {
+                            if (doc.RootElement.TryGetProperty(key, out var prop) && prop.ValueKind == JsonValueKind.Array)
+                            {
+                                return prop.GetRawText();
+                            }
+                        }
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Fall back to direct array slicing below.
+                }
+            }
+        }
+
+        if (arrStart < 0)
+        {
+            return null;
+        }
+
+        var arrEnd = cleaned.LastIndexOf(']');
+        return arrEnd > arrStart ? cleaned.Substring(arrStart, arrEnd - arrStart + 1) : null;
+    }
+
+    private static List<RecommendationItem> FinalizeParsedItems(List<RecommendationItem> items)
+    {
+        var result = new List<RecommendationItem>(items.Count);
+        foreach (var item in items)
+        {
+            if (string.IsNullOrWhiteSpace(item.Title))
+            {
+                continue;
+            }
+
+            item.Title = item.Title.Trim();
+            item.Slug = SeerrBridgeService.ToSlug(item.Title);
+            result.Add(item);
+        }
+
+        return result;
     }
 
     /// <summary>
-    /// Evaluates whether a recommendation item passes SuggestArr-parity quality, year, genre, language, and runtime filters.
+    /// Evaluates whether a recommendation item passes quality, noise-genre, year, genre, language, and runtime filters.
     /// </summary>
     public static bool PassesFilters(RecommendationItem item, RecommendationRequest request, PluginConfiguration config)
     {
+        if (TasteProfileHelpers.IsJunkTitle(item.Title))
+        {
+            return false;
+        }
+
+        if (TasteProfileHelpers.HasUnrequestedNoiseGenre(item.Genres, request.MoodPrompt))
+        {
+            return false;
+        }
+
         var scope = (request.MediaType ?? string.Empty).Trim().ToLowerInvariant();
         var itemType = string.Equals(item.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "series";
         if (scope is "movies" or "anime_movies" && itemType != "movie")
@@ -134,41 +249,60 @@ public partial class AiRecommendationService
             localLibIds,
             localLibNames,
             mediaType,
-            config);
+            config,
+            profile.StartedSeriesIds,
+            profile.SeriesEpisodeCounts);
 
-        var dismissedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var excludedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var d in dismissed)
         {
-            AddExclusionKeys(dismissedSet, d.Title);
+            AddExclusionKeys(excludedSet, d.Title);
         }
 
         var minRating = request.MinRating ?? config.RecommendationMinRating;
         var minYear = request.MinYear ?? config.RecommendationMinYear;
         var maxYear = request.MaxYear ?? config.RecommendationMaxYear;
+        var hasExplicitQuotas = request.MovieCount.HasValue || request.SeriesCount.HasValue;
 
-        var filtered = candidates
-            .Where(c => !dismissedSet.Contains(c.Title))
+        var scored = candidates
+            .Where(c => !IsTitleExcluded(c.Title, excludedSet))
+            .Where(c => !TasteProfileHelpers.HasUnrequestedNoiseGenre(c.Genres, request.MoodPrompt))
             .Where(c => minRating <= 0 || !c.CommunityRating.HasValue || c.CommunityRating.Value >= minRating)
             .Where(c => minYear <= 0 || !c.Year.HasValue || c.Year.Value >= minYear)
             .Where(c => maxYear <= 0 || !c.Year.HasValue || c.Year.Value <= maxYear)
-            .OrderByDescending(c => c.CommunityRating ?? 0)
-            .ThenByDescending(c => c.Year ?? 0)
+            .Select(c => (Candidate: c, Score: ScoreLocalCandidate(c, profile, request.MinEpisodes)))
+            .Where(x => PassesFilters(MapLocalCandidate(x.Candidate, string.Empty, "local"), request, config))
+            .OrderByDescending(x => x.Score)
             .ToList();
 
         var selected = new List<RecommendationItem>();
-        if (config.EnableAiRecommendations && !string.IsNullOrWhiteSpace(config.OmniRouteApiKey) && filtered.Count > 0)
+        var modelUsed = "local-taste-scored";
+        var hasOmniKey = !string.IsNullOrWhiteSpace(OmniRouteChatClient.ResolveApiKey(config));
+
+        if (config.EnableAiRecommendations && hasOmniKey && scored.Count > 0)
         {
-            var topPool = filtered.Take(40).ToList();
+            var topPool = BuildBalancedLocalPool(scored.Select(x => x.Candidate).ToList(), hasExplicitQuotas, targetMovies, targetSeries, 60);
             var promptBuilder = new StringBuilder();
-            promptBuilder.AppendLine("Select the best matching unwatched local titles for this user.");
+            promptBuilder.AppendLine($"Select the best matching unwatched local titles for user '{profile.Username}'.");
+            if (hasExplicitQuotas)
+            {
+                promptBuilder.AppendLine($"STRICT QUOTA: Select {targetMovies} movies ([movie]) and {targetSeries} series ([tv]).");
+            }
+
             if (!string.IsNullOrWhiteSpace(request.MoodPrompt))
             {
                 promptBuilder.AppendLine($"Mood/Prompt: {request.MoodPrompt}");
             }
 
-            promptBuilder.AppendLine($"User likes: {string.Join(", ", profile.CompletedHits.Take(15))}");
+            if (profile.GenreWeights.Count > 0)
+            {
+                promptBuilder.AppendLine($"Top genres: {string.Join(", ", profile.GenreWeights.OrderByDescending(kv => kv.Value).Take(8).Select(kv => kv.Key))}");
+            }
+
+            promptBuilder.AppendLine($"Anime ratio: {(int)Math.Round(profile.AnimeAffinityRatio * 100)}%");
+            promptBuilder.AppendLine($"User likes: {string.Join(", ", profile.CompletedHits.Take(20))}");
             promptBuilder.AppendLine($"User dropped: {string.Join(", ", profile.DroppedEarly.Take(10))}");
-            promptBuilder.AppendLine($"Return JSON array of up to {count} objects with fields: title, reason.");
+            promptBuilder.AppendLine($"Return ONLY a JSON array of up to {count} objects with fields: title, reason.");
             promptBuilder.AppendLine("Candidates:");
             foreach (var c in topPool)
             {
@@ -179,56 +313,46 @@ public partial class AiRecommendationService
             {
                 var aiRaw = await _chatClient.CompleteAsync(
                     config,
-                    "You are a media recommender. Return ONLY a valid JSON array.",
+                    "You are an expert media recommender. Return ONLY a valid JSON array with no markdown or <think> tags.",
                     promptBuilder.ToString(),
                     cancellationToken).ConfigureAwait(false);
 
-                using var doc = JsonDocument.Parse(aiRaw);
-                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                var parsed = ParseRecommendations(aiRaw);
+                foreach (var pick in parsed)
                 {
-                    foreach (var el in doc.RootElement.EnumerateArray())
+                    var match = topPool.FirstOrDefault(c => string.Equals(NormalizeTitleKey(c.Title), NormalizeTitleKey(pick.Title), StringComparison.OrdinalIgnoreCase))
+                        ?? topPool.FirstOrDefault(c => c.Title.Contains(pick.Title, StringComparison.OrdinalIgnoreCase));
+                    if (match != null && selected.All(s => !string.Equals(NormalizeTitleKey(s.Title), NormalizeTitleKey(match.Title), StringComparison.OrdinalIgnoreCase)))
                     {
-                        var title = el.TryGetProperty("title", out var tProp) ? tProp.GetString() : null;
-                        var reason = el.TryGetProperty("reason", out var rProp) ? rProp.GetString() : null;
-                        if (string.IsNullOrWhiteSpace(title))
-                        {
-                            continue;
-                        }
-
-                        var match = topPool.FirstOrDefault(c => string.Equals(c.Title, title.Trim(), StringComparison.OrdinalIgnoreCase))
-                            ?? topPool.FirstOrDefault(c => c.Title.Contains(title.Trim(), StringComparison.OrdinalIgnoreCase));
-                        if (match != null && selected.All(s => !string.Equals(s.Title, match.Title, StringComparison.OrdinalIgnoreCase)))
-                        {
-                            selected.Add(MapLocalCandidate(match, reason ?? $"Unwatched in {match.LibraryName}", "local_ai"));
-                            if (selected.Count >= count)
-                            {
-                                break;
-                            }
-                        }
+                        selected.Add(MapLocalCandidate(match, string.IsNullOrWhiteSpace(pick.Reason) ? $"Unwatched in {match.LibraryName}" : pick.Reason, "local_ai"));
                     }
+                }
+
+                selected = SelectWithQuotas(selected, request, targetMovies, targetSeries, count);
+                if (selected.Count > 0)
+                {
+                    modelUsed = $"local-taste-ai ({(string.IsNullOrWhiteSpace(config.OmniRouteModel) ? "chat-cascade" : config.OmniRouteModel)})";
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogWarning(ex, "AI ranking for local-only recommendations failed; falling back to rating sort.");
+                _logger.LogWarning(ex, "AI ranking for local-only recommendations failed; falling back to taste score sort.");
             }
         }
 
         if (selected.Count < count)
         {
-            foreach (var c in filtered)
-            {
-                if (selected.Any(s => string.Equals(s.Title, c.Title, StringComparison.OrdinalIgnoreCase)))
-                {
-                    continue;
-                }
-
-                selected.Add(MapLocalCandidate(c, $"Unwatched in {c.LibraryName} (Rating {c.CommunityRating?.ToString("0.0") ?? "N/A"})", "local"));
-                if (selected.Count >= count)
-                {
-                    break;
-                }
-            }
+            var existingKeys = new HashSet<string>(selected.Select(s => NormalizeTitleKey(s.Title)), StringComparer.OrdinalIgnoreCase);
+            var remMovies = Math.Max(0, targetMovies - selected.Count(i => string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase)));
+            var remSeries = Math.Max(0, targetSeries - selected.Count(i => !string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase)));
+            var fallbackItems = scored
+                .Where(x => !existingKeys.Contains(NormalizeTitleKey(x.Candidate.Title)))
+                .Select(x => MapLocalCandidate(
+                    x.Candidate,
+                    $"Unwatched in {x.Candidate.LibraryName} (★ {x.Candidate.CommunityRating?.ToString("0.0") ?? "N/A"}, taste score {x.Score:0.0})",
+                    "local"))
+                .ToList();
+            selected.AddRange(SelectWithQuotas(fallbackItems, request, remMovies, remSeries, count - selected.Count));
         }
 
         return new RecommendationResponse
@@ -236,22 +360,12 @@ public partial class AiRecommendationService
             UserId = profile.UserId,
             Username = profile.Username,
             AnalyzedLibraries = profile.AnalyzedLibraries,
-            Items = selected
+            Items = selected,
+            ModelUsed = modelUsed,
+            TasteSummary = BuildTasteSummary(profile),
+            GeneratedAtUtc = DateTime.UtcNow
         };
     }
-
-    private static RecommendationItem MapLocalCandidate(LocalMediaCandidate c, string reason, string metadataSource)
-        => new()
-        {
-            Title = c.Title,
-            Year = c.Year,
-            MediaType = c.MediaType,
-            Genres = c.Genres,
-            Rating = c.CommunityRating,
-            Reason = reason,
-            TmdbId = c.TmdbId,
-            MetadataSource = metadataSource
-        };
 
     private static (int TargetMovies, int TargetSeries, int TotalCount) ResolveQuotas(RecommendationRequest request, PluginConfiguration config)
     {
@@ -281,17 +395,11 @@ public partial class AiRecommendationService
                 return string.Equals(request.MediaType, "anime_series", StringComparison.OrdinalIgnoreCase) ? "anime_series" : "series";
             }
 
-            if (!string.IsNullOrWhiteSpace(request.MediaType))
-            {
-                return request.MediaType.Trim().ToLowerInvariant();
-            }
-
-            return "mix_all";
+            return !string.IsNullOrWhiteSpace(request.MediaType) ? request.MediaType.Trim().ToLowerInvariant() : "mix_all";
         }
 
         return string.IsNullOrWhiteSpace(request.MediaType)
             ? (string.IsNullOrWhiteSpace(config.RecommendationDefaultMediaType) ? "mix_all" : config.RecommendationDefaultMediaType)
             : request.MediaType.Trim().ToLowerInvariant();
     }
-
 }

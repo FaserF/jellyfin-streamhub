@@ -2,26 +2,26 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
-using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Models;
-using Jellyfin.Plugin.StreamHub.Providers.Consumet;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 
 /// <summary>
 /// Orchestrates unified AI + Trending recommendations using OmniRoute (optional),
-/// user taste analysis, dismissal exclusions, Seerr/Jikan/Consumet discovery, and auto-provisioning.
+/// episode-aware user taste analysis, dismissal exclusions, Seerr/Jikan/Consumet discovery, and auto-provisioning.
 /// </summary>
 public partial class AiRecommendationService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        PropertyNameCaseInsensitive = true
+        PropertyNameCaseInsensitive = true,
+        AllowTrailingCommas = true,
+        ReadCommentHandling = JsonCommentHandling.Skip
     };
 
     private readonly UserTasteProfileService _tasteService;
@@ -31,7 +31,6 @@ public partial class AiRecommendationService
     private readonly StreamRequestService _requestService;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<AiRecommendationService> _logger;
-
     private readonly SeerrDiscoveryScorer _discoveryScorer;
 
     /// <summary>
@@ -57,7 +56,7 @@ public partial class AiRecommendationService
     }
 
     /// <summary>
-    /// Generates enriched, personalized recommendations (AI + optional Trending context, with Trending fallback when AI is disabled/unavailable).
+    /// Generates enriched, personalized recommendations (AI + optional Trending context, with retry &amp; taste-aware fallback).
     /// </summary>
     public async Task<RecommendationResponse> GenerateAsync(
         RecommendationRequest request,
@@ -96,42 +95,13 @@ public partial class AiRecommendationService
             _ => config.EnableAiRecommendations
         };
         var allowDiscoveryFallback = source != "ai";
-
-        var excludedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "pokemon",
-            "pokémon"
-        };
-        foreach (var raw in profile.AllOwnedTitles.Concat(dismissed.Select(d => d.Title)))
-        {
-            AddExclusionKeys(excludedSet, raw);
-        }
-
-        if (!string.IsNullOrWhiteSpace(config.ConsumetSubscribedShows))
-        {
-            foreach (var slug in config.ConsumetSubscribedShows.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                var readable = System.Text.RegularExpressions.Regex.Replace(slug, @"-\d+$", string.Empty).Replace('-', ' ').Trim();
-                AddExclusionKeys(excludedSet, readable);
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(config.ConsumetExcludedShows))
-        {
-            foreach (var excludedToken in config.ConsumetExcludedShows.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                var readable = System.Text.RegularExpressions.Regex.Replace(excludedToken, @"-(?=[0-9a-f]*\d)[0-9a-f]{5}(?:-\d+)?$|-\d+$", string.Empty, System.Text.RegularExpressions.RegexOptions.IgnoreCase)
-                    .Replace('-', ' ')
-                    .Trim();
-                AddExclusionKeys(excludedSet, readable);
-            }
-        }
+        var excludedSet = BuildExclusionSet(profile, dismissed, config);
 
         var includeMovies = mediaType is "mix_all" or "movies" or "anime_movies" or "anime_mix" || targetMovies > 0;
         var includeSeries = mediaType is "mix_all" or "series" or "anime_series" or "anime_mix" or "mix" || targetSeries > 0;
 
         var scoredCandidates = !useAi || config.RecommendationIncludeTrendingContext || config.RecommendationIncludeTmdbSimilar
-            ? await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken).ConfigureAwait(false)
+            ? await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt).ConfigureAwait(false)
             : new List<ScoredDiscoveryCandidate>();
 
         List<RecommendationItem> items;
@@ -141,36 +111,24 @@ public partial class AiRecommendationService
         {
             try
             {
-                var (systemPrompt, userPrompt) = BuildPrompts(
+                (items, modelUsed) = await RunAiRecommendationsWithRetryAsync(
+                    request,
                     profile,
                     dismissed,
-                    scoredCandidates.Select(t => t.Item.Title).ToList(),
-                    Math.Min(count + 5, 25),
+                    scoredCandidates,
+                    excludedSet,
+                    targetMovies,
+                    targetSeries,
+                    count,
                     mediaType,
                     minEpisodes,
                     audioPref,
-                    request.MoodPrompt,
-                    request.MinYear ?? config.RecommendationMinYear,
-                    request.MovieCount.HasValue || request.SeriesCount.HasValue ? targetMovies : null,
-                    request.MovieCount.HasValue || request.SeriesCount.HasValue ? targetSeries : null);
+                    config,
+                    cancellationToken).ConfigureAwait(false);
 
-                var rawContent = await _chatClient.CompleteAsync(config, systemPrompt, userPrompt, cancellationToken).ConfigureAwait(false);
-                var parsedItems = ParseRecommendations(rawContent)
-                    .Where(item => !string.IsNullOrWhiteSpace(item.Title) && !IsTitleExcluded(item.Title, excludedSet))
-                    .Take(count * 2)
-                    .ToList();
-                modelUsed = string.IsNullOrWhiteSpace(config.OmniRouteModel) ? "chat-cascade" : config.OmniRouteModel;
-
-                var enrichTasks = parsedItems.Select(item => EnrichItemAsync(item, mediaType, config, cancellationToken)).ToList();
-                await Task.WhenAll(enrichTasks).ConfigureAwait(false);
-
-                var filtered = parsedItems.Where(item => PassesFilters(item, request, config)).ToList();
-                items = SelectWithQuotas(filtered, request, targetMovies, targetSeries, count);
-
-                // Top up with TMDb/Seerr Similar & Discover if AI returned fewer passing items
                 if (allowDiscoveryFallback && items.Count < count && scoredCandidates.Count > 0)
                 {
-                    var existing = new HashSet<string>(items.Select(i => i.Title), StringComparer.OrdinalIgnoreCase);
+                    var existing = new HashSet<string>(items.Select(i => NormalizeTitleKey(i.Title)), StringComparer.OrdinalIgnoreCase);
                     var remMovies = Math.Max(0, targetMovies - items.Count(i => string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase)));
                     var remSeries = Math.Max(0, targetSeries - items.Count(i => !string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase)));
                     var fallback = SeerrDiscoveryScorer.SelectFallbackItems(
@@ -187,10 +145,10 @@ public partial class AiRecommendationService
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                _logger.LogWarning(ex, "OmniRoute AI recommendation failed; falling back to TMDb/Seerr discovery.");
+                _logger.LogWarning(ex, "OmniRoute AI recommendation failed; falling back to taste-scored TMDb/Seerr discovery.");
                 if (scoredCandidates.Count == 0)
                 {
-                    scoredCandidates = await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken).ConfigureAwait(false);
+                    scoredCandidates = await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt).ConfigureAwait(false);
                 }
 
                 items = SeerrDiscoveryScorer.SelectFallbackItems(scoredCandidates, excludedSet, null, request, config, targetMovies, targetSeries, count);
@@ -210,8 +168,146 @@ public partial class AiRecommendationService
             AnalyzedLibraries = profile.AnalyzedLibraries,
             Items = items,
             ModelUsed = modelUsed,
+            TasteSummary = BuildTasteSummary(profile),
             GeneratedAtUtc = DateTime.UtcNow
         };
+    }
+
+    private async Task<(List<RecommendationItem> Items, string ModelUsed)> RunAiRecommendationsWithRetryAsync(
+        RecommendationRequest request,
+        UserTasteProfile profile,
+        IReadOnlyList<DismissedTitleEntry> dismissed,
+        List<ScoredDiscoveryCandidate> scoredCandidates,
+        HashSet<string> excludedSet,
+        int targetMovies,
+        int targetSeries,
+        int count,
+        string mediaType,
+        int minEpisodes,
+        string audioPref,
+        PluginConfiguration config,
+        CancellationToken cancellationToken)
+    {
+        var modelName = string.IsNullOrWhiteSpace(config.OmniRouteModel) ? "chat-cascade" : config.OmniRouteModel;
+        var hasExplicitQuotas = request.MovieCount.HasValue || request.SeriesCount.HasValue;
+        var trendingHints = scoredCandidates
+            .Where(c => !IsTitleExcluded(c.Item.Title, excludedSet) && (c.MatchedSeeds.Count > 0 || c.GenreAffinity >= 0.25 || c.IsAnime))
+            .Select(c => c.Item.Title)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(25)
+            .ToList();
+
+        var accepted = new List<RecommendationItem>();
+        var acceptedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var rejectedNotes = new List<string>();
+
+        for (var round = 0; round < 2; round++)
+        {
+            var remMovies = Math.Max(0, targetMovies - accepted.Count(i => string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase)));
+            var remSeries = Math.Max(0, targetSeries - accepted.Count(i => !string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase)));
+            var needed = count - accepted.Count;
+            if (needed <= 0)
+            {
+                break;
+            }
+
+            var requestCount = round == 0 ? Math.Min(needed + 6, 25) : Math.Min(needed + 6, 20);
+            var (systemPrompt, userPrompt) = BuildPrompts(
+                profile,
+                dismissed,
+                trendingHints,
+                requestCount,
+                mediaType,
+                minEpisodes,
+                audioPref,
+                request.MoodPrompt,
+                request.MinYear ?? config.RecommendationMinYear,
+                hasExplicitQuotas ? remMovies : null,
+                hasExplicitQuotas ? remSeries : null,
+                round > 0 ? rejectedNotes : null);
+
+            var rawContent = await _chatClient.CompleteAsync(config, systemPrompt, userPrompt, cancellationToken).ConfigureAwait(false);
+            var parsedItems = ParseRecommendations(rawContent);
+            if (parsedItems.Count == 0)
+            {
+                _logger.LogWarning(
+                    "AI recommendation round {Round} returned 0 parseable items (model={Model}, rawLen={Len}, preview={Preview}).",
+                    round + 1,
+                    modelName,
+                    rawContent?.Length ?? 0,
+                    TruncatePreview(rawContent, 180));
+                continue;
+            }
+
+            var candidatesToEnrich = new List<RecommendationItem>();
+            foreach (var item in parsedItems)
+            {
+                if (string.IsNullOrWhiteSpace(item.Title) || TasteProfileHelpers.IsJunkTitle(item.Title))
+                {
+                    continue;
+                }
+
+                var key = NormalizeTitleKey(item.Title);
+                if (acceptedKeys.Contains(key))
+                {
+                    continue;
+                }
+
+                if (IsTitleExcluded(item.Title, excludedSet))
+                {
+                    rejectedNotes.Add($"{item.Title} (already owned/watched/dismissed)");
+                    continue;
+                }
+
+                candidatesToEnrich.Add(item);
+                if (candidatesToEnrich.Count >= requestCount)
+                {
+                    break;
+                }
+            }
+
+            if (candidatesToEnrich.Count == 0)
+            {
+                continue;
+            }
+
+            await Task.WhenAll(candidatesToEnrich.Select(item => EnrichItemAsync(item, mediaType, config, cancellationToken))).ConfigureAwait(false);
+
+            var passing = new List<RecommendationItem>();
+            foreach (var item in candidatesToEnrich)
+            {
+                if (PassesFilters(item, request, config))
+                {
+                    passing.Add(item);
+                }
+                else
+                {
+                    rejectedNotes.Add($"{item.Title} (failed quality/genre/year filter)");
+                }
+            }
+
+            var roundPicked = SelectWithQuotas(passing, request, remMovies, remSeries, needed);
+            foreach (var pick in roundPicked)
+            {
+                if (acceptedKeys.Add(NormalizeTitleKey(pick.Title)))
+                {
+                    accepted.Add(pick);
+                }
+            }
+
+            if (accepted.Count >= count)
+            {
+                break;
+            }
+        }
+
+        if (accepted.Count == 0)
+        {
+            _logger.LogWarning("AI recommendation produced 0 valid items after retry (model={Model}, rejected={Rejected}).", modelName, rejectedNotes.Count);
+            modelName = $"{modelName} (0 valid items)";
+        }
+
+        return (accepted, modelName);
     }
 
     /// <summary>
@@ -294,118 +390,5 @@ public partial class AiRecommendationService
         }
 
         return totalProvisioned;
-    }
-
-    private static List<Guid> ResolveTargetUsers(List<RecommendationUserInfo> allUsers, PluginConfiguration config)
-    {
-        var raw = config.AutoRecommendTargetUserIds?.Trim();
-        if (string.Equals(raw, "*", StringComparison.Ordinal))
-        {
-            return allUsers.Select(u => u.Id).ToList();
-        }
-
-        if (!string.IsNullOrWhiteSpace(raw))
-        {
-            var parsed = raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(s => Guid.TryParse(s, out var g) ? g : Guid.Empty)
-                .Where(g => g != Guid.Empty)
-                .Distinct()
-                .ToList();
-            if (parsed.Count > 0)
-            {
-                return parsed;
-            }
-        }
-
-        if (Guid.TryParse(config.AutoRecommendTargetUserId, out var singleId) && singleId != Guid.Empty)
-        {
-            return new List<Guid> { singleId };
-        }
-
-        return new List<Guid> { allUsers[0].Id };
-    }
-
-    /// <summary>
-    /// Builds the system and user prompts for OmniRoute.
-    /// </summary>
-    public static (string SystemPrompt, string UserPrompt) BuildPrompts(
-        UserTasteProfile profile,
-        IReadOnlyList<DismissedTitleEntry> dismissed,
-        IReadOnlyList<string> trendingTitles,
-        int count,
-        string mediaType,
-        int minEpisodes,
-        string audioPref,
-        string? moodPrompt,
-        int minYear = 0,
-        int? movieQuota = null,
-        int? seriesQuota = null)
-    {
-        var systemPrompt =
-            "You are an expert film, TV series, and anime curator. Analyze the user's Jellyfin watch history and return ONLY a valid JSON array of objects (no markdown prose outside JSON). " +
-            "Each object must have: title (string), year (int), mediaType (\"series\" or \"movie\"), episodeCount (int or null for movies), audioInfo (string), reason (string, concise 1-2 sentences referencing their taste), genres (string array). " +
-            "NEVER recommend any title from the owned or dismissed exclusion lists (including spin-offs, fan-edits like 'Kai', or alternate titles of owned franchises). Prioritize strong storytelling from episode 1 and high production value.";
-
-        var sb = new StringBuilder();
-        sb.AppendLine($"Return exactly {count} recommendations for user '{profile.Username}'.");
-        sb.AppendLine($"Media type filter: {mediaType}.");
-        if (movieQuota.HasValue || seriesQuota.HasValue)
-        {
-            sb.AppendLine($"STRICT QUOTA: Return {movieQuota ?? 0} movies (mediaType=\"movie\") and {seriesQuota ?? 0} series (mediaType=\"series\").");
-        }
-        else if (string.Equals(mediaType, "mix_all", StringComparison.OrdinalIgnoreCase))
-        {
-            sb.AppendLine("IMPORTANT: Provide a balanced mix of Live-Action TV Series, Live-Action Movies, and Anime (at least 40% non-anime Live-Action if available) matching the user's taste for gripping storytelling and high production value.");
-        }
-
-        if (mediaType != "anime_movies" && mediaType != "movies")
-        {
-            sb.AppendLine($"Minimum episodes for series: {minEpisodes}+ episodes (unless it is a prestige miniseries or high-craft completed series).");
-        }
-
-        if (minYear > 0)
-        {
-            sb.AppendLine($"Minimum release year: {minYear} or newer (do NOT recommend anything released before {minYear}).");
-        }
-
-        sb.AppendLine($"Audio/Dub preference: {audioPref} (ensure recommended titles actually have this audio track available).");
-        if (!string.IsNullOrWhiteSpace(moodPrompt))
-        {
-            sb.AppendLine($"Additional user mood/request: {moodPrompt.Trim()}");
-        }
-
-        sb.AppendLine();
-        sb.AppendLine("Completed / Rewatched / Favorite hits:");
-        sb.AppendLine(profile.CompletedHits.Count > 0 ? string.Join(", ", profile.CompletedHits) : "(none)");
-
-        if (profile.DroppedEarly.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("Started & dropped early (avoid similar pacing/flaws):");
-            sb.AppendLine(string.Join(", ", profile.DroppedEarly));
-        }
-
-        if (trendingTitles.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("Currently Trending / Top-Airing candidates (prefer strong matches from this pool if they fit the user's taste, otherwise pick better classics):");
-            sb.AppendLine(string.Join(", ", trendingTitles.Take(25)));
-        }
-
-        if (dismissed.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("EXCLUSION LIST - Already seen / dismissed by user (NEVER recommend):");
-            sb.AppendLine(string.Join(", ", dismissed.Select(d => $"{d.Title} ({d.Reason})")));
-        }
-
-        if (profile.AllOwnedTitles.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("EXCLUSION LIST - Already owned in Jellyfin (NEVER recommend):");
-            sb.AppendLine(string.Join(", ", profile.AllOwnedTitles.Take(250)));
-        }
-
-        return (systemPrompt, sb.ToString());
     }
 }

@@ -1,20 +1,158 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.Http;
-using System.Text;
-using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Models;
-using Jellyfin.Plugin.StreamHub.Providers.Consumet;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 
 public partial class AiRecommendationService
 {
+    private static RecommendationTasteSummary BuildTasteSummary(UserTasteProfile profile)
+        => new()
+        {
+            HitsAnalyzed = profile.CompletedHits.Count,
+            InProgressCount = profile.InProgressTitles.Count,
+            DropsAnalyzed = profile.DroppedEarly.Count,
+            AnimeAffinityRatio = profile.AnimeAffinityRatio,
+            TopGenres = profile.GenreWeights.OrderByDescending(kv => kv.Value).Take(8).Select(kv => kv.Key).ToList()
+        };
+
+    private static HashSet<string> BuildExclusionSet(
+        UserTasteProfile profile,
+        IReadOnlyList<DismissedTitleEntry> dismissed,
+        PluginConfiguration config)
+    {
+        var excludedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "pokemon",
+            "pokémon"
+        };
+
+        foreach (var raw in profile.AllOwnedTitles
+                     .Concat(profile.InProgressTitles.Select(StripBracketSuffix))
+                     .Concat(dismissed.Select(d => d.Title)))
+        {
+            AddExclusionKeys(excludedSet, raw);
+        }
+
+        if (!string.IsNullOrWhiteSpace(config.ConsumetSubscribedShows))
+        {
+            foreach (var slug in config.ConsumetSubscribedShows.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var readable = Regex.Replace(slug, @"-\d+$", string.Empty).Replace('-', ' ').Trim();
+                AddExclusionKeys(excludedSet, readable);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(config.ConsumetExcludedShows))
+        {
+            foreach (var excludedToken in config.ConsumetExcludedShows.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var readable = Regex.Replace(excludedToken, @"-(?=[0-9a-f]*\d)[0-9a-f]{5}(?:-\d+)?$|-\d+$", string.Empty, RegexOptions.IgnoreCase)
+                    .Replace('-', ' ')
+                    .Trim();
+                AddExclusionKeys(excludedSet, readable);
+            }
+        }
+
+        return excludedSet;
+    }
+
+    private static List<Guid> ResolveTargetUsers(List<RecommendationUserInfo> allUsers, PluginConfiguration config)
+    {
+        var raw = config.AutoRecommendTargetUserIds?.Trim();
+        if (string.Equals(raw, "*", StringComparison.Ordinal))
+        {
+            return allUsers.Select(u => u.Id).ToList();
+        }
+
+        if (!string.IsNullOrWhiteSpace(raw))
+        {
+            var parsed = raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(s => Guid.TryParse(s, out var g) ? g : Guid.Empty)
+                .Where(g => g != Guid.Empty)
+                .Distinct()
+                .ToList();
+            if (parsed.Count > 0)
+            {
+                return parsed;
+            }
+        }
+
+        if (Guid.TryParse(config.AutoRecommendTargetUserId, out var singleId) && singleId != Guid.Empty)
+        {
+            return new List<Guid> { singleId };
+        }
+
+        return new List<Guid> { allUsers[0].Id };
+    }
+
+    /// <summary>
+    /// Computes a composite taste score for an unwatched local item so empty-metadata 10.0 flukes cannot outrank acclaimed genre matches.
+    /// </summary>
+    public static double ScoreLocalCandidate(LocalMediaCandidate candidate, UserTasteProfile profile, int minEpisodes)
+    {
+        // Shrink unverified local ratings toward 6.9 so 10.0 flukes with no metadata lose to proven 8.5 matches.
+        var hasMetadata = candidate.Genres.Count > 0 && !string.IsNullOrWhiteSpace(candidate.Overview);
+        var effectiveVotes = hasMetadata && candidate.TmdbId.HasValue ? 200 : (candidate.Genres.Count > 0 ? 60 : 15);
+        var bayesian = TasteProfileHelpers.BayesianRating(candidate.CommunityRating, effectiveVotes, priorMean: 6.8, confidenceVotes: 180.0);
+
+        var genreAffinity = TasteProfileHelpers.ComputeGenreAffinity(candidate.Genres, profile.GenreWeights);
+        var completenessBonus = (candidate.Genres.Count > 0 ? 6.0 : -8.0)
+                                + (!string.IsNullOrWhiteSpace(candidate.Overview) ? 5.0 : -6.0)
+                                + (candidate.TmdbId.HasValue ? 3.0 : 0.0)
+                                + (candidate.IsLocalLibrary ? 2.5 : 0.0);
+
+        var animeBonus = candidate.IsAnime && profile.AnimeAffinityRatio >= 0.35 ? 6.0 : 0.0;
+        var episodeBonus = candidate.MediaType == "tv" && candidate.EpisodeCount.HasValue
+            ? (candidate.EpisodeCount.Value >= Math.Max(10, minEpisodes) ? 3.0 : (candidate.EpisodeCount.Value < 4 ? -4.0 : 0.0))
+            : 0.0;
+
+        var recencyBonus = candidate.Year.HasValue && candidate.Year.Value >= 2018 ? 2.5 : (candidate.Year.HasValue && candidate.Year.Value >= 2010 ? 1.0 : 0.0);
+        return (bayesian * 5.0) + (genreAffinity * 26.0) + completenessBonus + animeBonus + episodeBonus + recencyBonus;
+    }
+
+    private static List<LocalMediaCandidate> BuildBalancedLocalPool(
+        List<LocalMediaCandidate> ranked,
+        bool hasExplicitQuotas,
+        int targetMovies,
+        int targetSeries,
+        int maxPool)
+    {
+        if (!hasExplicitQuotas)
+        {
+            return ranked.Take(maxPool).ToList();
+        }
+
+        var movieShare = targetMovies > 0 ? Math.Max(10, (int)Math.Round(maxPool * ((double)targetMovies / Math.Max(1, targetMovies + targetSeries)))) : 0;
+        var seriesShare = targetSeries > 0 ? Math.Max(10, maxPool - movieShare) : 0;
+
+        var movies = ranked.Where(c => string.Equals(c.MediaType, "movie", StringComparison.OrdinalIgnoreCase)).Take(movieShare);
+        var series = ranked.Where(c => !string.Equals(c.MediaType, "movie", StringComparison.OrdinalIgnoreCase)).Take(seriesShare);
+        return movies.Concat(series).Take(maxPool).ToList();
+    }
+
+    private static RecommendationItem MapLocalCandidate(LocalMediaCandidate c, string reason, string metadataSource)
+        => new()
+        {
+            Title = c.Title,
+            Year = c.Year,
+            MediaType = c.MediaType == "movie" ? "movie" : "series",
+            EpisodeCount = c.EpisodeCount,
+            Genres = c.Genres,
+            Rating = c.CommunityRating,
+            Reason = reason,
+            TmdbId = c.TmdbId,
+            IsAnime = c.IsAnime,
+            MetadataSource = metadataSource,
+            Slug = SeerrBridgeService.ToSlug(c.Title)
+        };
+
     private static List<RecommendationItem> SelectWithQuotas(
         List<RecommendationItem> candidates,
         RecommendationRequest request,
@@ -53,38 +191,8 @@ public partial class AiRecommendationService
         return selected;
     }
 
-    /// <summary>
-    /// Normalizes a title for fuzzy owned/dismissed matching (strips trailing year and punctuation).
-    /// </summary>
     internal static List<string> MapTmdbGenreIds(IReadOnlyList<int>? genreIds)
-    {
-        if (genreIds == null || genreIds.Count == 0)
-        {
-            return new List<string>();
-        }
-
-        var list = new List<string>();
-        foreach (var id in genreIds)
-        {
-            var name = id switch
-            {
-                16 => "Animation",
-                10751 => "Family",
-                10762 => "Kids",
-                10763 => "News",
-                10764 => "Reality",
-                10766 => "Soap",
-                10767 => "Talk",
-                _ => null
-            };
-            if (name != null)
-            {
-                list.Add(name);
-            }
-        }
-
-        return list;
-    }
+        => TasteProfileHelpers.MapTmdbGenreIds(genreIds);
 
     public static string NormalizeTitleKey(string title)
     {
@@ -93,10 +201,14 @@ public partial class AiRecommendationService
             return string.Empty;
         }
 
-        var noYear = System.Text.RegularExpressions.Regex.Replace(title, @"\(\d{4}\)", string.Empty);
-        var alnum = System.Text.RegularExpressions.Regex.Replace(noYear.ToLowerInvariant(), @"[^a-z0-9]+", " ");
+        var clean = TasteProfileHelpers.CleanDisplayTitle(title);
+        var noYear = Regex.Replace(clean, @"\(\d{4}\)", string.Empty);
+        var alnum = Regex.Replace(noYear.ToLowerInvariant(), @"[^a-z0-9]+", " ");
         return alnum.Trim();
     }
+
+    private static string StripBracketSuffix(string title)
+        => Regex.Replace(title, @"\s*\[[^\]]+\]\s*$", string.Empty).Trim();
 
     private static void AddExclusionKeys(HashSet<string> excludedSet, string? rawTitle)
     {
@@ -113,7 +225,7 @@ public partial class AiRecommendationService
 
         var stripped = StripFranchiseSuffix(rawTitle);
         var baseKey = NormalizeTitleKey(stripped);
-        if (!string.IsNullOrEmpty(baseKey) && baseKey.Length >= 4)
+        if (!string.IsNullOrEmpty(baseKey) && baseKey != fullKey && baseKey.Length >= 5)
         {
             excludedSet.Add(baseKey);
         }
@@ -121,18 +233,18 @@ public partial class AiRecommendationService
 
     private static string StripFranchiseSuffix(string title)
     {
-        var cleaned = System.Text.RegularExpressions.Regex.Replace(title, @"\s*\(\d{4}\)\s*$", string.Empty).Trim();
+        var cleaned = Regex.Replace(StripBracketSuffix(title), @"\s*\(\d{4}\)\s*$", string.Empty).Trim();
         var colonIdx = cleaned.IndexOf(':');
-        if (colonIdx > 2)
+        if (colonIdx > 3)
         {
             cleaned = cleaned[..colonIdx].Trim();
         }
 
-        return System.Text.RegularExpressions.Regex.Replace(
+        return Regex.Replace(
             cleaned,
             @"\s+(Kai|One Pace|Season\s*\d+|Part\s*\d+|Movie\s*\d*)$",
             string.Empty,
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+            RegexOptions.IgnoreCase).Trim();
     }
 
     internal static bool IsTitleExcluded(string title, HashSet<string> excludedNormalized)
@@ -144,8 +256,11 @@ public partial class AiRecommendationService
         }
 
         var baseKey = NormalizeTitleKey(StripFranchiseSuffix(title));
-        return !string.IsNullOrEmpty(baseKey) && excludedNormalized.Contains(baseKey);
+        return !string.IsNullOrEmpty(baseKey) && baseKey != key && baseKey.Length >= 5 && excludedNormalized.Contains(baseKey);
     }
+
+    private static string TruncatePreview(string? value, int maxLen)
+        => string.IsNullOrEmpty(value) ? "(empty)" : (value.Length <= maxLen ? value : value[..maxLen] + "...");
 
     private async Task EnrichItemAsync(RecommendationItem item, string mediaScope, PluginConfiguration config, CancellationToken cancellationToken)
     {
@@ -161,8 +276,14 @@ public partial class AiRecommendationService
             {
                 matches = await _seerrBridge.DiscoverAnimeAsync(item.Title, config, cancellationToken).ConfigureAwait(false);
             }
-            var best = matches.FirstOrDefault(m => string.Equals(m.Title, item.Title, StringComparison.OrdinalIgnoreCase))
-                ?? matches.FirstOrDefault();
+
+            var targetKey = NormalizeTitleKey(item.Title);
+            var best = matches
+                .Where(m => string.IsNullOrWhiteSpace(expectedMediaType) || string.Equals(m.MediaType, expectedMediaType, StringComparison.OrdinalIgnoreCase) || matches.All(x => !string.Equals(x.MediaType, expectedMediaType, StringComparison.OrdinalIgnoreCase)))
+                .OrderByDescending(m => string.Equals(NormalizeTitleKey(m.Title), targetKey, StringComparison.OrdinalIgnoreCase) ? 10 : 0)
+                .ThenBy(m => item.Year.HasValue && m.Year.HasValue ? Math.Abs(m.Year.Value - item.Year.Value) : 5)
+                .ThenByDescending(m => m.VoteCount ?? 0)
+                .FirstOrDefault();
 
             if (best == null)
             {
@@ -184,9 +305,7 @@ public partial class AiRecommendationService
                 }
             }
 
-            item.IsAnime = (best.GenreIds != null && best.GenreIds.Contains(16)) ||
-                           string.Equals(best.Source, "jikan", StringComparison.OrdinalIgnoreCase) ||
-                           item.Genres.Any(g => g.Contains("anime", StringComparison.OrdinalIgnoreCase));
+            item.IsAnime = TasteProfileHelpers.IsLikelyAnime(item.Genres, best.OriginalLanguage, null, best.Source);
             item.MetadataSource = best.Source;
             if (!item.Year.HasValue && best.Year.HasValue)
             {

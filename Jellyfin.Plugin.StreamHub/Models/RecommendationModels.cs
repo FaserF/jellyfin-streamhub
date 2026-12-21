@@ -121,6 +121,27 @@ public sealed class RecommendationItem
 }
 
 /// <summary>
+/// Compact diagnostic summary of the taste profile signals used for a recommendation run.
+/// </summary>
+public sealed class RecommendationTasteSummary
+{
+    /// <summary>Gets or sets the number of completed/engaged hits analyzed (including episode-level series activity).</summary>
+    public int HitsAnalyzed { get; set; }
+
+    /// <summary>Gets or sets the number of currently in-progress titles detected.</summary>
+    public int InProgressCount { get; set; }
+
+    /// <summary>Gets or sets the number of early-dropped titles detected.</summary>
+    public int DropsAnalyzed { get; set; }
+
+    /// <summary>Gets or sets the fraction (0.0-1.0) of engaged titles identified as anime.</summary>
+    public double AnimeAffinityRatio { get; set; }
+
+    /// <summary>Gets or sets the user's top weighted genres.</summary>
+    public List<string> TopGenres { get; set; } = new();
+}
+
+/// <summary>
 /// Response payload returned by the AI recommendation endpoint.
 /// </summary>
 public sealed class RecommendationResponse
@@ -139,6 +160,9 @@ public sealed class RecommendationResponse
 
     /// <summary>Gets or sets the LLM model used.</summary>
     public string ModelUsed { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets optional taste profile diagnostics used for generation.</summary>
+    public RecommendationTasteSummary? TasteSummary { get; set; }
 
     /// <summary>Gets or sets the UTC timestamp of generation.</summary>
     public DateTime GeneratedAtUtc { get; set; } = DateTime.UtcNow;
@@ -199,7 +223,22 @@ public sealed class SubmitRecommendationRequest
 }
 
 /// <summary>
-/// User and eligible libraries DTO for the Admin UI dropdowns.
+/// Library metadata exposed for recommendation filtering in the plugin UI.
+/// </summary>
+public sealed class RecommendationLibraryInfo
+{
+    /// <summary>Gets or sets the Jellyfin library ID.</summary>
+    public Guid Id { get; set; }
+
+    /// <summary>Gets or sets the library display name.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets a value indicating whether the library is included by default.</summary>
+    public bool SelectedByDefault { get; set; }
+}
+
+/// <summary>
+/// Jellyfin user metadata exposed for recommendation generation in the plugin UI.
 /// </summary>
 public sealed class RecommendationUserInfo
 {
@@ -209,21 +248,6 @@ public sealed class RecommendationUserInfo
     /// <summary>Gets or sets the Jellyfin username.</summary>
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>Gets or sets the libraries visible to this user.</summary>
+    /// <summary>Gets or sets the user's accessible libraries.</summary>
     public List<RecommendationLibraryInfo> Libraries { get; set; } = new();
-}
-
-/// <summary>
-/// Library metadata DTO for library selection checkboxes.
-/// </summary>
-public sealed class RecommendationLibraryInfo
-{
-    /// <summary>Gets or sets the library item ID.</summary>
-    public Guid Id { get; set; }
-
-    /// <summary>Gets or sets the library display name.</summary>
-    public string Name { get; set; } = string.Empty;
-
-    /// <summary>Gets or sets whether this library is selected by default based on include/exclude rules.</summary>
-    public bool SelectedByDefault { get; set; }
 }

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Models;
+using Jellyfin.Plugin.StreamHub.Services;
 using Jellyfin.Plugin.StreamHub.Services.Recommendations;
 using Xunit;
 
@@ -18,8 +20,13 @@ public class RecommendationServiceTests
             Username = "Fabian",
             AnalyzedLibraries = new List<string> { "Serien", "Filme" },
             CompletedHits = new List<string> { "Overlord (2015) [x5]", "Frieren (2023)" },
+            InProgressTitles = new List<string> { "Black Clover (2017) [136/185 Ep.]" },
+            RecentActivity = new List<string> { "Your Name. (2016)" },
             DroppedEarly = new List<string> { "Tower of God (2020)" },
-            AllOwnedTitles = new List<string> { "Overlord", "Frieren", "Solo Leveling" }
+            AllOwnedTitles = new List<string> { "Overlord", "Frieren", "Solo Leveling" },
+            PriorityOwnedExclusions = new List<string> { "Overlord", "Frieren", "Solo Leveling" },
+            GenreWeights = new Dictionary<string, double> { ["Fantasy"] = 12.0, ["Action"] = 9.5 },
+            AnimeAffinityRatio = 0.65
         };
 
         var dismissed = new List<DismissedTitleEntry>
@@ -29,6 +36,7 @@ public class RecommendationServiceTests
         };
 
         var trending = new List<string> { "Solo Leveling Season 2", "Dandadan" };
+        var rejected = new List<string> { "Attack on Titan (already owned/watched/dismissed)" };
 
         var (systemPrompt, userPrompt) = AiRecommendationService.BuildPrompts(
             profile,
@@ -38,7 +46,11 @@ public class RecommendationServiceTests
             mediaType: "anime_series",
             minEpisodes: 24,
             audioPref: "en_dub",
-            moodPrompt: "Epic Fantasy");
+            moodPrompt: "Epic Fantasy",
+            minYear: 0,
+            movieQuota: null,
+            seriesQuota: null,
+            rejectedFeedback: rejected);
 
         Assert.Contains("JSON array", systemPrompt);
         Assert.Contains("Return exactly 6 recommendations", userPrompt);
@@ -47,9 +59,14 @@ public class RecommendationServiceTests
         Assert.Contains("Epic Fantasy", userPrompt);
         Assert.Contains("Dandadan", userPrompt);
         Assert.Contains("Overlord (2015) [x5]", userPrompt);
+        Assert.Contains("Black Clover (2017)", userPrompt);
+        Assert.Contains("Your Name. (2016)", userPrompt);
+        Assert.Contains("Fantasy (12)", userPrompt);
         Assert.Contains("Tower of God (2020)", userPrompt);
         Assert.Contains("Code Geass (not_interested)", userPrompt);
         Assert.Contains("Solo Leveling", userPrompt);
+        Assert.Contains("PREVIOUSLY REJECTED CANDIDATES", userPrompt);
+        Assert.Contains("Attack on Titan", userPrompt);
     }
 
     [Fact]
@@ -76,6 +93,41 @@ public class RecommendationServiceTests
         Assert.Equal("Vinland Saga", items[0].Title);
         Assert.Equal(48, items[0].EpisodeCount);
         Assert.Equal("vinland-saga", items[0].Slug);
+    }
+
+    [Fact]
+    public void ParseRecommendations_HandlesThinkBlocksObjectWrapperAndMalformedRow()
+    {
+        var raw = """
+            <think>Let me analyze the user's watch history carefully...</think>
+            ```json
+            {
+              "recommendations": [
+                {
+                  "title": "Link Click",
+                  "year": 2021,
+                  "mediaType": "series",
+                  "episodeCount": 24,
+                  "reason": "Time-travel mystery matching Steins;Gate.",
+                  "genres": ["Mystery", "Drama"],
+                },
+                "invalid-string-entry",
+                {
+                  "title": "Suzume",
+                  "year": 2022,
+                  "mediaType": "movie",
+                  "reason": "Shinkai visual storytelling.",
+                }
+              ]
+            }
+            ```
+            """;
+
+        var items = AiRecommendationService.ParseRecommendations(raw);
+        Assert.Equal(2, items.Count);
+        Assert.Equal("Link Click", items[0].Title);
+        Assert.Equal("Suzume", items[1].Title);
+        Assert.Equal("movie", items[1].MediaType);
     }
 
     [Fact]
@@ -107,9 +159,9 @@ public class RecommendationServiceTests
     }
 
     [Fact]
-    public void PassesFilters_EnforcesSuggestArrParityConstraints()
+    public void PassesFilters_EnforcesConstraintsAndNoiseGenres()
     {
-        var config = new Jellyfin.Plugin.StreamHub.Configuration.PluginConfiguration
+        var config = new PluginConfiguration
         {
             RecommendationMinRating = 7.5,
             RecommendationMinVoteCount = 200,
@@ -133,20 +185,123 @@ public class RecommendationServiceTests
         };
         Assert.True(AiRecommendationService.PassesFilters(passing, req, config));
 
-        var lowRating = new RecommendationItem { Title = "Bad Show", Year = 2020, Rating = 6.2, VoteCount = 500 };
-        Assert.False(AiRecommendationService.PassesFilters(lowRating, req, config));
+        Assert.False(AiRecommendationService.PassesFilters(new RecommendationItem { Title = "Bad Show", Year = 2020, Rating = 6.2, VoteCount = 500 }, req, config));
+        Assert.False(AiRecommendationService.PassesFilters(new RecommendationItem { Title = "Hindi Film", Year = 2020, Rating = 8.5, VoteCount = 500, OriginalLanguage = "hi" }, req, config));
+        Assert.False(AiRecommendationService.PassesFilters(new RecommendationItem { Title = "Talk Show", Year = 2020, Rating = 8.5, VoteCount = 500, Genres = new List<string> { "Talk" } }, req, config));
+        Assert.False(AiRecommendationService.PassesFilters(new RecommendationItem { Title = "The Colbert Report", Year = 2015, Rating = 8.0, VoteCount = 500, Genres = new List<string> { "News" } }, req, config));
+        Assert.False(AiRecommendationService.PassesFilters(new RecommendationItem { Title = "128", Year = 2023, Rating = 10.0, VoteCount = 500 }, req, config));
+        Assert.False(AiRecommendationService.PassesFilters(new RecommendationItem { Title = "Unknown Year Show", Year = null, Rating = 8.5, VoteCount = 500 }, req, config));
+        Assert.False(AiRecommendationService.PassesFilters(new RecommendationItem { Title = "Mad Bull 34", Year = 1990, Rating = 8.5, VoteCount = 500 }, req, config));
 
-        var excludedLang = new RecommendationItem { Title = "Hindi Film", Year = 2020, Rating = 8.5, VoteCount = 500, OriginalLanguage = "hi" };
-        Assert.False(AiRecommendationService.PassesFilters(excludedLang, req, config));
+        // Explicit mood prompt allows documentaries
+        var docuReq = new RecommendationRequest { UserId = Guid.NewGuid(), MoodPrompt = "Spannende Doku über Technik" };
+        var docuItem = new RecommendationItem { Title = "AlphaGo", Year = 2017, Rating = 8.0, VoteCount = 500, Genres = new List<string> { "Documentary" } };
+        Assert.True(AiRecommendationService.PassesFilters(docuItem, docuReq, config));
+    }
 
-        var excludedGenre = new RecommendationItem { Title = "Talk Show", Year = 2020, Rating = 8.5, VoteCount = 500, Genres = new List<string> { "Talk" } };
-        Assert.False(AiRecommendationService.PassesFilters(excludedGenre, req, config));
+    [Fact]
+    public void ScoreLocalCandidate_PrefersAcclaimedGenreMatchOverEmptyTenStarFluke()
+    {
+        var profile = new UserTasteProfile
+        {
+            AnimeAffinityRatio = 0.6,
+            GenreWeights = new Dictionary<string, double>
+            {
+                ["Action"] = 10.0,
+                ["Fantasy"] = 12.0,
+                ["Mystery"] = 8.0,
+                ["Crime"] = 7.0
+            }
+        };
 
-        var missingYear = new RecommendationItem { Title = "Unknown Year Show", Year = null, Rating = 8.5, VoteCount = 500 };
-        Assert.False(AiRecommendationService.PassesFilters(missingYear, req, config));
+        var fluke = new LocalMediaCandidate
+        {
+            Title = "Dug Dug",
+            Year = 2026,
+            MediaType = "movie",
+            CommunityRating = 10.0,
+            Genres = new List<string>(),
+            Overview = string.Empty,
+            TmdbId = null
+        };
 
-        var tooOld = new RecommendationItem { Title = "Mad Bull 34", Year = 1990, Rating = 8.5, VoteCount = 500 };
-        Assert.False(AiRecommendationService.PassesFilters(tooOld, req, config));
+        var greatMatch = new LocalMediaCandidate
+        {
+            Title = "Tsukimichi -Moonlit Fantasy-",
+            Year = 2021,
+            MediaType = "tv",
+            CommunityRating = 8.4,
+            Genres = new List<string> { "Action", "Fantasy", "Adventure" },
+            Overview = "A high school student is summoned to another world and builds a thriving realm.",
+            TmdbId = 111819,
+            EpisodeCount = 37,
+            IsAnime = true,
+            IsLocalLibrary = true
+        };
+
+        var flukeScore = AiRecommendationService.ScoreLocalCandidate(fluke, profile, 12);
+        var matchScore = AiRecommendationService.ScoreLocalCandidate(greatMatch, profile, 12);
+        Assert.True(matchScore > flukeScore, $"Expected {matchScore:F2} > {flukeScore:F2}");
+    }
+
+    [Fact]
+    public void SelectFallbackItems_DropsUnverifiedConsumetSlugsAndZeroAffinityDiscover()
+    {
+        var config = new PluginConfiguration
+        {
+            RecommendationMinRating = 7.0,
+            RecommendationMinVoteCount = 100
+        };
+        var req = new RecommendationRequest { UserId = Guid.NewGuid(), MediaType = "series", SeriesCount = 3 };
+
+        var candidates = new List<ScoredDiscoveryCandidate>
+        {
+            new()
+            {
+                Item = new AnimeDiscoverItem("one-piece-1", "One Piece", null, null, null, null, "consumet", "one-piece-1"),
+                Score = 50.0,
+                IsAnime = true
+            },
+            new()
+            {
+                Item = new AnimeDiscoverItem("2734", "Law & Order: Special Victims Unit", "Crime procedural", null, 8.0, 1999, "seerr", "law-order-svu", "tv", 4452, "en", new[] { 80, 18 }),
+                Score = 25.0,
+                GenreAffinity = 0.0,
+                IsAnime = false
+            },
+            new()
+            {
+                Item = new AnimeDiscoverItem("83095", "The Rising of the Shield Hero", "Isekai revenge story.", null, 8.4, 2019, "seerr", "shield-hero", "tv", 1620, "ja", new[] { 16, 10759, 10765 }),
+                Score = 88.0,
+                GenreAffinity = 0.9,
+                IsAnime = true
+            }
+        };
+        candidates[2].MatchedSeeds.Add("Re:ZERO");
+
+        var picked = SeerrDiscoveryScorer.SelectFallbackItems(candidates, new HashSet<string>(), null, req, config, 0, 3, 3);
+        Assert.Single(picked);
+        Assert.Equal("The Rising of the Shield Hero", picked[0].Title);
+    }
+
+    [Fact]
+    public void TasteProfileHelpers_MapsGenresAndNormalizesGermanLabels()
+    {
+        var mapped = TasteProfileHelpers.MapTmdbGenreIds(new[] { 16, 28, 80, 878, 10759, 10763, 10765 });
+        Assert.Contains("Animation", mapped);
+        Assert.Contains("Action", mapped);
+        Assert.Contains("Crime", mapped);
+        Assert.Contains("Science Fiction", mapped);
+        Assert.Contains("Action & Adventure", mapped);
+        Assert.Contains("News", mapped);
+        Assert.Contains("Sci-Fi & Fantasy", mapped);
+
+        var weights = new Dictionary<string, double> { ["Crime"] = 10.0, ["Science Fiction"] = 8.0, ["Fantasy"] = 12.0 };
+        var affinity = TasteProfileHelpers.ComputeGenreAffinity(new[] { "Krimi", "Sci-Fi & Fantasy" }, weights);
+        Assert.True(affinity >= 0.9);
+        Assert.Equal("18 Presents", TasteProfileHelpers.CleanDisplayTitle("18 Presents [tmdbid-630220] [EmbyMovie-abc]"));
+        Assert.True(TasteProfileHelpers.IsJunkTitle("128"));
+        Assert.False(TasteProfileHelpers.IsJunkTitle("86"));
     }
 
     [Theory]
