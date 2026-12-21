@@ -168,8 +168,8 @@ internal sealed partial class NewsletterAiPersonalizer
             return (movies.ToList(), series.ToList(), new List<NewsletterRecommendation>());
         }
 
-        var (tasteSummary, topGenres) = BuildCompactTasteSummary(user, config);
-        if (string.IsNullOrWhiteSpace(tasteSummary))
+        var tasteCtx = BuildCompactTasteSummary(user, config);
+        if (string.IsNullOrWhiteSpace(tasteCtx.Summary))
         {
             return (movies.ToList(), series.ToList(), new List<NewsletterRecommendation>());
         }
@@ -178,8 +178,8 @@ internal sealed partial class NewsletterAiPersonalizer
         var maxMovies = series.Count == 0 ? maxTotal : Math.Min(movies.Count, Math.Max(6, maxTotal / 2));
         var maxSeries = movies.Count == 0 ? maxTotal : Math.Min(series.Count, Math.Max(6, maxTotal - maxMovies));
 
-        var movieCandidates = PreRankForTaste(movies, topGenres, maxMovies);
-        var seriesCandidates = PreRankForTaste(series, topGenres, maxSeries);
+        var movieCandidates = PreRankForTaste(movies, tasteCtx.GenreWeights, maxMovies);
+        var seriesCandidates = PreRankForTaste(series, tasteCtx.GenreWeights, maxSeries);
 
         var candidateSb = new StringBuilder();
         var indexToId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -203,8 +203,8 @@ internal sealed partial class NewsletterAiPersonalizer
             candidateSb.AppendLine($"{key}|S|{s.Title}|{s.ProductionYear?.ToString(CultureInfo.InvariantCulture) ?? "-"}|{genres}|{rating}");
         }
 
-        var systemPrompt = "Rate how well each movie/series matches this viewer's taste from 0 to 100. Return ONLY compact JSON: {\"scores\":{\"m1\":88,\"s1\":72}}. No markdown, no prose.";
-        var userPrompt = $"Viewer: {user.Username}\n{tasteSummary}\nCandidates (key|type|title|year|genres|rating):\n{candidateSb}";
+        var systemPrompt = "Rate how well each movie/series matches this viewer's taste from 0 to 100. Return ONLY compact JSON: {\"scores\":{\"m1\":88,\"s1\":72}}. No markdown, no <think> tags, no prose.";
+        var userPrompt = $"Viewer: {user.Username}\n{tasteCtx.Summary}\nCandidates (key|type|title|year|genres|rating):\n{candidateSb}";
 
         Dictionary<string, int> scoresById;
         try
@@ -238,8 +238,10 @@ internal sealed partial class NewsletterAiPersonalizer
         var existingIds = movies.Select(m => m.Id).Concat(series.Select(s => s.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var recommendations = await GenerateWatchNextRecommendationsAsync(
             user,
-            tasteSummary,
-            topGenres,
+            tasteCtx.Summary,
+            tasteCtx.GenreWeights,
+            tasteCtx.AnimeAffinityRatio,
+            tasteCtx.StartedSeriesIds,
             existingIds,
             config,
             jellyfinUrl,
@@ -251,7 +253,7 @@ internal sealed partial class NewsletterAiPersonalizer
 
     private static List<NewsletterEntry> PreRankForTaste(
         IReadOnlyList<NewsletterEntry> items,
-        HashSet<string> topGenres,
+        IReadOnlyDictionary<string, double> genreWeights,
         int limit)
     {
         if (items.Count <= limit)
@@ -260,11 +262,12 @@ internal sealed partial class NewsletterAiPersonalizer
         }
 
         return items
+            .Where(i => !TasteProfileHelpers.HasUnrequestedNoiseGenre(i.Genres, null))
             .OrderByDescending(i =>
             {
-                var overlap = i.Genres != null ? i.Genres.Count(g => topGenres.Contains(g)) : 0;
-                var rating = i.Rating ?? 0.0;
-                return (overlap * 15.0) + (rating * 2.0);
+                var affinity = TasteProfileHelpers.ComputeGenreAffinity(i.Genres, genreWeights);
+                var bayesian = TasteProfileHelpers.BayesianRating(i.Rating, i.Genres is { Count: > 0 } ? 150 : 25, priorMean: 6.8, confidenceVotes: 150.0);
+                return (affinity * 28.0) + (bayesian * 5.0);
             })
             .ThenByDescending(i => i.AddedUtc)
             .Take(limit)

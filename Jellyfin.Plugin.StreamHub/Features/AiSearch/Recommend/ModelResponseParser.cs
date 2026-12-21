@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Jellyfin.Plugin.StreamHub.Features.AiSearch.Recommend;
 
@@ -31,6 +32,8 @@ public sealed class ParsedRecommendations
 /// </summary>
 public static class ModelResponseParser
 {
+    private static readonly Regex ThinkBlockRegex = new(@"<think>.*?</think>", RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
     /// <summary>Parses the model content, or returns <c>null</c> when unusable.</summary>
     /// <param name="content">The raw assistant message content.</param>
     /// <returns>The parsed result, or <c>null</c>.</returns>
@@ -41,7 +44,7 @@ public static class ModelResponseParser
             return null;
         }
 
-        var text = StripFences(content.Trim());
+        var text = StripFences(ThinkBlockRegex.Replace(content, string.Empty).Trim());
         var start = text.IndexOf('{');
         var end = text.LastIndexOf('}');
         if (start < 0 || end <= start)
@@ -51,7 +54,9 @@ public static class ModelResponseParser
 
         try
         {
-            using var doc = JsonDocument.Parse(text.Substring(start, end - start + 1));
+            using var doc = JsonDocument.Parse(
+                text.Substring(start, end - start + 1),
+                new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
             var root = doc.RootElement;
             var result = new ParsedRecommendations
             {

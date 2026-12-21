@@ -52,18 +52,30 @@ public static class PromptBuilder
             "fr" => "Write the \"answer\" and every \"reason\" in French. ",
             _ => "Write the \"answer\" and every \"reason\" in English. "
         };
+        var hasTvCandidates = false;
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            if (candidates[i].Item is Series or Episode)
+            {
+                hasTvCandidates = true;
+                break;
+            }
+        }
+
+        var libraryLabel = hasTvCandidates ? "TV series/episode library" : "movie library";
+        var itemLabel = hasTvCandidates ? "series/episodes" : "movies";
         var system =
-            "You are a film recommendation engine for a personal Jellyfin movie library. " +
-            "Recommend ONLY movies from the provided CANDIDATES list, chosen to match the user's request and taste. " +
+            $"You are a recommendation engine for a personal Jellyfin {libraryLabel}. " +
+            $"Recommend ONLY {itemLabel} from the provided CANDIDATES list, chosen to match the user's request and taste. " +
             "Never invent titles or indices that are not in the list. Judge each candidate against the request " +
-            "using ONLY the provided fields (cast, genres, synopsis), not your own memory of the film. " +
-            "Include a movie ONLY if it genuinely satisfies the request; never include one that fails a stated " +
-            "constraint (e.g. an actor, year, or genre the user asked for), and never list a movie just to explain " +
-            "why it was excluded. If only one movie fits, return exactly one; if none fit, return an empty list. " +
+            "using ONLY the provided fields (cast, genres, synopsis), not your own memory of the title. " +
+            $"Include a title ONLY if it genuinely satisfies the request; never include one that fails a stated " +
+            "constraint (e.g. an actor, year, or genre the user asked for), and never list a title just to explain " +
+            "why it was excluded. If only one title fits, return exactly one; if none fit, return an empty list. " +
             "When many genuinely fit, return up to " + maxResults + " for variety. " +
             "Consider user ratings: heavily favor candidates matching the tone or genre of USER_LOVED (4-5 stars) titles, " +
             "and strictly avoid candidates resembling USER_DISLIKED (1-2 stars) titles. " + language +
-            "Respond with STRICT minified JSON only (no markdown, no prose) of exactly this shape: " +
+            "Respond with STRICT minified JSON only (no markdown, no <think> tags, no prose) of exactly this shape: " +
             "{\"answer\":\"one short sentence\",\"recommendations\":[{\"index\":<integer from the list>,\"reason\":\"<=140 chars why it fits\"}]}.";
 
         var user = new StringBuilder();

@@ -304,6 +304,23 @@ public class RecommendationServiceTests
         Assert.False(TasteProfileHelpers.IsJunkTitle("86"));
     }
 
+    [Fact]
+    public void ModelResponseParser_StripsThinkBlocksAndTrailingCommas()
+    {
+        var raw = """
+            <think>Checking candidate {"index": 99} carefully...</think>
+            ```json
+            {"answer":"Top match","recommendations":[{"index":"2","reason":"Great thriller",}]}
+            ```
+            """;
+
+        var parsed = Jellyfin.Plugin.StreamHub.Features.AiSearch.Recommend.ModelResponseParser.Parse(raw);
+        Assert.NotNull(parsed);
+        Assert.Equal("Top match", parsed!.Answer);
+        Assert.Single(parsed.Recommendations);
+        Assert.Equal(2, parsed.Recommendations[0].Index);
+    }
+
     [Theory]
     [InlineData("Mad bull 34 75efc", "Mad bull 34")]
     [InlineData("Elf 17 b0061", "Elf 17")]

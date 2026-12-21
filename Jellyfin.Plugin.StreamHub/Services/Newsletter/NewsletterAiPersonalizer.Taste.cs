@@ -23,7 +23,9 @@ internal sealed partial class NewsletterAiPersonalizer
     private async Task<List<NewsletterRecommendation>> GenerateWatchNextRecommendationsAsync(
         User user,
         string tasteSummary,
-        HashSet<string> topGenres,
+        Dictionary<string, double> genreWeights,
+        double animeAffinityRatio,
+        HashSet<Guid> startedSeriesIds,
         HashSet<string> excludeIds,
         PluginConfiguration config,
         string? jellyfinUrl,
@@ -55,23 +57,30 @@ internal sealed partial class NewsletterAiPersonalizer
 
             var candidates = pool
                 .Where(item => !excludeIds.Contains(item.Id.ToString("N")))
-                .Where(item => !string.IsNullOrWhiteSpace(item.Name))
+                .Where(item => !startedSeriesIds.Contains(item.Id))
+                .Where(item => !string.IsNullOrWhiteSpace(item.Name) && !TasteProfileHelpers.IsJunkTitle(item.Name))
                 .Where(item =>
                 {
                     var ud = _userDataManager.GetUserData(user, item);
-                    return ud == null || !ud.Played;
+                    return ud == null || (!ud.Played && ud.PlayCount == 0 && ud.PlaybackPositionTicks == 0);
                 })
                 .Where(item => item.Genres == null || !item.Genres.Any(g => excludedGenres.Contains(g)))
+                .Where(item => !TasteProfileHelpers.HasUnrequestedNoiseGenre(item.Genres, null))
                 .Where(item => string.IsNullOrWhiteSpace(item.Path) || !excludedPaths.Any(p => item.Path.Contains(p, StringComparison.OrdinalIgnoreCase)))
                 .Select(item =>
                 {
-                    var overlap = item.Genres?.Count(g => topGenres.Contains(g)) ?? 0;
-                    var score = (overlap * 15.0) + (item.CommunityRating ?? 0.0) * 2.0;
+                    var affinity = TasteProfileHelpers.ComputeGenreAffinity(item.Genres, genreWeights);
+                    var hasMeta = item.Genres is { Length: > 0 } && !string.IsNullOrWhiteSpace(item.Overview);
+                    var bayesian = TasteProfileHelpers.BayesianRating(item.CommunityRating, hasMeta ? 180 : 30, priorMean: 6.8, confidenceVotes: 180.0);
+                    var isAnime = TasteProfileHelpers.IsLikelyAnime(item.Genres, null, item.Path, null);
+                    var animeBoost = isAnime && animeAffinityRatio >= 0.35 ? 6.0 : 0.0;
+                    var completeness = (item.Genres is { Length: > 0 } ? 4.0 : -6.0) + (!string.IsNullOrWhiteSpace(item.Overview) ? 3.0 : -4.0);
+                    var score = (affinity * 28.0) + (bayesian * 5.0) + animeBoost + completeness;
                     return (Item: item, Score: score);
                 })
                 .OrderByDescending(x => x.Score)
                 .ThenByDescending(x => x.Item.ProductionYear ?? 0)
-                .Take(24)
+                .Take(28)
                 .Select(x => x.Item)
                 .ToList();
 
@@ -94,7 +103,7 @@ internal sealed partial class NewsletterAiPersonalizer
             }
 
             var langInstr = isDe ? "German (Deutsch)" : "English";
-            var sys = $"Pick 4 to 6 unwatched movies/series that best fit this viewer's taste. Return ONLY compact JSON: {{\"picks\":[{{\"k\":\"r1\",\"why\":\"1 short sentence in {langInstr}\"}}]}}. No markdown.";
+            var sys = $"Pick 4 to 6 unwatched movies/series that best fit this viewer's taste. Return ONLY compact JSON: {{\"picks\":[{{\"k\":\"r1\",\"why\":\"1 short sentence in {langInstr}\"}}]}}. No markdown, no <think> tags.";
             var usr = $"Viewer: {user.Username}\n{tasteSummary}\nLibrary candidates:\n{sb}";
             var modelOverride = !string.IsNullOrWhiteSpace(config.NewsletterAiModel) ? config.NewsletterAiModel.Trim() : null;
             var raw = await _chatClient.CompleteAsync(
@@ -106,13 +115,14 @@ internal sealed partial class NewsletterAiPersonalizer
                 maxTokensOverride: 600,
                 temperatureOverride: 0.4).ConfigureAwait(false);
 
-            var match = Regex.Match(raw ?? string.Empty, @"\{[\s\S]*\}");
+            var cleanedRaw = StripThinkAndFences(raw);
+            var match = Regex.Match(cleanedRaw, @"\{[\s\S]*\}");
             if (!match.Success)
             {
                 return result;
             }
 
-            using var doc = JsonDocument.Parse(match.Value);
+            using var doc = JsonDocument.Parse(match.Value, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
             if (!doc.RootElement.TryGetProperty("picks", out var picksEl) || picksEl.ValueKind != JsonValueKind.Array)
             {
                 return result;
@@ -157,23 +167,44 @@ internal sealed partial class NewsletterAiPersonalizer
         return result;
     }
 
-    private (string Summary, HashSet<string> TopGenres) BuildCompactTasteSummary(User user, PluginConfiguration config)
+    private sealed record NewsletterTasteContext(
+        string Summary,
+        Dictionary<string, double> GenreWeights,
+        double AnimeAffinityRatio,
+        HashSet<Guid> StartedSeriesIds);
+
+    private NewsletterTasteContext BuildCompactTasteSummary(User user, PluginConfiguration config)
     {
-        var genreWeights = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var watchedHits = new List<(int Weight, string Label)>();
+        var genreWeights = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        var watchedHits = new List<(double Weight, string Label)>();
+        var inProgress = new List<string>();
         var dropped = new List<string>();
+        var startedSeriesIds = new HashSet<Guid>();
+        var animeRatio = 0.0;
 
         if (_tasteService != null)
         {
             try
             {
                 var tp = _tasteService.BuildProfile(user.Id, null, config);
-                foreach (var hit in tp.CompletedHits.Take(12))
+                foreach (var (g, w) in tp.GenreWeights)
                 {
-                    watchedHits.Add((10, hit));
+                    genreWeights[g] = genreWeights.GetValueOrDefault(g) + w;
                 }
 
-                dropped.AddRange(tp.DroppedEarly.Take(5));
+                animeRatio = tp.AnimeAffinityRatio;
+                foreach (var sid in tp.StartedSeriesIds)
+                {
+                    startedSeriesIds.Add(sid);
+                }
+
+                foreach (var hit in tp.CompletedHits.Take(16))
+                {
+                    watchedHits.Add((15.0, hit));
+                }
+
+                inProgress.AddRange(tp.InProgressTitles.Take(10));
+                dropped.AddRange(tp.DroppedEarly.Take(6));
             }
             catch (Exception ex)
             {
@@ -181,7 +212,7 @@ internal sealed partial class NewsletterAiPersonalizer
             }
         }
 
-        if (_userDataManager != null)
+        if (_userDataManager != null && genreWeights.Count < 3)
         {
             var playedItems = _libraryManager.GetItemList(new InternalItemsQuery(user)
             {
@@ -197,15 +228,15 @@ internal sealed partial class NewsletterAiPersonalizer
                 var favBonus = ud?.IsFavorite == true ? 3 : 0;
                 var weight = playCount + favBonus;
 
-                foreach (var g in item.Genres ?? Array.Empty<string>())
+                foreach (var g in TasteProfileHelpers.ExpandCanonicalGenres(item.Genres))
                 {
-                    if (!string.IsNullOrWhiteSpace(g))
+                    if (!TasteProfileHelpers.DefaultNoiseGenres.Contains(g))
                     {
                         genreWeights[g] = genreWeights.GetValueOrDefault(g) + weight;
                     }
                 }
 
-                if (watchedHits.Count < 12 && !string.IsNullOrWhiteSpace(item.Name))
+                if (watchedHits.Count < 16 && !string.IsNullOrWhiteSpace(item.Name))
                 {
                     var marker = ud?.IsFavorite == true ? "★" : string.Empty;
                     var countTag = playCount > 1 ? $" x{playCount}" : string.Empty;
@@ -214,13 +245,12 @@ internal sealed partial class NewsletterAiPersonalizer
             }
         }
 
-        var topGenresList = genreWeights.OrderByDescending(kv => kv.Value).Take(6).Select(kv => $"{kv.Key}({kv.Value})").ToList();
-        var topGenreSet = genreWeights.OrderByDescending(kv => kv.Value).Take(6).Select(kv => kv.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var topHits = watchedHits.OrderByDescending(h => h.Weight).Select(h => h.Label).Distinct(StringComparer.OrdinalIgnoreCase).Take(12).ToList();
+        var topGenresList = genreWeights.OrderByDescending(kv => kv.Value).Take(8).Select(kv => $"{kv.Key}({kv.Value:0.#})").ToList();
+        var topHits = watchedHits.OrderByDescending(h => h.Weight).Select(h => h.Label).Distinct(StringComparer.OrdinalIgnoreCase).Take(16).ToList();
 
         if (topGenresList.Count == 0 && topHits.Count == 0)
         {
-            return (string.Empty, topGenreSet);
+            return new NewsletterTasteContext(string.Empty, genreWeights, animeRatio, startedSeriesIds);
         }
 
         var sb = new StringBuilder();
@@ -229,9 +259,19 @@ internal sealed partial class NewsletterAiPersonalizer
             sb.AppendLine($"TopGenres: {string.Join(", ", topGenresList)}");
         }
 
+        if (animeRatio > 0)
+        {
+            sb.AppendLine($"AnimeAffinity: {(int)Math.Round(animeRatio * 100)}%");
+        }
+
         if (topHits.Count > 0)
         {
             sb.AppendLine($"Liked/Watched: {string.Join(", ", topHits)}");
+        }
+
+        if (inProgress.Count > 0)
+        {
+            sb.AppendLine($"InProgress (do not re-recommend): {string.Join(", ", inProgress)}");
         }
 
         if (dropped.Count > 0)
@@ -239,22 +279,35 @@ internal sealed partial class NewsletterAiPersonalizer
             sb.AppendLine($"Dropped: {string.Join(", ", dropped)}");
         }
 
-        return (sb.ToString().Trim(), topGenreSet);
+        return new NewsletterTasteContext(sb.ToString().Trim(), genreWeights, animeRatio, startedSeriesIds);
+    }
+
+    private static string StripThinkAndFences(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
+        var cleaned = Regex.Replace(raw, @"<think>.*?</think>", string.Empty, RegexOptions.Singleline | RegexOptions.IgnoreCase).Trim();
+        var fence = Regex.Match(cleaned, @"```(?:json)?\s*([\s\S]*?)\s*```", RegexOptions.IgnoreCase);
+        return fence.Success ? fence.Groups[1].Value.Trim() : cleaned;
     }
 
     internal static Dictionary<string, int> ParseScores(string raw, IReadOnlyDictionary<string, string> keyToId)
     {
         var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(raw))
+        var cleaned = StripThinkAndFences(raw);
+        if (string.IsNullOrWhiteSpace(cleaned))
         {
             return result;
         }
 
-        var match = Regex.Match(raw, @"\{[\s\S]*\}");
-        var json = match.Success ? match.Value : raw.Trim();
+        var match = Regex.Match(cleaned, @"\{[\s\S]*\}");
+        var json = match.Success ? match.Value : cleaned;
         try
         {
-            using var doc = JsonDocument.Parse(json);
+            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
             var root = doc.RootElement;
             if (root.TryGetProperty("scores", out var scoresEl) && scoresEl.ValueKind == JsonValueKind.Object)
             {
