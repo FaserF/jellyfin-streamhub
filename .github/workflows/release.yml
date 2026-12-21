@@ -76,8 +76,9 @@ permissions:
 
 jobs:
   release:
-    uses: FaserF/repo-template/.github/workflows/reusable-release.yml@v7
+    uses: FaserF/repo-template/.github/workflows/reusable-release.yml@v7.2.0
     with:
+      template_ref: v7.2.0
       tag_name: ${{ github.event_name == 'push' && github.ref_name || '' }}
       channel: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'stable' }}
       bump_level: ${{ github.event_name == 'workflow_dispatch' && inputs.bump_level || 'patch' }}
