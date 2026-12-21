@@ -211,8 +211,8 @@ public partial class AiRecommendationService
                 break;
             }
 
-            var buffer = round == 0 ? 6 : 6;
-            var requestCount = Math.Min(needed + buffer, round == 0 ? 25 : 20);
+            var buffer = round == 0 ? 2 : 4;
+            var requestCount = Math.Min(needed + buffer, round == 0 ? 22 : 20);
             int? promptMovieQuota = null;
             int? promptSeriesQuota = null;
             if (hasExplicitQuotas)

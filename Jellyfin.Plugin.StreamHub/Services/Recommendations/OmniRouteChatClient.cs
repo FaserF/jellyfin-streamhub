@@ -153,23 +153,84 @@ public class OmniRouteChatClient
         });
     }
 
-    private static string ExtractAssistantContent(string responseJson)
+    /// <summary>
+    /// Extracts assistant text from OpenAI-compatible responses (plain string, array of text parts,
+    /// or legacy <c>choices[0].text</c>), returning empty string when absent so callers can retry cleanly.
+    /// </summary>
+    public static string ExtractAssistantContent(string responseJson)
     {
-        using var doc = JsonDocument.Parse(responseJson);
-        if (doc.RootElement.TryGetProperty("choices", out var choices) &&
-            choices.ValueKind == JsonValueKind.Array &&
-            choices.GetArrayLength() > 0)
+        if (string.IsNullOrWhiteSpace(responseJson))
         {
-            var first = choices[0];
-            if (first.TryGetProperty("message", out var msg) &&
-                msg.TryGetProperty("content", out var content) &&
-                content.ValueKind == JsonValueKind.String)
-            {
-                return content.GetString() ?? string.Empty;
-            }
+            return string.Empty;
         }
 
-        throw new InvalidOperationException("OmniRoute response did not contain choices[0].message.content.");
+        try
+        {
+            using var doc = JsonDocument.Parse(responseJson);
+            if (!doc.RootElement.TryGetProperty("choices", out var choices) ||
+                choices.ValueKind != JsonValueKind.Array ||
+                choices.GetArrayLength() == 0)
+            {
+                return string.Empty;
+            }
+
+            var first = choices[0];
+            if (first.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.Object)
+            {
+                if (msg.TryGetProperty("content", out var content))
+                {
+                    if (content.ValueKind == JsonValueKind.String)
+                    {
+                        var str = content.GetString();
+                        if (!string.IsNullOrWhiteSpace(str))
+                        {
+                            return str;
+                        }
+                    }
+                    else if (content.ValueKind == JsonValueKind.Array)
+                    {
+                        var sb = new StringBuilder();
+                        foreach (var part in content.EnumerateArray())
+                        {
+                            if (part.ValueKind == JsonValueKind.String)
+                            {
+                                sb.Append(part.GetString());
+                            }
+                            else if (part.ValueKind == JsonValueKind.Object &&
+                                     part.TryGetProperty("text", out var txt) &&
+                                     txt.ValueKind == JsonValueKind.String)
+                            {
+                                sb.Append(txt.GetString());
+                            }
+                        }
+
+                        var joined = sb.ToString();
+                        if (!string.IsNullOrWhiteSpace(joined))
+                        {
+                            return joined;
+                        }
+                    }
+                }
+
+                if (msg.TryGetProperty("reasoning_content", out var reasoning) &&
+                    reasoning.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(reasoning.GetString()))
+                {
+                    return reasoning.GetString()!;
+                }
+            }
+
+            if (first.TryGetProperty("text", out var legacyText) && legacyText.ValueKind == JsonValueKind.String)
+            {
+                return legacyText.GetString() ?? string.Empty;
+            }
+        }
+        catch (JsonException)
+        {
+            return string.Empty;
+        }
+
+        return string.Empty;
     }
 
     private static string Truncate(string value, int maxLength)

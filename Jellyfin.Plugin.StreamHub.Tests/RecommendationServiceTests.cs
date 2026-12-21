@@ -339,6 +339,16 @@ public class RecommendationServiceTests
         Assert.Equal(2, parsed.Recommendations[0].Index);
     }
 
+    [Fact]
+    public void OmniRouteChatClient_ExtractAssistantContent_HandlesPartsNullAndLegacyText()
+    {
+        Assert.Equal("hello", OmniRouteChatClient.ExtractAssistantContent("{\"choices\":[{\"message\":{\"content\":\"hello\"}}]}"));
+        Assert.Equal("ab", OmniRouteChatClient.ExtractAssistantContent("{\"choices\":[{\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"a\"},{\"type\":\"text\",\"text\":\"b\"}]}}]}"));
+        Assert.Equal("fallback", OmniRouteChatClient.ExtractAssistantContent("{\"choices\":[{\"text\":\"fallback\"}]}"));
+        Assert.Equal(string.Empty, OmniRouteChatClient.ExtractAssistantContent("{\"choices\":[{\"message\":{\"content\":null}}]}"));
+        Assert.Equal(string.Empty, OmniRouteChatClient.ExtractAssistantContent("{\"choices\":[]}"));
+    }
+
     [Theory]
     [InlineData("Mad bull 34 75efc", "Mad bull 34")]
     [InlineData("Elf 17 b0061", "Elf 17")]
