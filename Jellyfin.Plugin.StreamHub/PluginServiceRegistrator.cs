@@ -375,6 +375,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddScoped<ContentAccess>();
         serviceCollection.AddScoped<ChannelAccessFilter>();
         serviceCollection.AddScoped<ArtworkAccess>();
+        serviceCollection.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, Controllers.ArrBridgeApiKeyRewriteStartupFilter>();
         serviceCollection.Configure<Microsoft.AspNetCore.Mvc.MvcOptions>(options => options.Filters.AddService<ChannelAccessFilter>());
     }
 }

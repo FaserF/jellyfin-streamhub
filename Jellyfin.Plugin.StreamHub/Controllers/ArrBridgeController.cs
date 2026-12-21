@@ -44,6 +44,23 @@ public class ArrBridgeController : ControllerBase
         return cfg;
     }
 
+    private string? ResolveApiKey(string? queryApiKey)
+    {
+        if (!string.IsNullOrWhiteSpace(queryApiKey))
+        {
+            return queryApiKey;
+        }
+
+        if (HttpContext?.Items.TryGetValue(ArrBridgeApiKeyRewriteStartupFilter.ArrApiKeyItemKey, out var item) == true &&
+            item is string rewritten &&
+            !string.IsNullOrWhiteSpace(rewritten))
+        {
+            return rewritten;
+        }
+
+        return null;
+    }
+
     private bool IsAuthorized(string? apikey, PluginConfiguration cfg)
     {
         if (!cfg.EnableArrIndexer)
@@ -84,7 +101,7 @@ public class ArrBridgeController : ControllerBase
             return Content(_newznab.BuildCapsXml(), "application/xml", Encoding.UTF8);
         }
 
-        if (!IsAuthorized(apikey, cfg))
+        if (!IsAuthorized(ResolveApiKey(apikey), cfg))
         {
             return Unauthorized(new { error = "Invalid or missing AnimeKai ArrApiKey." });
         }
@@ -142,7 +159,7 @@ public class ArrBridgeController : ControllerBase
             return Ok(new { version = "4.2.0" });
         }
 
-        var key = apikey ?? (Request.HasFormContentType ? Request.Form["apikey"].ToString() : null);
+        var key = ResolveApiKey(apikey) ?? (Request.HasFormContentType ? Request.Form["apikey"].ToString() : null);
         if (!IsAuthorized(key, cfg))
         {
             return Unauthorized(new { status = false, error = "API Key Incorrect" });
