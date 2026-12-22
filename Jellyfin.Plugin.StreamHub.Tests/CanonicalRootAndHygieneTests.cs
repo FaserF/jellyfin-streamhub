@@ -123,6 +123,11 @@ public class CanonicalRootAndHygieneTests : IDisposable
               <episode>1</episode>
               <plot>Rein meets Kanade in the forest.</plot>
               <lockdata>true</lockdata>
+              <fileinfo>
+                <streamdetails>
+                  <video><codec>h264</codec></video>
+                </streamdetails>
+              </fileinfo>
             </episodedetails>
             """);
 

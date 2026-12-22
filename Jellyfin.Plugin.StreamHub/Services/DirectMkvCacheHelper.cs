@@ -9,7 +9,7 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 /// Provides stabilized live Matroska piping and atomic LRU-cached seekable MKV remuxing
 /// for <see cref="Controllers.DirectStreamController"/>.
 /// </summary>
-internal static class DirectMkvCacheHelper
+internal static partial class DirectMkvCacheHelper
 {
     private const string CacheDir = "/tmp/animekai-direct-cache";
     private const int MaxCacheFiles = MkvDualAudioHelper.DefaultMaxCacheFiles;
@@ -492,40 +492,4 @@ internal static class DirectMkvCacheHelper
             globalGate.Release();
         }
     }
-
-    private static Process? StartFfmpeg(string ffmpegPath, IReadOnlyList<string> args)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = ffmpegPath,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        foreach (var a in args)
-        {
-            psi.ArgumentList.Add(a);
-        }
-
-        return Process.Start(psi);
-    }
-
-    private static void KillProcess(Process proc)
-    {
-        try
-        {
-            if (!proc.HasExited)
-            {
-                proc.Kill(entireProcessTree: true);
-            }
-        }
-        catch (InvalidOperationException)
-        {
-            // already exited
-        }
-    }
-
-    private static string SanitizeKey(string cacheKey) =>
-        cacheKey.Replace('/', '_').Replace('\\', '_').Replace(' ', '_').Replace(':', '_');
 }

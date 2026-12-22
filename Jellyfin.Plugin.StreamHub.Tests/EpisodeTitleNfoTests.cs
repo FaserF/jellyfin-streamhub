@@ -249,7 +249,7 @@ public class EpisodeTitleNfoTests
 
         Assert.Contains("<year>2016</year>", xml, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("<premiered>2016-01-01</premiered>", xml, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("<lockdata>true</lockdata>", xml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("<lockdata>false</lockdata>", xml, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
