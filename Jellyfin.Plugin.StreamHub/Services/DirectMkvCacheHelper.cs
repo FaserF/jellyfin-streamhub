@@ -194,7 +194,7 @@ internal static class DirectMkvCacheHelper
             "-user_agent", primaryTicket.Secret,
             "-reconnect", "1", "-reconnect_streamed", "1",
             "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "429,500,502,503,504",
-            "-reconnect_delay_max", "2", "-rw_timeout", "15000000",
+            "-reconnect_delay_max", "5", "-rw_timeout", "20000000",
             "-i", primaryTicket.Url
         };
 
@@ -419,6 +419,47 @@ internal static class DirectMkvCacheHelper
                 File.Exists(partPath) &&
                 await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(partPath, null, logger, cancellationToken).ConfigureAwait(false);
 
+            if (!validMkv && MkvRemuxHelper.ShouldRetryWithoutSubtitles(proc.ExitCode, stderr, hasSubtitles: args.Any(a => a.Contains(".vtt", StringComparison.OrdinalIgnoreCase))))
+            {
+                logger.LogWarning("DirectStream MKV cache remux retrying without external subtitles for {Key} after subtitle error", safeKey);
+                if (File.Exists(partPath))
+                {
+                    try { File.Delete(partPath); } catch (IOException) { /* busy */ }
+                }
+
+                var stripped = new List<string>(args.Count);
+                for (var i = 0; i < args.Count; i++)
+                {
+                    if (args[i] == "-rw_timeout" && i + 3 < args.Count && args[i + 2] == "-i" && args[i + 3].Contains(".vtt", StringComparison.OrdinalIgnoreCase))
+                    {
+                        i += 3;
+                        continue;
+                    }
+                    if (args[i] == "-map" && i + 1 < args.Count && args[i + 1].Contains(":s:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        i += 1;
+                        continue;
+                    }
+                    if (args[i].StartsWith("-metadata:s:s:", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Count)
+                    {
+                        i += 1;
+                        continue;
+                    }
+                    stripped.Add(args[i]);
+                }
+
+                using var retryProc = StartFfmpeg(ffmpegPath, stripped);
+                if (retryProc is not null)
+                {
+                    var retryErrTask = retryProc.StandardError.ReadToEndAsync(cancellationToken);
+                    await retryProc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                    stderr = (await retryErrTask.ConfigureAwait(false)).Trim();
+                    validMkv = retryProc.ExitCode == 0 &&
+                        File.Exists(partPath) &&
+                        await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(partPath, null, logger, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
             if (!validMkv)
             {
                 logger.LogWarning("DirectStream MKV cache remux failed ({Code}) for {Key}: {Err}", proc.ExitCode, safeKey, stderr);
@@ -432,6 +473,8 @@ internal static class DirectMkvCacheHelper
 
             File.Move(partPath, cachePath, overwrite: true);
             MkvDualAudioHelper.Touch(cachePath);
+            var sizeMb = new FileInfo(cachePath).Length / (1024.0 * 1024.0);
+            logger.LogInformation("Cached DirectStream MKV {Key} (size={SizeMb:F1}MB)", safeKey, sizeMb);
             return cachePath;
         }
         catch

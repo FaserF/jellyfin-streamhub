@@ -204,12 +204,76 @@ internal static partial class ConsumetLibraryHygieneHelper
                 return true;
             }
 
+            // Locked episode NFOs with empty <streamdetails /> block Jellyfin from populating video/audio/subtitle metadata.
+            if (locked)
+            {
+                var streamDetails = root.Element("fileinfo")?.Element("streamdetails");
+                if (streamDetails is null || !streamDetails.HasElements)
+                {
+                    return true;
+                }
+            }
+
             return false;
         }
         catch (Exception ex) when (ex is IOException or System.Xml.XmlException)
         {
             return true;
         }
+    }
+
+    /// <summary>
+    /// Removes stale locked episode NFOs (or unlocks them in place) so Jellyfin refreshes metadata and stream details.
+    /// </summary>
+    internal static int UnlockLockedEpisodeNfos(IEnumerable<string> tvRoots, ILogger logger)
+    {
+        var unlocked = 0;
+        foreach (var root in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                foreach (var showDir in Directory.EnumerateDirectories(root))
+                {
+                    foreach (var nfo in Directory.EnumerateFiles(showDir, "*.nfo", SearchOption.AllDirectories))
+                    {
+                        try
+                        {
+                            var text = File.ReadAllText(nfo);
+                            if (!text.Contains("<lockdata>true</lockdata>", StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
+
+                            var updated = Regex.Replace(
+                                text,
+                                @"<lockdata>\s*true\s*</lockdata>",
+                                "<lockdata>false</lockdata>",
+                                RegexOptions.IgnoreCase);
+                            if (!string.Equals(text, updated, StringComparison.Ordinal))
+                            {
+                                File.WriteAllText(nfo, updated, new System.Text.UTF8Encoding(false));
+                                unlocked++;
+                            }
+                        }
+                        catch (IOException ex)
+                        {
+                            logger.LogDebug(ex, "Could not unlock NFO {Nfo}", nfo);
+                        }
+                    }
+                }
+            }
+            catch (IOException ex)
+            {
+                logger.LogDebug(ex, "Could not scan TV root {Root} for locked NFOs", root);
+            }
+        }
+
+        if (unlocked > 0)
+        {
+            logger.LogInformation("Unlocked {Count} stale <lockdata>true</lockdata> NFO file(s) so Jellyfin can refresh metadata and stream details.", unlocked);
+        }
+
+        return unlocked;
     }
 
     internal static int RepairOrRemoveBrokenEpisodeNfos(IEnumerable<string> tvRoots, ILogger logger)

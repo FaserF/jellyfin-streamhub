@@ -168,6 +168,20 @@ internal static partial class MkvRemuxHelper
         ConsumetNegativeCache[$"{provider}:{episodeId}:{cat}"] = DateTime.UtcNow.AddMinutes(5);
     }
 
+    internal static bool ShouldRetryWithoutSubtitles(int exitCode, string? stderr, bool hasSubtitles)
+    {
+        if (exitCode == 0 || !hasSubtitles || string.IsNullOrWhiteSpace(stderr))
+        {
+            return false;
+        }
+
+        // Only retry when an external subtitle input (in#1+ without altAudio, or in#2+ with altAudio) fails HTTP access.
+        return stderr.Contains("403 Forbidden", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("404 Not Found", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Server returned 403", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Server returned 404", StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static void ClearConsumetNegativeCache() => ConsumetNegativeCache.Clear();
 
     internal static async Task<string?> EnsureConsumetMkvAsync(
@@ -269,7 +283,8 @@ internal static partial class MkvRemuxHelper
                 var isYtDub = !string.IsNullOrWhiteSpace(ytDubAudioUrl);
                 var finalAltAudio = isYtDub ? ytDubAudioUrl : altAudioUrl;
                 var targetAudioPref = audioTracks.Count > 1 ? cat : effectiveCat;
-                var psi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, subs, bestVideoIdx, audioTracks, partPath, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl);
+                var activeSubs = subs;
+                var psi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, activeSubs, bestVideoIdx, audioTracks, partPath, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl);
 
                 using var proc = Process.Start(psi);
                 if (proc == null)
@@ -281,6 +296,39 @@ internal static partial class MkvRemuxHelper
                 var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
                 await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
                 var stderr = await stderrTask.ConfigureAwait(false);
+
+                // External subtitle CDNs frequently return 403/404; retry immediately without subs so MKV caching & prefetch never stall.
+                if (ShouldRetryWithoutSubtitles(proc.ExitCode, stderr, activeSubs.Count > 0))
+                {
+                    logger.LogWarning(
+                        "Retrying Consumet MKV remux without external subtitles for {Provider}/{Ep} ({Cat}) after subtitle input error: {Err}",
+                        provider, episodeId, cat, stderr.Trim().Replace('\n', ' ').Replace('\r', ' '));
+                    if (File.Exists(partPath))
+                    {
+                        try { File.Delete(partPath); } catch (IOException) { /* busy */ }
+                    }
+
+                    activeSubs = [];
+                    var retryPsi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, activeSubs, bestVideoIdx, audioTracks, partPath, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl);
+                    using var retryProc = Process.Start(retryPsi);
+                    if (retryProc != null)
+                    {
+                        var retryErrTask = retryProc.StandardError.ReadToEndAsync(cancellationToken);
+                        await retryProc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                        stderr = await retryErrTask.ConfigureAwait(false);
+                        var retryValid = retryProc.ExitCode == 0 && File.Exists(partPath) &&
+                            await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(partPath, durationSeconds, logger, cancellationToken).ConfigureAwait(false);
+                        if (retryValid)
+                        {
+                            ConsumetNegativeCache.TryRemove($"{provider}:{episodeId}:{cat}", out _);
+                            File.Move(partPath, cachePath, overwrite: true);
+                            MkvDualAudioHelper.Touch(cachePath);
+                            var retrySizeMb = new FileInfo(cachePath).Length / (1024.0 * 1024.0);
+                            logger.LogInformation("Cached Consumet MKV {Provider}/{Ep} ({Cat}, subs=omitted, prefetch={Prefetch}, size={SizeMb:F1}MB, elapsed={ElapsedMs}ms)", provider, episodeId, cat, isPrefetch, retrySizeMb, sw.ElapsedMilliseconds);
+                            return cachePath;
+                        }
+                    }
+                }
 
                 var validMkv = proc.ExitCode == 0 && File.Exists(partPath) &&
                     await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(partPath, durationSeconds, logger, cancellationToken).ConfigureAwait(false);

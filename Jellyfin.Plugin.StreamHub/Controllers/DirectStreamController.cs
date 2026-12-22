@@ -56,7 +56,11 @@ public sealed partial class DirectStreamController(
             || string.Equals(Config.RecommendationDefaultLanguage, "en_dub", StringComparison.OrdinalIgnoreCase);
         var cacheKey = $"anime_{aniListId}_{epStr}_{(preferEng ? "dub" : "sub")}_v2";
 
-        var cachedResult = await TryServeCachedOrHeadAsync(cacheKey, cancellationToken).ConfigureAwait(false);
+        var nextPrefetchCallback = Config.EnableNextEpisodePrefetch
+            ? () => PrefetchNextDirectAnimeEpisodeAsync(aniListId, ep + 1, preferEng)
+            : (Func<Task>?)null;
+
+        var cachedResult = await TryServeCachedOrHeadAsync(cacheKey, cancellationToken, nextPrefetchCallback).ConfigureAwait(false);
         if (cachedResult is not null)
         {
             return cachedResult;
@@ -195,7 +199,83 @@ public sealed partial class DirectStreamController(
             cancellationToken,
             dubTicket,
             preferEng && dubTicket is not null,
-            audioLang: "jpn").ConfigureAwait(false);
+            audioLang: "jpn",
+            onAfterCached: nextPrefetchCallback).ConfigureAwait(false);
+    }
+
+    private async Task PrefetchNextDirectAnimeEpisodeAsync(int aniListId, decimal nextEp, bool preferEng)
+    {
+        var epStr = nextEp.ToString(CultureInfo.InvariantCulture);
+        var nextKey = $"anime_{aniListId}_{epStr}_{(preferEng ? "dub" : "sub")}_v2";
+        var nextCachePath = DirectMkvCacheHelper.GetCachePath(nextKey);
+        if (System.IO.File.Exists(nextCachePath) || DirectMkvCacheHelper.GetInProgressTask(nextKey) is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            var anime = await aniList.GetAsync(aniListId, cts.Token).ConfigureAwait(false);
+            var (resolved, _, epKey) = await TryResolveEpisodeAcrossSourcesAsync(anime, nextEp, cts.Token).ConfigureAwait(false);
+            if (resolved is null || epKey is null)
+            {
+                return;
+            }
+
+            var ticket = relay.Create(
+                Guid.Empty,
+                resolved,
+                ct => animeSources.ResolveAsync(epKey, ct),
+                () => Config.Streaming.EnableStreamingChannels && SourceRegistry.AnyEnabled);
+
+            Playback? dubTicket = null;
+            if (preferEng)
+            {
+                try
+                {
+                    var dubPlayback = await animeSources.TryResolveDubAsync(anime, nextEp, epKey, cts.Token).ConfigureAwait(false);
+                    var dubResolved = dubPlayback?.Videos.FirstOrDefault();
+                    if (dubResolved is not null && dubPlayback is not null)
+                    {
+                        var dubKey = dubPlayback.Key;
+                        dubTicket = relay.Create(
+                            Guid.Empty,
+                            dubResolved,
+                            ct => animeSources.ResolveDubAsync(dubKey, ct),
+                            () => Config.Streaming.EnableStreamingChannels && SourceRegistry.AnyEnabled);
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogDebug(ex, "Prefetch dub lookup skipped for aniListId={Id} ep={Ep}", aniListId, nextEp);
+                }
+            }
+
+            var partPath = $"{nextCachePath}.part";
+            var decision = dubTicket is not null
+                ? await DirectMkvCacheHelper.ResolveDualAudioSyncAsync(ticket, dubTicket, preferEng, $"prefetch:{aniListId}:ep{nextEp}", logger, cts.Token).ConfigureAwait(false)
+                : new DirectMkvCacheHelper.DualAudioSyncDecision(UseDubVideo: false, IncludeAltAudio: false, SubDurationSec: null, DubDurationSec: null);
+
+            logger.LogInformation("DirectStream prefetch queued for aniListId={Id} ep={Ep} (key={Key})", aniListId, nextEp, nextKey);
+            await DirectMkvCacheHelper.StartOrJoinBackgroundRemux(
+                nextKey,
+                () => DirectMkvCacheHelper.BuildFfmpegArgs(
+                    ticket,
+                    resolved,
+                    dubTicket,
+                    preferEng && dubTicket is not null,
+                    "jpn",
+                    partPath,
+                    isPipe: false,
+                    useDubVideo: decision.UseDubVideo,
+                    includeAltAudio: decision.IncludeAltAudio),
+                logger).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogDebug(ex, "DirectStream next-episode prefetch failed for aniListId={Id} ep={Ep}", aniListId, nextEp);
+        }
     }
 
     private async Task<(ResolvedVideo? Video, string? SiteId, string? EpisodeKey)> TryResolveEpisodeAcrossSourcesAsync(

@@ -77,9 +77,16 @@ internal static class DirectArrHelper
             {
                 var page = await aniList.BrowseAsync("search", 1, cancellationToken, resolvedQuery).ConfigureAwait(false);
                 var sNum = season ?? 1;
-                foreach (var a in page.Items.Take(3))
+                var excludedTokens = ParseExcludedTokens(config.ConsumetExcludedShows);
+                foreach (var a in page.Items)
                 {
                     var idStr = a.Id.ToString(CultureInfo.InvariantCulture);
+                    if (IsExcludedDirectAnime(a, idStr, sNum, config.ConsumetMinYear, excludedTokens))
+                    {
+                        logger.LogDebug("DirectArrHelper: skipping excluded/invalid candidate '{Title}' (AniList {Id}, year={Year}, season={Season})", a.Title, idStr, a.Year, sNum);
+                        continue;
+                    }
+
                     if (!episode.HasValue)
                     {
                         var packToken = NewznabIndexerService.EncodeToken(new NzbPayloadToken(
@@ -95,6 +102,10 @@ internal static class DirectArrHelper
                     var releaseTitle = $"[AnimeKai][StreamHub-Direct] {SanitizeTitle(a.Title)} - S{sNum:D2}E{epNum:D2} [1080p][WEB-DL][Dual-Audio][Multi-Sub]";
                     var downloadUrl = $"{baseTrimmed}/StreamHub/Newznab?t=get&id={Uri.EscapeDataString(token)}&apikey={Uri.EscapeDataString(apiKey)}";
                     results.Add(buildRssItem(releaseTitle, downloadUrl, token, "5070", sNum, epNum, tvdbId, imdbId, tmdbId));
+                    if (results.Count >= 6)
+                    {
+                        break;
+                    }
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -149,6 +160,83 @@ internal static class DirectArrHelper
         }
 
         return results;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex SpecialOrOvaTitleRegex = new(
+        @"\b(?:OVA|OAD|Specials?|Jump\s+Festa|Recap|Picture\s+Drama|Meeting\s+Time|Playback|Play\s+Back|Digest|PV|Trailer)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    internal static HashSet<string> ParseExcludedTokens(string? excludedCsv)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(excludedCsv))
+        {
+            return set;
+        }
+
+        foreach (var raw in excludedCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            set.Add(raw);
+            var norm = NormalizeForMatch(raw);
+            if (!string.IsNullOrWhiteSpace(norm))
+            {
+                set.Add(norm);
+            }
+        }
+
+        return set;
+    }
+
+    internal static bool IsExcludedDirectAnime(
+        Anime anime,
+        string aniListIdStr,
+        int season,
+        int minYear,
+        IReadOnlySet<string> excludedTokens)
+    {
+        if (excludedTokens.Count > 0)
+        {
+            if (excludedTokens.Contains(aniListIdStr))
+            {
+                return true;
+            }
+
+            var normTitle = NormalizeForMatch(anime.Title);
+            if (!string.IsNullOrWhiteSpace(normTitle))
+            {
+                foreach (var token in excludedTokens)
+                {
+                    var normTok = NormalizeForMatch(token);
+                    if (normTok.Length >= 4 && (normTitle.Equals(normTok, StringComparison.OrdinalIgnoreCase) || normTitle.Contains(normTok, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        if (minYear > 0 && anime.Year.HasValue && anime.Year.Value > 0 && anime.Year.Value < minYear)
+        {
+            return true;
+        }
+
+        if (season >= 1 && !string.IsNullOrWhiteSpace(anime.Title) && SpecialOrOvaTitleRegex.IsMatch(anime.Title))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string NormalizeForMatch(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return string.Empty;
+        }
+
+        var chars = input.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray();
+        return new string(chars);
     }
 
     public static async Task<(string TargetDir, int EpisodesWritten)> FulfillDirectAnimeAsync(

@@ -78,7 +78,7 @@ public sealed partial class DirectStreamController
         return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
     }
 
-    private async Task<IActionResult?> TryServeCachedOrHeadAsync(string cacheKey, CancellationToken cancellationToken)
+    private async Task<IActionResult?> TryServeCachedOrHeadAsync(string cacheKey, CancellationToken cancellationToken, Func<Task>? onAfterCached = null)
     {
         Response.Headers["Access-Control-Allow-Origin"] = "*";
         Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
@@ -91,6 +91,10 @@ public sealed partial class DirectStreamController
             if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, null, logger, cancellationToken).ConfigureAwait(false))
             {
                 MkvDualAudioHelper.Touch(cachePath);
+                if (onAfterCached is not null)
+                {
+                    _ = Task.Run(onAfterCached);
+                }
                 return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
             }
 
@@ -156,7 +160,8 @@ public sealed partial class DirectStreamController
         CancellationToken cancellationToken,
         Playback? dubTicket = null,
         bool preferEng = false,
-        string? audioLang = null)
+        string? audioLang = null,
+        Func<Task>? onAfterCached = null)
     {
         var cachePath = DirectMkvCacheHelper.GetCachePath(cacheKey);
         var partPath = $"{cachePath}.part";
@@ -205,6 +210,22 @@ public sealed partial class DirectStreamController
         Response.ContentType = "video/x-matroska";
         Response.Headers["Accept-Ranges"] = "none";
 
+        void QueueCurrentAndNextCache()
+        {
+            var remuxTask = DirectMkvCacheHelper.StartOrJoinBackgroundRemux(cacheKey, BuildDiskArgs, logger);
+            if (onAfterCached is not null)
+            {
+                _ = remuxTask.ContinueWith(async t =>
+                {
+                    if (t.Status == TaskStatus.RanToCompletion && !string.IsNullOrWhiteSpace(t.Result))
+                    {
+                        await onAfterCached().ConfigureAwait(false);
+                    }
+                }, TaskScheduler.Default).Unwrap();
+            }
+        }
+
+        var liveSw = Stopwatch.StartNew();
         await DirectMkvCacheHelper.StreamLiveAsync(
             includeDub => DirectMkvCacheHelper.BuildFfmpegArgs(
                 ticket,
@@ -221,7 +242,12 @@ public sealed partial class DirectStreamController
             label,
             logger,
             cancellationToken,
-            onLiveStarted: null).ConfigureAwait(false);
+            onLiveStarted: QueueCurrentAndNextCache).ConfigureAwait(false);
+
+        if (liveSw.Elapsed > TimeSpan.FromSeconds(5) && !System.IO.File.Exists(cachePath))
+        {
+            QueueCurrentAndNextCache();
+        }
 
         return new EmptyResult();
     }

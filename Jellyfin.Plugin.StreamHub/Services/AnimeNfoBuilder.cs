@@ -35,7 +35,7 @@ internal static class AnimeNfoBuilder
             new XElement("plot", hasValidPlot ? plot : string.Empty),
             new XElement("studio", studio ?? "Anime Kai & Fan-Edits"),
             new XElement("status", "Continuing"),
-            new XElement("lockdata", hasValidPlot && hasProviderId && year is > 1900 ? "true" : "false")
+            new XElement("lockdata", "false")
         };
 
         if (year is > 1900)

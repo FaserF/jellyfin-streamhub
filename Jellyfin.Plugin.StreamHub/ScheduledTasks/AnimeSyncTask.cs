@@ -60,6 +60,16 @@ public class AnimeSyncTask : IScheduledTask
             _logger.LogInformation("StreamHub sync completed: {Count} items synced across active providers.", result.TotalEpisodesSynced);
 
             var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
+            var localTvRoots = new[] { "/data/merged/tv", "/data/tv" };
+            var strmRoots = new[]
+            {
+                !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? System.IO.Path.Combine(config.DedicatedStoragePath.Trim(), "tv") : "/data/animekai/tv",
+                !string.IsNullOrWhiteSpace(config.TvStoragePath) ? config.TvStoragePath.Trim() : "/data/streams/tv",
+                "/data/streams/dexter/tv"
+            };
+            PruneDynamicAnimeStrmTask.PruneStrmsCoveredByLocalVideos(strmRoots, localTvRoots, _logger);
+            Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localTvRoots, _logger);
+
             if (_requestService != null)
             {
                 await _requestService.SyncPendingRequestsAndRescueSeerrAsync(cancellationToken).ConfigureAwait(false);
