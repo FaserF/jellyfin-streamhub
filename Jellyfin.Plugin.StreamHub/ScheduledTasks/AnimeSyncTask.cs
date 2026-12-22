@@ -68,6 +68,16 @@ public class AnimeSyncTask : IScheduledTask
                 "/data/streams/dexter/tv"
             };
             PruneDynamicAnimeStrmTask.PruneStrmsCoveredByLocalVideos(strmRoots, localTvRoots, _logger);
+            PruneDynamicAnimeStrmTask.PruneStrmsCoveredByLocalVideos(
+                new[]
+                {
+                    !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? System.IO.Path.Combine(config.DedicatedStoragePath.Trim(), "movies") : "/data/animekai/movies",
+                    !string.IsNullOrWhiteSpace(config.MoviesStoragePath) ? config.MoviesStoragePath.Trim() : "/data/streams/movies",
+                    "/data/streams/dexter/movies"
+                },
+                new[] { "/data/merged/movies", "/data/movies" },
+                _logger);
+            Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.CollapseMediathekStreamDuplicates(localTvRoots, _logger);
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localTvRoots, _logger);
 
             if (_requestService != null)

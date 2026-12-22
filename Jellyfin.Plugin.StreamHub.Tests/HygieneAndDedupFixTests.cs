@@ -106,4 +106,34 @@ public sealed class HygieneAndDedupFixTests
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public void CollapseMediathekStreamDuplicates_ShouldDeleteMediathekDuplicateWhenCanonicalExists()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"streamhub_meddup_{Guid.NewGuid():N}");
+        var seasonDir = Path.Combine(root, "Attack on Titan", "Season 00");
+        Directory.CreateDirectory(seasonDir);
+        try
+        {
+            var canonical = Path.Combine(seasonDir, "S00E08 - Chibi [EmbyEpisode-abc].strm");
+            var dupMed = Path.Combine(seasonDir, "S00E08 - Chibi [EmbyEpisode-abc] - [Mediathek Stream].strm");
+            var dupMedNfo = Path.Combine(seasonDir, "S00E08 - Chibi [EmbyEpisode-abc] - [Mediathek Stream].nfo");
+            var uniqueMed = Path.Combine(seasonDir, "S00E99 - Unique [EmbyEpisode-xyz] - [Mediathek Stream].strm");
+            File.WriteAllText(canonical, "https://example.invalid/1");
+            File.WriteAllText(dupMed, "https://example.invalid/1");
+            File.WriteAllText(dupMedNfo, "<episodedetails/>");
+            File.WriteAllText(uniqueMed, "https://example.invalid/99");
+
+            var removed = ConsumetLibraryHygieneHelper.CollapseMediathekStreamDuplicates(new[] { root }, NullLogger.Instance);
+            removed.Should().Be(1);
+            File.Exists(canonical).Should().BeTrue();
+            File.Exists(dupMed).Should().BeFalse();
+            File.Exists(dupMedNfo).Should().BeFalse();
+            File.Exists(uniqueMed).Should().BeTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
 }

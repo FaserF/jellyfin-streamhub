@@ -62,7 +62,16 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
         };
 
         var localTvRoots = new[] { "/data/merged/tv", "/data/tv" };
+        var localMovieRoots = new[] { "/data/merged/movies", "/data/movies" };
+        var movieStrmRoots = new[]
+        {
+            !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? Path.Combine(config.DedicatedStoragePath.Trim(), "movies") : "/data/animekai/movies",
+            !string.IsNullOrWhiteSpace(config.MoviesStoragePath) ? config.MoviesStoragePath.Trim() : "/data/streams/movies",
+            "/data/streams/dexter/movies"
+        };
         removed += PruneStrmsCoveredByLocalVideos(roots, localTvRoots, _logger);
+        removed += PruneStrmsCoveredByLocalVideos(movieStrmRoots, localMovieRoots, _logger);
+        removed += Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.CollapseMediathekStreamDuplicates(localTvRoots, _logger);
         var unlocked = Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localTvRoots, _logger);
 
         foreach (var root in roots)

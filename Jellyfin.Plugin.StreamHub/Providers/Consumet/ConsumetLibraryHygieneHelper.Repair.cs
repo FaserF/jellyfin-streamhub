@@ -276,6 +276,74 @@ internal static partial class ConsumetLibraryHygieneHelper
         return unlocked;
     }
 
+    /// <summary>
+    /// Removes duplicate ' - [Mediathek Stream].strm' files (and sidecar .nfo/-thumb.jpg) whenever a canonical
+    /// non-Mediathek .strm or real video file exists for the same SxxExx episode in the same season folder.
+    /// </summary>
+    internal static int CollapseMediathekStreamDuplicates(IEnumerable<string> tvRoots, ILogger logger)
+    {
+        var removed = 0;
+        var videoExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts", ".webm" };
+        foreach (var root in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                foreach (var medStrm in Directory.EnumerateFiles(root, "* - [Mediathek Stream].strm", SearchOption.AllDirectories).ToList())
+                {
+                    var dir = Path.GetDirectoryName(medStrm);
+                    if (string.IsNullOrWhiteSpace(dir)) continue;
+
+                    var fileName = Path.GetFileName(medStrm);
+                    var strippedStrm = Path.Combine(dir, fileName.Replace(" - [Mediathek Stream].strm", ".strm", StringComparison.OrdinalIgnoreCase));
+                    var hasCanonical = File.Exists(strippedStrm);
+
+                    if (!hasCanonical)
+                    {
+                        var m = SeasonEpisodeRx.Match(fileName);
+                        if (m.Success)
+                        {
+                            var s = int.Parse(m.Groups["s"].Value);
+                            var e = int.Parse(m.Groups["e"].Value);
+                            var epTag = $"S{s:D2}E{e:D2}";
+                            hasCanonical = Directory.EnumerateFiles(dir, "*.*", SearchOption.TopDirectoryOnly)
+                                .Any(f => !string.Equals(f, medStrm, StringComparison.OrdinalIgnoreCase) &&
+                                          !f.EndsWith(" - [Mediathek Stream].strm", StringComparison.OrdinalIgnoreCase) &&
+                                          (videoExts.Contains(Path.GetExtension(f)) || string.Equals(Path.GetExtension(f), ".strm", StringComparison.OrdinalIgnoreCase)) &&
+                                          Path.GetFileName(f).Contains(epTag, StringComparison.OrdinalIgnoreCase));
+                        }
+                    }
+
+                    if (!hasCanonical) continue;
+
+                    try
+                    {
+                        File.Delete(medStrm);
+                        var nfo = Path.ChangeExtension(medStrm, ".nfo");
+                        if (File.Exists(nfo)) File.Delete(nfo);
+                        var thumb = Path.ChangeExtension(medStrm, null) + "-thumb.jpg";
+                        if (File.Exists(thumb)) File.Delete(thumb);
+                        removed++;
+                    }
+                    catch (IOException ex)
+                    {
+                        logger.LogDebug(ex, "Could not delete duplicate Mediathek STRM {Path}", medStrm);
+                    }
+                }
+            }
+            catch (IOException ex)
+            {
+                logger.LogDebug(ex, "Could not scan TV root {Root} for Mediathek duplicates", root);
+            }
+        }
+
+        if (removed > 0)
+        {
+            logger.LogInformation("Collapsed {Count} duplicate ' - [Mediathek Stream].strm' file(s).", removed);
+        }
+
+        return removed;
+    }
+
     internal static int RepairOrRemoveBrokenEpisodeNfos(IEnumerable<string> tvRoots, ILogger logger)
     {
         var removed = 0;

@@ -154,6 +154,12 @@ public sealed class DexterSyncService(
 
     private async Task<int> ProvisionMovieAsync(PluginConfiguration config, string moviesRoot, Film film, CancellationToken ct)
     {
+        if (HasLocalRealVideo("movies", film.Title))
+        {
+            logger.LogDebug("Dexter sync skipped movie '{Title}' (TMDB {Id}): local real video already exists.", film.Title, film.Id);
+            return 0;
+        }
+
         var videos = await dexterSource.ResolveAsync(film, null, null, ct).ConfigureAwait(false);
         var title = SanitizeFileName(film.Title);
         var folderName = film.Year.HasValue ? $"{title} ({film.Year.Value}) [tmdbid-{film.Id}]" : $"{title} [tmdbid-{film.Id}]";
@@ -189,6 +195,12 @@ public sealed class DexterSyncService(
 
     private async Task<int> ProvisionTvShowAsync(PluginConfiguration config, string tvRoot, Film film, CancellationToken ct)
     {
+        if (HasLocalRealVideo("tv", film.Title))
+        {
+            logger.LogDebug("Dexter sync skipped TV series '{Title}' (TMDB {Id}): local real video already exists.", film.Title, film.Id);
+            return 0;
+        }
+
         var seasons = await tmdbCatalog.SeasonsAsync(film.Id, ct).ConfigureAwait(false);
         if (seasons.Count == 0)
         {
@@ -241,6 +253,57 @@ public sealed class DexterSyncService(
         }
 
         return count;
+    }
+
+    private static readonly HashSet<string> LocalVideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts", ".webm"
+    };
+
+    internal static bool HasLocalRealVideo(string mediaSubdir, string title, IEnumerable<string>? extraRoots = null)
+    {
+        var targetKey = NormalizeLocalTitleKey(title);
+        if (string.IsNullOrWhiteSpace(targetKey))
+        {
+            return false;
+        }
+
+        var roots = extraRoots ?? new[]
+        {
+            $"/data/merged/{mediaSubdir}",
+            $"/data/{mediaSubdir}"
+        };
+
+        foreach (var root in roots)
+        {
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+            {
+                continue;
+            }
+
+            foreach (var dir in Directory.GetDirectories(root))
+            {
+                if (!string.Equals(NormalizeLocalTitleKey(Path.GetFileName(dir)), targetKey, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories)
+                    .Any(f => LocalVideoExtensions.Contains(Path.GetExtension(f))))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static string NormalizeLocalTitleKey(string rawName)
+    {
+        var s = System.Text.RegularExpressions.Regex.Replace(rawName, @"\s*\[[^\]]+\]", string.Empty);
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"(?:\s*\(\d{4}\))+\s*$", string.Empty);
+        return System.Text.RegularExpressions.Regex.Replace(s.ToLowerInvariant(), @"[^a-z0-9]+", " ").Trim();
     }
 
     public static string BuildSignedDirectFilmUrl(PluginConfiguration config, FilmKind kind, int tmdbId, int? season, int? episode)
