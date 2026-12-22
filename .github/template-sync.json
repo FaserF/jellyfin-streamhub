@@ -24,7 +24,7 @@
     "generate_manifest.py": "3.0.0",
     "generate_morphe_portal.py": "1.0.0",
     "generate_pwa_assets.py": "5.0.0",
-    "ha_config_flow_sync.py": "1.0.0",
+    "ha_config_flow_sync.py": "2.0.0",
     "ha_dev_live_verify.py": "1.0.0",
     "ha_health_audit.py": "1.0.0",
     "jellyfin_live_e2e.py": "1.0.0",
