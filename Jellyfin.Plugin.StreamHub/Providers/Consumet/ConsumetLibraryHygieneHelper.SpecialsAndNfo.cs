@@ -8,7 +8,7 @@ namespace Jellyfin.Plugin.StreamHub.Providers.Consumet;
 internal static partial class ConsumetLibraryHygieneHelper
 {
     private static readonly Regex StreamIdRx = new(@"/(?:ConsumetHls|consumet)/(?<prov>[^/]+)/(?<id>\d+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex SpecialPrefixRx = new(@"^[sS]\d{1,2}[eE]\d{1,4}\s*[-_.]*\s*", RegexOptions.Compiled);
+    private static readonly Regex SpecialPrefixRx = new(@"^.*?[sS]\d{1,2}[eE]\d{1,4}\s*[-_.]*\s*", RegexOptions.Compiled);
     private static readonly Regex ReleaseBracketRx = new(@"\[[^\]]*\]|\([^)]*\)", RegexOptions.Compiled);
     private static readonly Regex EpTitleFromNameRx = new(@"[sS]\d{1,2}[eE]\d{1,4}\s*-\s*(?:\d+\s*-\s*)?(?<title>[^\[(\n]+)", RegexOptions.Compiled);
     private static readonly HashSet<string> EpisodeMediaExts = new(StringComparer.OrdinalIgnoreCase)
@@ -165,10 +165,12 @@ internal static partial class ConsumetLibraryHygieneHelper
     private static int RepairStubNfosInDir(string seasonDir, string showName)
     {
         var repaired = 0;
+        var mediaStems = new HashSet<string>(Directory.EnumerateFiles(seasonDir).Where(f => EpisodeMediaExts.Contains(Path.GetExtension(f))).Select(f => Path.GetFileNameWithoutExtension(f)!), StringComparer.OrdinalIgnoreCase);
         foreach (var nfo in Directory.EnumerateFiles(seasonDir, "*.nfo", SearchOption.TopDirectoryOnly))
         {
             var fn = Path.GetFileName(nfo);
             if (fn.Equals("season.nfo", StringComparison.OrdinalIgnoreCase) || fn.Equals("tvshow.nfo", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!mediaStems.Contains(Path.GetFileNameWithoutExtension(fn))) continue;
             var m = SeasonEpisodeRx.Match(fn);
             if (!m.Success) continue;
             var s = int.Parse(m.Groups["s"].Value, CultureInfo.InvariantCulture);
