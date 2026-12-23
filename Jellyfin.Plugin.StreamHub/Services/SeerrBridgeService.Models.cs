@@ -223,8 +223,152 @@ public partial class SeerrBridgeService
         }
     }
 
+    private static readonly object AvailabilityScanLock = new();
+    private static DateTime _lastAvailabilityScanUtc = DateTime.MinValue;
     private static DateTimeOffset _lastLibraryRecentSyncUtc = DateTimeOffset.MinValue;
     private static DateTimeOffset _lastLibraryAvailabilitySyncUtc = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// Returns candidate Seerr base URLs (configured URL plus local fallback when targeting the jellyseerr Docker alias).
+    /// </summary>
+    public static IReadOnlyList<string> ResolveSeerrCandidateBaseUrls(string? seerrUrl)
+    {
+        if (string.IsNullOrWhiteSpace(seerrUrl))
+        {
+            return Array.Empty<string>();
+        }
+
+        var trimmed = seerrUrl.Trim().TrimEnd('/');
+        var list = new List<string> { trimmed };
+        if (trimmed.Contains("//jellyseerr:", StringComparison.OrdinalIgnoreCase) &&
+            !list.Any(u => string.Equals(u, "http://127.0.0.1:5055", StringComparison.OrdinalIgnoreCase)))
+        {
+            list.Add("http://127.0.0.1:5055");
+        }
+
+        return list;
+    }
+
+    internal async Task<HttpResponseMessage?> SendSeerrRequestAsync(
+        Func<string, HttpRequestMessage> requestFactory,
+        PluginConfiguration config,
+        CancellationToken cancellationToken)
+    {
+        var candidates = ResolveSeerrCandidateBaseUrls(config.SeerrUrl);
+        if (candidates.Count == 0 || string.IsNullOrWhiteSpace(config.SeerrApiKey))
+        {
+            return null;
+        }
+
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var baseUrl = candidates[i];
+            try
+            {
+                using var req = requestFactory(baseUrl);
+                if (!req.Headers.Contains("X-Api-Key"))
+                {
+                    req.Headers.TryAddWithoutValidation("X-Api-Key", config.SeerrApiKey.Trim());
+                }
+
+                var resp = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+                if ((int)resp.StatusCode == 401 || (int)resp.StatusCode == 403 || (int)resp.StatusCode >= 500)
+                {
+                    _logger.LogWarning("Seerr request {Method} {Url} returned HTTP {Status}", req.Method, req.RequestUri, (int)resp.StatusCode);
+                }
+
+                return resp;
+            }
+            catch (HttpRequestException ex) when (i < candidates.Count - 1)
+            {
+                _logger.LogDebug(ex, "Seerr request failed on {BaseUrl}; retrying fallback host", baseUrl);
+            }
+        }
+
+        return null;
+    }
+
+    internal async Task<(string Title, string? Year)?> ResolveMediaTitleAsync(
+        int tmdbId,
+        string mediaType,
+        PluginConfiguration config,
+        CancellationToken cancellationToken = default)
+    {
+        if (tmdbId <= 0 || string.IsNullOrWhiteSpace(config.SeerrUrl) || string.IsNullOrWhiteSpace(config.SeerrApiKey))
+        {
+            return null;
+        }
+
+        var kind = string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv";
+        try
+        {
+            using var resp = await SendSeerrRequestAsync(
+                baseUrl => new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/v1/{kind}/{tmdbId}"),
+                config,
+                cancellationToken).ConfigureAwait(false);
+            if (resp is null || !resp.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            var json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var title = (root.TryGetProperty("name", out var nEl) ? nEl.GetString() : null)
+                ?? (root.TryGetProperty("title", out var tEl) ? tEl.GetString() : null);
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                return null;
+            }
+
+            var dateStr = (root.TryGetProperty("firstAirDate", out var faEl) ? faEl.GetString() : null)
+                ?? (root.TryGetProperty("releaseDate", out var rdEl) ? rdEl.GetString() : null);
+            var year = !string.IsNullOrWhiteSpace(dateStr) && dateStr.Length >= 4 ? dateStr[..4] : null;
+            return (title.Trim(), year);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Seerr media title lookup failed for {Kind}/{TmdbId}", kind, tmdbId);
+            return null;
+        }
+    }
+
+    internal async Task TriggerSeerrAvailabilityScanAsync(PluginConfiguration config, CancellationToken cancellationToken = default, bool force = false)
+    {
+        if (string.IsNullOrWhiteSpace(config.SeerrUrl) || string.IsNullOrWhiteSpace(config.SeerrApiKey))
+        {
+            return;
+        }
+
+        lock (AvailabilityScanLock)
+        {
+            if (!force && (DateTime.UtcNow - _lastAvailabilityScanUtc) < TimeSpan.FromMinutes(2))
+            {
+                return;
+            }
+
+            _lastAvailabilityScanUtc = DateTime.UtcNow;
+        }
+
+        foreach (var job in new[] { "jellyfin-recently-added-scan", "availability-sync" })
+        {
+            try
+            {
+                using var resp = await SendSeerrRequestAsync(
+                    baseUrl => new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/{job}/run"),
+                    config,
+                    cancellationToken).ConfigureAwait(false);
+                if (resp is not null)
+                {
+                    _logger.LogInformation("Triggered Seerr {Job}: HTTP {Status}", job, (int)resp.StatusCode);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Could not trigger Seerr job {Job}", job);
+            }
+        }
+    }
 
     /// <summary>
     /// Triggers throttled Seerr library/availability sync jobs after StreamHub adds or prunes media.
@@ -240,34 +384,36 @@ public partial class SeerrBridgeService
         }
 
         var now = DateTimeOffset.UtcNow;
-        var baseUrl = config.SeerrUrl.TrimEnd('/');
-        var apiKey = config.SeerrApiKey.Trim();
-
         try
         {
             if ((now - _lastLibraryRecentSyncUtc) >= TimeSpan.FromMinutes(3))
             {
                 _lastLibraryRecentSyncUtc = now;
-                using var recentReq = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/jellyfin-recently-added-scan/run");
-                recentReq.Headers.TryAddWithoutValidation("X-Api-Key", apiKey);
-                using var recentResp = await _httpClient.SendAsync(recentReq, cancellationToken).ConfigureAwait(false);
-                _logger.LogDebug("Triggered Seerr jellyfin-recently-added-scan (HTTP {Status})", (int)recentResp.StatusCode);
+                using var recentResp = await SendSeerrRequestAsync(
+                    baseUrl => new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/jellyfin-recently-added-scan/run"),
+                    config,
+                    cancellationToken).ConfigureAwait(false);
+                if (recentResp is not null)
+                {
+                    _logger.LogDebug("Triggered Seerr jellyfin-recently-added-scan (HTTP {Status})", (int)recentResp.StatusCode);
+                }
             }
 
             if (includeFullAndAvailability && (now - _lastLibraryAvailabilitySyncUtc) >= TimeSpan.FromMinutes(15))
             {
                 _lastLibraryAvailabilitySyncUtc = now;
-                using var fullReq = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/jellyfin-full-scan/run");
-                fullReq.Headers.TryAddWithoutValidation("X-Api-Key", apiKey);
-                using var fullResp = await _httpClient.SendAsync(fullReq, cancellationToken).ConfigureAwait(false);
-
-                using var availReq = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/availability-sync/run");
-                availReq.Headers.TryAddWithoutValidation("X-Api-Key", apiKey);
-                using var availResp = await _httpClient.SendAsync(availReq, cancellationToken).ConfigureAwait(false);
+                using var fullResp = await SendSeerrRequestAsync(
+                    baseUrl => new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/jellyfin-full-scan/run"),
+                    config,
+                    cancellationToken).ConfigureAwait(false);
+                using var availResp = await SendSeerrRequestAsync(
+                    baseUrl => new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/availability-sync/run"),
+                    config,
+                    cancellationToken).ConfigureAwait(false);
                 _logger.LogInformation(
                     "Triggered Seerr full-scan ({FullStatus}) and availability-sync ({AvailStatus}) after StreamHub changes.",
-                    (int)fullResp.StatusCode,
-                    (int)availResp.StatusCode);
+                    fullResp is null ? 0 : (int)fullResp.StatusCode,
+                    availResp is null ? 0 : (int)availResp.StatusCode);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -276,7 +422,7 @@ public partial class SeerrBridgeService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Could not trigger Seerr library sync after StreamHub run");
+            _logger.LogWarning(ex, "Could not trigger Seerr library sync after StreamHub run");
         }
     }
 }

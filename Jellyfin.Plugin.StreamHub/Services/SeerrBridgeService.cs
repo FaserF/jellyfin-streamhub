@@ -170,26 +170,55 @@ public partial class SeerrBridgeService
         }
 
         var isMovie = string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase);
+        (int ServerId, int ProfileId, string? RootFolder)? animeRouting = null;
+        int[] tvSeasons = new[] { 1 };
         try
         {
-            var baseUrl = config.SeerrUrl.TrimEnd('/');
-            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/request");
-            req.Headers.Add("X-Api-Key", config.SeerrApiKey);
-            object payloadObj;
+            var primaryBase = ResolveSeerrCandidateBaseUrls(config.SeerrUrl)[0];
             if (isMovie)
             {
-                var animeRouting = await TryResolveAnimeMovieRoutingAsync(baseUrl, config.SeerrApiKey, tmdbId, cancellationToken).ConfigureAwait(false);
-                payloadObj = animeRouting is { } r
-                    ? new { mediaType = "movie", mediaId = tmdbId, serverId = r.ServerId, profileId = r.ProfileId, rootFolder = r.RootFolder }
-                    : new { mediaType = "movie", mediaId = tmdbId };
+                animeRouting = await TryResolveAnimeMovieRoutingAsync(primaryBase, config.SeerrApiKey, tmdbId, cancellationToken).ConfigureAwait(false);
             }
             else
             {
-                var seasons = await ResolveAiredSeasonNumbersAsync(baseUrl, config.SeerrApiKey, tmdbId, cancellationToken).ConfigureAwait(false);
-                payloadObj = new { mediaType = "tv", mediaId = tmdbId, seasons };
+                tvSeasons = await ResolveAiredSeasonNumbersAsync(primaryBase, config.SeerrApiKey, tmdbId, cancellationToken).ConfigureAwait(false);
             }
-            req.Content = new StringContent(JsonSerializer.Serialize(payloadObj), Encoding.UTF8, "application/json");
-            using var resp = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Seerr preflight routing lookup failed for {Title}", title);
+        }
+
+        try
+        {
+            using var resp = await SendSeerrRequestAsync(baseUrl =>
+            {
+                var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/request");
+                object payloadObj;
+                if (isMovie)
+                {
+                    payloadObj = animeRouting is { } r
+                        ? new { mediaType = "movie", mediaId = tmdbId, serverId = r.ServerId, profileId = r.ProfileId, rootFolder = r.RootFolder }
+                        : new { mediaType = "movie", mediaId = tmdbId };
+                }
+                else
+                {
+                    payloadObj = new { mediaType = "tv", mediaId = tmdbId, seasons = tvSeasons };
+                }
+
+                req.Content = new StringContent(JsonSerializer.Serialize(payloadObj), Encoding.UTF8, "application/json");
+                return req;
+            }, config, cancellationToken).ConfigureAwait(false);
+
+            if (resp is null)
+            {
+                return false;
+            }
+
             _logger.LogInformation("Seerr {MediaType} request for {Title} (TMDB {TmdbId}): {Status}", isMovie ? "movie" : "tv", title, tmdbId, resp.StatusCode);
             return resp.IsSuccessStatusCode;
         }
@@ -222,20 +251,40 @@ public partial class SeerrBridgeService
             return false;
         }
 
+        if (string.Equals(username, "Seerr-Rescue", StringComparison.OrdinalIgnoreCase))
+        {
+            await TriggerSeerrAvailabilityScanAsync(config, cancellationToken, force: true).ConfigureAwait(false);
+            return true;
+        }
+
         try
         {
-            var baseUrl = config.SeerrUrl.TrimEnd('/');
-            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/request");
-            req.Headers.Add("X-Api-Key", config.SeerrApiKey);
-            var payload = JsonSerializer.Serialize(new
+            var primaryBase = ResolveSeerrCandidateBaseUrls(config.SeerrUrl)[0];
+            var seasons = await ResolveAiredSeasonNumbersAsync(primaryBase, config.SeerrApiKey, tmdbId.Value, cancellationToken).ConfigureAwait(false);
+            using var resp = await SendSeerrRequestAsync(baseUrl =>
             {
-                mediaType = "tv",
-                mediaId = tmdbId.Value,
-                seasons = await ResolveAiredSeasonNumbersAsync(config.SeerrUrl.TrimEnd('/'), config.SeerrApiKey, tmdbId.Value, cancellationToken).ConfigureAwait(false)
-            });
-            req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
-            using var resp = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+                var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/request");
+                var payload = JsonSerializer.Serialize(new
+                {
+                    mediaType = "tv",
+                    mediaId = tmdbId.Value,
+                    seasons
+                });
+                req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+                return req;
+            }, config, cancellationToken).ConfigureAwait(false);
+
+            if (resp is null)
+            {
+                return false;
+            }
+
             _logger.LogInformation("Seerr request notification for {Title} ({User}): {Status}", title, username, resp.StatusCode);
+            if (resp.IsSuccessStatusCode)
+            {
+                await TriggerSeerrAvailabilityScanAsync(config, cancellationToken, force: true).ConfigureAwait(false);
+            }
+
             return resp.IsSuccessStatusCode;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -248,6 +297,7 @@ public partial class SeerrBridgeService
             return false;
         }
     }
+
 
     internal async Task<int[]> ResolveAiredSeasonNumbersAsync(string seerrBaseUrl, string apiKey, int tmdbId, CancellationToken cancellationToken)
     {
@@ -278,22 +328,6 @@ public partial class SeerrBridgeService
         return new[] { 1 };
     }
 
-    internal async Task TriggerSeerrAvailabilityScanAsync(PluginConfiguration config, CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(config.SeerrUrl) || string.IsNullOrWhiteSpace(config.SeerrApiKey)) return;
-        var baseUrl = config.SeerrUrl.TrimEnd('/');
-        foreach (var job in new[] { "jellyfin-recently-added-scan", "availability-sync" })
-        {
-            try
-            {
-                using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/{job}/run");
-                req.Headers.Add("X-Api-Key", config.SeerrApiKey);
-                using var resp = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
-                _logger.LogInformation("Triggered Seerr {Job}: HTTP {Status}", job, (int)resp.StatusCode);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogDebug(ex, "Could not trigger Seerr job {Job}", job); }
-        }
-    }
 
 
     private async Task<List<AnimeDiscoverItem>> QuerySeerrAsync(

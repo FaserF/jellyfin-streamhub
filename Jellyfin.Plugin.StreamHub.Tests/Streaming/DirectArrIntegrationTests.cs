@@ -92,4 +92,17 @@ public class DirectArrIntegrationTests
         DirectStrmMigrationService.ExtractEpisodeNumber("Show - S01E12.5 - Recap").Should().Be(12.5m);
         DirectStrmMigrationService.StripYear("Made in Abyss Dawn of the Deep Soul (2020)").Should().Be("Made in Abyss Dawn of the Deep Soul");
     }
+
+    [Theory]
+    [InlineData("Komi Can't Communicate", "Komi Can't Communicate", true)]
+    [InlineData("Komi Can't Communicate", "Komi-san wa, Komyushou desu.", false)]
+    [InlineData("Komi Can't Communicate", "Digimon: Digital Monsters 02", false)]
+    [InlineData("Komi Can't Communicate", "Komi Can't Communicate Season 2", true)]
+    [InlineData("Frieren: Beyond Journey's End", "Frieren: Beyond Journey's End", true)]
+    [InlineData("Frieren", "Frieren: Beyond Journey's End", true)]
+    [InlineData("Solo Leveling", "One Piece", false)]
+    public void DirectArrHelper_IsTitleMatch_PreventsFalseMatches(string query, string candidate, bool expected)
+    {
+        DirectArrHelper.IsTitleMatch(query, candidate).Should().Be(expected);
+    }
 }

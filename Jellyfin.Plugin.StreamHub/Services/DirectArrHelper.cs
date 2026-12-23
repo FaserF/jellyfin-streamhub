@@ -87,6 +87,12 @@ internal static class DirectArrHelper
                         continue;
                     }
 
+                    if (!IsTitleMatch(resolvedQuery, a.Title))
+                    {
+                        logger.LogDebug("DirectArrHelper: skipping mismatched AniList candidate '{Candidate}' for query '{Query}' (AniList {Id})", a.Title, resolvedQuery, idStr);
+                        continue;
+                    }
+
                     if (!episode.HasValue)
                     {
                         var packToken = NewznabIndexerService.EncodeToken(new NzbPayloadToken(
@@ -239,6 +245,51 @@ internal static class DirectArrHelper
         return new string(chars);
     }
 
+    private static readonly HashSet<string> TitleStopWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "the", "and", "for", "with", "from", "into", "that", "this", "season", "part"
+    };
+
+    /// <summary>
+    /// Validates that an external anime search candidate meaningfully matches the requested title
+    /// (preventing false grabs such as matching an unrelated series via AniList search fallbacks).
+    /// </summary>
+    internal static bool IsTitleMatch(string? query, string? candidateTitle)
+    {
+        var qNorm = NormalizeForMatch(query);
+        var cNorm = NormalizeForMatch(candidateTitle);
+        if (string.IsNullOrEmpty(qNorm) || string.IsNullOrEmpty(cNorm))
+        {
+            return false;
+        }
+
+        if (cNorm == qNorm || cNorm.Contains(qNorm, StringComparison.Ordinal) || qNorm.Contains(cNorm, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        static string[] Tokenize(string s) =>
+            System.Text.RegularExpressions.Regex.Split(s.ToLowerInvariant(), @"[^a-z0-9]+")
+                .Where(t => t.Length >= 2 && !TitleStopWords.Contains(t))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+        var qTokens = Tokenize(query!);
+        var cTokens = Tokenize(candidateTitle!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (qTokens.Length == 0 || cTokens.Count == 0)
+        {
+            return false;
+        }
+
+        var matched = qTokens.Count(t => cTokens.Contains(t));
+        if (qTokens.Length == 1)
+        {
+            return matched == 1;
+        }
+
+        return matched >= (qTokens.Length + 1) / 2;
+    }
+
     public static async Task<(string TargetDir, int EpisodesWritten)> FulfillDirectAnimeAsync(
         int aniListId,
         string fallbackTitle,
@@ -249,7 +300,9 @@ internal static class DirectArrHelper
         SourceRegistry sourceRegistry,
         PluginConfiguration config,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? tmdbId = null,
+        string? tvdbId = null)
     {
         var anime = await aniList.GetAsync(aniListId, cancellationToken).ConfigureAwait(false);
         var title = string.IsNullOrWhiteSpace(anime.Title) ? fallbackTitle : anime.Title;
@@ -265,7 +318,7 @@ internal static class DirectArrHelper
         var tvRoots = CanonicalTvRootHelper.GetAllTvRoots(config);
         var existingCanonical = CanonicalTvRootHelper.FindCanonicalSeriesDir(
             tvRoots,
-            new CanonicalTvRootHelper.SeriesIds(null, null, null, aniListId.ToString(CultureInfo.InvariantCulture)),
+            new CanonicalTvRootHelper.SeriesIds(tmdbId, tvdbId, null, aniListId.ToString(CultureInfo.InvariantCulture)),
             title,
             anime.Year);
         var tvRoot = AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
@@ -276,8 +329,23 @@ internal static class DirectArrHelper
         var tvshowNfo = Path.Combine(showDir, "tvshow.nfo");
         if (!File.Exists(tvshowNfo))
         {
-            var nfo = $"<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n<tvshow>\n  <title>{SecurityElement.Escape(title)}</title>\n  <anilistid>{aniListId}</anilistid>\n</tvshow>\n";
-            await File.WriteAllTextAsync(tvshowNfo, nfo, cancellationToken).ConfigureAwait(false);
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>");
+            sb.AppendLine("<tvshow>");
+            sb.AppendLine($"  <title>{SecurityElement.Escape(title)}</title>");
+            sb.AppendLine($"  <anilistid>{aniListId}</anilistid>");
+            if (!string.IsNullOrWhiteSpace(tmdbId))
+            {
+                sb.AppendLine($"  <tmdbid>{SecurityElement.Escape(tmdbId.Trim())}</tmdbid>");
+            }
+
+            if (!string.IsNullOrWhiteSpace(tvdbId))
+            {
+                sb.AppendLine($"  <tvdbid>{SecurityElement.Escape(tvdbId.Trim())}</tvdbid>");
+            }
+
+            sb.AppendLine("</tvshow>");
+            await File.WriteAllTextAsync(tvshowNfo, sb.ToString(), cancellationToken).ConfigureAwait(false);
         }
 
         var written = 0;

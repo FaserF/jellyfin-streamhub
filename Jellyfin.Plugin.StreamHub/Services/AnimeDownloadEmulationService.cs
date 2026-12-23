@@ -45,6 +45,7 @@ public class AnimeDownloadEmulationService
     private readonly SourceRegistry? _sourceRegistry;
     private readonly TmdbCatalog? _tmdbCatalog;
     private readonly ConsumetDynamicDirectResolver? _dynamicDirectResolver;
+    private readonly SeerrBridgeService? _seerrBridge;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AnimeDownloadEmulationService"/> class.
@@ -58,7 +59,8 @@ public class AnimeDownloadEmulationService
         AniListCatalog? aniListCatalog = null,
         SourceRegistry? sourceRegistry = null,
         TmdbCatalog? tmdbCatalog = null,
-        ConsumetDynamicDirectResolver? dynamicDirectResolver = null)
+        ConsumetDynamicDirectResolver? dynamicDirectResolver = null,
+        SeerrBridgeService? seerrBridge = null)
     {
         _syncService = syncService;
         _libraryManager = libraryManager;
@@ -69,6 +71,7 @@ public class AnimeDownloadEmulationService
         _sourceRegistry = sourceRegistry;
         _tmdbCatalog = tmdbCatalog;
         _dynamicDirectResolver = dynamicDirectResolver;
+        _seerrBridge = seerrBridge;
     }
 
     /// <summary>
@@ -206,10 +209,11 @@ public class AnimeDownloadEmulationService
                 var root = !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai";
                 var specificEp = payload.Episode > 0 ? payload.Episode : (int?)null;
                 var (targetDir, _) = await DirectArrHelper.FulfillDirectAnimeAsync(
-                    aniListId, payload.ShowTitle, payload.Season, specificEp, root, _aniListCatalog, _sourceRegistry, config, _logger, CancellationToken.None).ConfigureAwait(false);
+                    aniListId, payload.ShowTitle, payload.Season, specificEp, root, _aniListCatalog, _sourceRegistry, config, _logger, CancellationToken.None, payload.TmdbId, payload.TvdbId).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(targetDir))
                 {
                     TriggerTargetedScan(targetDir);
+                    NotifySeerrScan(config);
                     job.StoragePath = targetDir;
                     job.Status = "Completed";
                 }
@@ -228,6 +232,7 @@ public class AnimeDownloadEmulationService
                 if (!string.IsNullOrWhiteSpace(targetDir))
                 {
                     TriggerTargetedScan(targetDir);
+                    NotifySeerrScan(config);
                     job.StoragePath = targetDir;
                     job.Status = "Completed";
                 }
@@ -272,6 +277,7 @@ public class AnimeDownloadEmulationService
                 if (!string.IsNullOrWhiteSpace(targetDir))
                 {
                     TriggerTargetedScan(targetDir);
+                    NotifySeerrScan(config);
                     job.StoragePath = targetDir;
                     job.Status = "Completed";
                 }
@@ -354,6 +360,7 @@ public class AnimeDownloadEmulationService
             job.StoragePath = ResolveShowDirectory(typedRoot, payload.ShowTitle, payload.ShowSlug);
             job.Status = "Completed";
             job.CompletedUtc = DateTime.UtcNow;
+            NotifySeerrScan(config);
         }
         catch (Exception ex)
         {
@@ -361,6 +368,26 @@ public class AnimeDownloadEmulationService
             job.Status = "Failed";
             job.CompletedUtc = DateTime.UtcNow;
         }
+    }
+
+    private void NotifySeerrScan(PluginConfiguration config)
+    {
+        if (_seerrBridge is null || string.IsNullOrWhiteSpace(config.SeerrUrl) || string.IsNullOrWhiteSpace(config.SeerrApiKey))
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _seerrBridge.TriggerSeerrAvailabilityScanAsync(config, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Post-fulfillment Seerr availability scan failed");
+            }
+        });
     }
 
     private void TriggerTargetedScan(string targetPath)

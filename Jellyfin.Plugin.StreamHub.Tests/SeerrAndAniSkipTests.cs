@@ -111,4 +111,71 @@ public class SeerrAndAniSkipTests
         reqSvc.GetRequests()[0].Status.Should().Be("Available");
         reqSvc.GetRequests()[0].EpisodesSynced.Should().Be(478);
     }
+
+    [Fact]
+    public void SeerrBridgeService_ResolveSeerrCandidateBaseUrls_AddsLocalFallbackForJellyseerrAlias()
+    {
+        var urls = SeerrBridgeService.ResolveSeerrCandidateBaseUrls("http://jellyseerr:5055/");
+        urls.Should().Equal("http://jellyseerr:5055", "http://127.0.0.1:5055");
+
+        var custom = SeerrBridgeService.ResolveSeerrCandidateBaseUrls("http://10.0.0.5:5055");
+        custom.Should().Equal("http://10.0.0.5:5055");
+    }
+
+    [Fact]
+    public async Task SeerrBridgeService_NotifyFulfilledAsync_SkipsDuplicateRequestForSeerrRescue()
+    {
+        var seenPaths = new List<string>();
+        var client = new HttpClient(new DelegatingHandlerStub(req =>
+        {
+            seenPaths.Add(req.RequestUri!.AbsolutePath);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }));
+
+        var svc = new SeerrBridgeService(client, NullLogger<SeerrBridgeService>.Instance);
+        var config = new PluginConfiguration
+        {
+            SeerrUrl = "http://jellyseerr:5055",
+            SeerrApiKey = "test-key",
+            EnableNotifications = true
+        };
+
+        var ok = await svc.NotifyFulfilledAsync("Komi Can't Communicate", 123876, "Seerr-Rescue", config, TestContext.Current.CancellationToken);
+        ok.Should().BeTrue();
+        seenPaths.Should().NotContain("/api/v1/request");
+        seenPaths.Should().Contain("/api/v1/settings/jobs/jellyfin-recently-added-scan/run");
+        seenPaths.Should().Contain("/api/v1/settings/jobs/availability-sync/run");
+    }
+
+    [Fact]
+    public async Task StreamRequestService_RescuePendingSeerrRequestsAsync_UsesValidFiltersAndNotPartial()
+    {
+        var requestedUrls = new List<string>();
+        var client = new HttpClient(new DelegatingHandlerStub(req =>
+        {
+            requestedUrls.Add(req.RequestUri!.ToString());
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"results":[]}""", Encoding.UTF8, "application/json")
+            };
+        }));
+
+        var mockFactory = new Mock<IHttpClientFactory>();
+        mockFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(client);
+        var mockSync = new Mock<IAnimeSyncService>();
+        var seerr = new SeerrBridgeService(client, NullLogger<SeerrBridgeService>.Instance);
+        var reqSvc = new StreamRequestService(mockSync.Object, seerr, NullLogger<StreamRequestService>.Instance, mockFactory.Object);
+        var config = new PluginConfiguration
+        {
+            SeerrUrl = "http://jellyseerr:5055",
+            SeerrApiKey = "test-key"
+        };
+
+        await reqSvc.RescuePendingSeerrRequestsAsync(config, TestContext.Current.CancellationToken);
+
+        requestedUrls.Should().Contain(u => u.Contains("filter=unavailable"));
+        requestedUrls.Should().Contain(u => u.Contains("filter=processing"));
+        requestedUrls.Should().Contain(u => u.Contains("filter=pending"));
+        requestedUrls.Should().NotContain(u => u.Contains("filter=partial"));
+    }
 }

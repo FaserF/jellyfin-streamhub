@@ -105,12 +105,12 @@ public partial class NewznabIndexerService
         var resolvedQuery = query;
         if (string.IsNullOrWhiteSpace(resolvedQuery))
         {
-            resolvedQuery = await ResolveTitleFromExternalIdAsync(tvdbId, imdbId, tmdbId, cancellationToken).ConfigureAwait(false);
+            resolvedQuery = await ResolveTitleFromExternalIdAsync(tvdbId, imdbId, tmdbId, mode, config, cancellationToken).ConfigureAwait(false);
         }
         else if (string.Equals(mode, "movie", StringComparison.OrdinalIgnoreCase))
         {
             // Populate ExternalYearCache even when Radarr passes q=... alongside tmdbid/imdbid
-            await ResolveTitleFromExternalIdAsync(tvdbId, imdbId, tmdbId, cancellationToken).ConfigureAwait(false);
+            await ResolveTitleFromExternalIdAsync(tvdbId, imdbId, tmdbId, mode, config, cancellationToken).ConfigureAwait(false);
         }
         var resolvedYear = GetCachedExternalYear(tvdbId, imdbId, tmdbId);
 

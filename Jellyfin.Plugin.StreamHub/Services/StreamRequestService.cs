@@ -201,7 +201,7 @@ public partial class StreamRequestService
                     if (directHit.Found)
                     {
                         var aniPage = await _aniListCatalog.BrowseAsync("search", 1, cancellationToken, rec.Title).ConfigureAwait(false);
-                        var matchedAnime = aniPage.Items.FirstOrDefault(a => a.AvailableEpisodes is > 0);
+                        var matchedAnime = aniPage.Items.FirstOrDefault(a => a.AvailableEpisodes is > 0 && DirectArrHelper.IsTitleMatch(rec.Title, a.Title));
                         if (matchedAnime is not null)
                         {
                             var storageRoot = !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai";
@@ -274,6 +274,11 @@ public partial class StreamRequestService
             }
         }
 
+        if (fulfilled > 0 && !string.IsNullOrWhiteSpace(config.SeerrUrl) && !string.IsNullOrWhiteSpace(config.SeerrApiKey))
+        {
+            await _seerrBridge.TriggerSeerrAvailabilityScanAsync(config, cancellationToken, force: true).ConfigureAwait(false);
+        }
+
         if (!string.IsNullOrWhiteSpace(config.SeerrUrl) && !string.IsNullOrWhiteSpace(config.SeerrApiKey) && _httpClientFactory != null)
         {
             try
@@ -282,7 +287,7 @@ public partial class StreamRequestService
             }
             catch (Exception ex)
             {
-                _logger.LogDebug(ex, "Seerr pending-request rescue check failed");
+                _logger.LogWarning(ex, "Seerr pending-request rescue check failed");
             }
         }
 
@@ -290,62 +295,120 @@ public partial class StreamRequestService
         return fulfilled;
     }
 
-    private async Task<int> RescuePendingSeerrRequestsAsync(PluginConfiguration config, CancellationToken cancellationToken)
+    internal async Task<int> RescuePendingSeerrRequestsAsync(PluginConfiguration config, CancellationToken cancellationToken)
     {
-        var baseUrl = config.SeerrUrl.TrimEnd('/');
-        var client = _httpClientFactory!.CreateClient();
+        var candidates = SeerrBridgeService.ResolveSeerrCandidateBaseUrls(config.SeerrUrl);
+        if (candidates.Count == 0 || string.IsNullOrWhiteSpace(config.SeerrApiKey) || _httpClientFactory == null)
+        {
+            return 0;
+        }
+
+        var client = _httpClientFactory.CreateClient();
         client.Timeout = TimeSpan.FromSeconds(15);
         var seenTmdb = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var rescued = 0;
+        string? workingBase = null;
+        const int take = 50;
 
-        foreach (var filter in new[] { "unavailable", "partial" })
+        foreach (var filter in new[] { "unavailable", "processing", "pending" })
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/v1/request?take=50&filter={filter}");
-            req.Headers.Add("X-Api-Key", config.SeerrApiKey);
-            using var resp = await client.SendAsync(req, cancellationToken).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) continue;
-
-            var json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(json);
-            if (!doc.RootElement.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array) continue;
-
-            foreach (var item in results.EnumerateArray())
+            for (var page = 0; page < 5; page++)
             {
-                if (!item.TryGetProperty("media", out var media)) continue;
-                if (media.TryGetProperty("status", out var statusEl) && statusEl.TryGetInt32(out var mediaStatus) && mediaStatus == 5) continue;
-                var tmdbId = media.TryGetProperty("tmdbId", out var tIdEl) && tIdEl.TryGetInt32(out var tid) ? tid : (int?)null;
-                var mediaType = media.TryGetProperty("mediaType", out var mtEl) ? mtEl.GetString() : "tv";
-                if (!tmdbId.HasValue || !seenTmdb.Add($"{mediaType}:{tmdbId.Value}")) continue;
-
-                using var detailReq = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/v1/{(mediaType == "movie" ? "movie" : "tv")}/{tmdbId.Value}");
-                detailReq.Headers.Add("X-Api-Key", config.SeerrApiKey);
-                using var detailResp = await client.SendAsync(detailReq, cancellationToken).ConfigureAwait(false);
-                if (!detailResp.IsSuccessStatusCode) continue;
-
-                var detailJson = await detailResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                using var dDoc = JsonDocument.Parse(detailJson);
-                var isAnimation = dDoc.RootElement.TryGetProperty("genres", out var genres) && genres.ValueKind == JsonValueKind.Array &&
-                                  genres.EnumerateArray().Any(g => g.TryGetProperty("id", out var gid) && gid.TryGetInt32(out var idVal) && idVal == 16);
-                var title = (dDoc.RootElement.TryGetProperty("name", out var nEl) ? nEl.GetString() : null)
-                         ?? (dDoc.RootElement.TryGetProperty("title", out var tEl) ? tEl.GetString() : null);
-                if (string.IsNullOrWhiteSpace(title)) continue;
-
-                var isGermanOrigin = dDoc.RootElement.TryGetProperty("originCountry", out var oc) && oc.ValueKind == JsonValueKind.Array &&
-                                     oc.EnumerateArray().Any(c => string.Equals(c.GetString(), "DE", StringComparison.OrdinalIgnoreCase));
-                var hintProvider = !isAnimation && isGermanOrigin && config.Mediathek.EnableMediathek ? "mediathek"
-                    : (!isAnimation && config.Streaming.EnableDexter && config.Streaming.EnableDexterLibrarySync ? "dexter"
-                        : (!isAnimation && (config.EnableMoviesProvider || config.EnableTvProvider) ? "moviestv" : null));
-                if (!isAnimation && hintProvider == null) continue;
-
-                if (!_requests.Values.Any(r => string.Equals(r.Title, title, StringComparison.OrdinalIgnoreCase)))
+                var skip = page * take;
+                HttpResponseMessage? resp = null;
+                var bases = workingBase != null ? new[] { workingBase } : candidates.ToArray();
+                foreach (var candidate in bases)
                 {
-                    await SubmitRequestAsync(title, null, tmdbId, "Seerr-Rescue", hintProvider, mediaType, cancellationToken).ConfigureAwait(false);
-                    rescued++;
+                    var url = $"{candidate}/api/v1/request?take={take}&skip={skip}&filter={filter}";
+                    try
+                    {
+                        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                        req.Headers.TryAddWithoutValidation("X-Api-Key", config.SeerrApiKey.Trim());
+                        var attempt = await client.SendAsync(req, cancellationToken).ConfigureAwait(false);
+                        if (attempt.IsSuccessStatusCode)
+                        {
+                            workingBase = candidate;
+                            resp = attempt;
+                            break;
+                        }
+
+                        _logger.LogWarning("Seerr rescue query {Url} returned HTTP {Status}", url, (int)attempt.StatusCode);
+                        attempt.Dispose();
+                    }
+                    catch (HttpRequestException ex) when (workingBase == null && candidate != bases[^1])
+                    {
+                        _logger.LogDebug(ex, "Seerr rescue retrying fallback host after failure on {Url}", url);
+                    }
+                }
+
+                if (resp is null)
+                {
+                    break;
+                }
+
+                var pageCount = 0;
+                using (resp)
+                {
+                    var json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    using var doc = JsonDocument.Parse(json);
+                    if (!doc.RootElement.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
+                    {
+                        break;
+                    }
+
+                    foreach (var item in results.EnumerateArray())
+                    {
+                        pageCount++;
+                        if (!item.TryGetProperty("media", out var media)) continue;
+                        if (media.TryGetProperty("status", out var statusEl) && statusEl.TryGetInt32(out var mediaStatus) && mediaStatus == 5) continue;
+                        var tmdbId = media.TryGetProperty("tmdbId", out var tIdEl) && tIdEl.TryGetInt32(out var tid) ? tid : (int?)null;
+                        var mediaType = media.TryGetProperty("mediaType", out var mtEl) ? mtEl.GetString() : "tv";
+                        if (!tmdbId.HasValue || !seenTmdb.Add($"{mediaType}:{tmdbId.Value}")) continue;
+
+                        var detailUrl = $"{workingBase}/api/v1/{(mediaType == "movie" ? "movie" : "tv")}/{tmdbId.Value}";
+                        using var detailReq = new HttpRequestMessage(HttpMethod.Get, detailUrl);
+                        detailReq.Headers.TryAddWithoutValidation("X-Api-Key", config.SeerrApiKey.Trim());
+                        using var detailResp = await client.SendAsync(detailReq, cancellationToken).ConfigureAwait(false);
+                        if (!detailResp.IsSuccessStatusCode)
+                        {
+                            _logger.LogWarning("Seerr rescue detail query {Url} returned HTTP {Status}", detailUrl, (int)detailResp.StatusCode);
+                            continue;
+                        }
+
+                        var detailJson = await detailResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                        using var dDoc = JsonDocument.Parse(detailJson);
+                        var isAnimation = dDoc.RootElement.TryGetProperty("genres", out var genres) && genres.ValueKind == JsonValueKind.Array &&
+                                          genres.EnumerateArray().Any(g => g.TryGetProperty("id", out var gid) && gid.TryGetInt32(out var idVal) && idVal == 16);
+                        var title = (dDoc.RootElement.TryGetProperty("name", out var nEl) ? nEl.GetString() : null)
+                                 ?? (dDoc.RootElement.TryGetProperty("title", out var tEl) ? tEl.GetString() : null);
+                        if (string.IsNullOrWhiteSpace(title)) continue;
+
+                        var isGermanOrigin = dDoc.RootElement.TryGetProperty("originCountry", out var oc) && oc.ValueKind == JsonValueKind.Array &&
+                                             oc.EnumerateArray().Any(c => string.Equals(c.GetString(), "DE", StringComparison.OrdinalIgnoreCase));
+                        var hintProvider = !isAnimation && isGermanOrigin && config.Mediathek.EnableMediathek ? "mediathek"
+                            : (!isAnimation && config.Streaming.EnableDexter && config.Streaming.EnableDexterLibrarySync ? "dexter"
+                                : (!isAnimation && (config.EnableMoviesProvider || config.EnableTvProvider) ? "moviestv" : null));
+                        if (!isAnimation && hintProvider == null) continue;
+
+                        var activeExists = _requests.Values.Any(r =>
+                            string.Equals(r.Title, title, StringComparison.OrdinalIgnoreCase) &&
+                            (string.Equals(r.Status, "Available", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(r.Status, "Syncing", StringComparison.OrdinalIgnoreCase)));
+                        if (!activeExists)
+                        {
+                            await SubmitRequestAsync(title, null, tmdbId, "Seerr-Rescue", hintProvider, mediaType, cancellationToken).ConfigureAwait(false);
+                            rescued++;
+                        }
+                    }
+                }
+
+                if (pageCount < take)
+                {
+                    break;
                 }
             }
         }
 
-        if (rescued > 0) await _seerrBridge.TriggerSeerrAvailabilityScanAsync(config, cancellationToken).ConfigureAwait(false);
         return rescued;
     }
 }

@@ -77,7 +77,7 @@ public partial class NewznabIndexerService
         }
     }
 
-    private async Task<string?> ResolveTitleFromExternalIdAsync(string? tvdbId, string? imdbId, string? tmdbId, CancellationToken cancellationToken)
+    private async Task<string?> ResolveTitleFromExternalIdAsync(string? tvdbId, string? imdbId, string? tmdbId, string mode, PluginConfiguration config, CancellationToken cancellationToken)
     {
         var (source, id) = !string.IsNullOrWhiteSpace(tvdbId) ? ("thetvdb", tvdbId)
             : !string.IsNullOrWhiteSpace(tmdbId) ? ("themoviedb", tmdbId)
@@ -100,42 +100,74 @@ public partial class NewznabIndexerService
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
             var url = $"https://api.ani.zip/mappings?{source}_id={Uri.EscapeDataString(id)}";
-            var json = await _httpClient.GetStringAsync(url, timeoutCts.Token).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("episodes", out var epsEl) && epsEl.ValueKind == JsonValueKind.Object)
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.TryAddWithoutValidation("User-Agent", "Jellyfin-StreamHub/1.5");
+            using var resp = await _httpClient.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
+            if (resp.IsSuccessStatusCode)
             {
-                foreach (var epProp in epsEl.EnumerateObject())
+                var json = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("episodes", out var epsEl) && epsEl.ValueKind == JsonValueKind.Object)
                 {
-                    if (epProp.Value.TryGetProperty("airdate", out var airEl) && airEl.ValueKind == JsonValueKind.String)
+                    foreach (var epProp in epsEl.EnumerateObject())
                     {
-                        var yr = ExtractYear(airEl.GetString());
-                        if (!string.IsNullOrEmpty(yr))
+                        if (epProp.Value.TryGetProperty("airdate", out var airEl) && airEl.ValueKind == JsonValueKind.String)
                         {
-                            ExternalYearCache[cacheKey] = yr;
-                            break;
+                            var yr = ExtractYear(airEl.GetString());
+                            if (!string.IsNullOrEmpty(yr))
+                            {
+                                ExternalYearCache[cacheKey] = yr;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (doc.RootElement.TryGetProperty("titles", out var titles))
+                {
+                    foreach (var key in new[] { "en", "x-jat", "ja" })
+                    {
+                        if (titles.TryGetProperty(key, out var val) && val.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(val.GetString()))
+                        {
+                            var cleaned = CleanExternalTitle(val.GetString()!);
+                            if (!string.IsNullOrWhiteSpace(cleaned))
+                            {
+                                ExternalTitleCache[cacheKey] = cleaned;
+                                return cleaned;
+                            }
                         }
                     }
                 }
             }
-            if (doc.RootElement.TryGetProperty("titles", out var titles))
+            else
             {
-                foreach (var key in new[] { "en", "x-jat", "ja" })
-                {
-                    if (titles.TryGetProperty(key, out var val) && val.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(val.GetString()))
-                    {
-                        var cleaned = CleanExternalTitle(val.GetString()!);
-                        if (!string.IsNullOrWhiteSpace(cleaned))
-                        {
-                            ExternalTitleCache[cacheKey] = cleaned;
-                            return cleaned;
-                        }
-                    }
-                }
+                _logger.LogDebug("ani.zip title resolution returned HTTP {Status} for {Source}={Id}", (int)resp.StatusCode, source, id);
             }
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "ani.zip title resolution failed for {Source}={Id}", source, id);
+        }
+
+        if (int.TryParse(tmdbId, out var numericTmdbId) && numericTmdbId > 0 &&
+            !string.IsNullOrWhiteSpace(config.SeerrUrl) && !string.IsNullOrWhiteSpace(config.SeerrApiKey))
+        {
+            var bridge = new SeerrBridgeService(_httpClient, Microsoft.Extensions.Logging.Abstractions.NullLogger<SeerrBridgeService>.Instance);
+            var mediaType = string.Equals(mode, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv";
+            var seerrMeta = await bridge.ResolveMediaTitleAsync(numericTmdbId, mediaType, config, cancellationToken).ConfigureAwait(false);
+            if (seerrMeta is { } meta)
+            {
+                var cleaned = CleanExternalTitle(meta.Title);
+                if (!string.IsNullOrWhiteSpace(cleaned))
+                {
+                    ExternalTitleCache[cacheKey] = cleaned;
+                    if (!string.IsNullOrWhiteSpace(meta.Year))
+                    {
+                        ExternalYearCache[cacheKey] = meta.Year;
+                    }
+
+                    return cleaned;
+                }
+            }
         }
 
         return null;

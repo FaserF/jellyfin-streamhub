@@ -92,7 +92,7 @@ public partial class StreamRequestService
                 {
                     var storageRoot = !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai";
                     var (_, epsWritten) = await DirectArrHelper.FulfillDirectAnimeAsync(
-                        directAniListId, title, 1, null, storageRoot, _aniListCatalog, _sourceRegistry, config, _logger, CancellationToken.None).ConfigureAwait(false);
+                        directAniListId, title, 1, null, storageRoot, _aniListCatalog, _sourceRegistry, config, _logger, CancellationToken.None, tmdbId?.ToString(System.Globalization.CultureInfo.InvariantCulture)).ConfigureAwait(false);
                     totalEpisodes = epsWritten;
                     syncSuccess = epsWritten > 0;
                     syncMsg = epsWritten > 0 ? "Native DirectStream fulfillment completed." : "No native DirectStream episodes found.";
@@ -118,7 +118,14 @@ public partial class StreamRequestService
 
                 if (status == "Available")
                 {
-                    await _seerrBridge.NotifyFulfilledAsync(title, tmdbId, user, config, CancellationToken.None).ConfigureAwait(false);
+                    if (string.Equals(user, "Seerr-Rescue", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await _seerrBridge.TriggerSeerrAvailabilityScanAsync(config, CancellationToken.None, force: true).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await _seerrBridge.NotifyFulfilledAsync(title, tmdbId, user, config, CancellationToken.None).ConfigureAwait(false);
+                    }
                 }
 
                 _requests[reqId] = initialRecord with { Status = status, Message = msg, EpisodesSynced = totalEpisodes };
@@ -183,7 +190,7 @@ public partial class StreamRequestService
                 try
                 {
                     var aniPage = await _aniListCatalog.BrowseAsync("search", 1, cancellationToken, title).ConfigureAwait(false);
-                    var hit = aniPage.Items.FirstOrDefault(a => a.AvailableEpisodes is > 0);
+                    var hit = aniPage.Items.FirstOrDefault(a => a.AvailableEpisodes is > 0 && DirectArrHelper.IsTitleMatch(title, a.Title));
                     if (hit is not null)
                     {
                         resolvedSlugs.Clear();
