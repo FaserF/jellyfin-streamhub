@@ -107,17 +107,11 @@ public partial class AnimeController
             if (rangeStr.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) &&
                 !rangeStr.StartsWith("bytes=0-", StringComparison.OrdinalIgnoreCase))
             {
-                // Avoid stalling 45s or returning 416 on uncached MKV seeks: redirect straight to seekable HLS VOD when not a ytDub mux.
-                if (string.IsNullOrWhiteSpace(ytDub))
-                {
-                    var hlsTarget = $"/AnimeKai/ConsumetHls/{Uri.EscapeDataString(provider)}/{Uri.EscapeDataString(episodeId)}/master.m3u8?category={Uri.EscapeDataString(cat)}";
-                    return Redirect(hlsTarget);
-                }
-
+                // Wait briefly for in-flight MKV cache completion instead of redirecting MKV Range requests to an HLS playlist (which resets players to 0:00).
                 var rangeRemuxTask = MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, provider, episodeId, cat, _logger, CancellationToken.None, ytDub, ytDubAudioUrl, _dynamicDirectResolver);
                 try
                 {
-                    var rangeCompleted = await Task.WhenAny(rangeRemuxTask, Task.Delay(TimeSpan.FromSeconds(15), cancellationToken)).ConfigureAwait(false);
+                    var rangeCompleted = await Task.WhenAny(rangeRemuxTask, Task.Delay(TimeSpan.FromSeconds(20), cancellationToken)).ConfigureAwait(false);
                     if (rangeCompleted == rangeRemuxTask)
                     {
                         var readyPath = await rangeRemuxTask.ConfigureAwait(false);
@@ -133,7 +127,8 @@ public partial class AnimeController
                 }
 
                 Response.Headers["Accept-Ranges"] = "none";
-                return StatusCode(StatusCodes.Status416RangeNotSatisfiable);
+                Response.Headers["Retry-After"] = "2";
+                return StatusCode(StatusCodes.Status503ServiceUnavailable);
             }
         }
 
@@ -142,7 +137,11 @@ public partial class AnimeController
         Response.StatusCode = StatusCodes.Status200OK;
         Response.ContentType = "video/x-matroska";
         Response.Headers["Accept-Ranges"] = "none";
+        Response.Headers["X-Accel-Buffering"] = "no";
+        Response.Headers["Cache-Control"] = "no-store";
         var liveSw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
         await MkvRemuxHelper.StreamConsumetLiveMkvAsync(
             consumetUrl,
             provider,
@@ -160,6 +159,15 @@ public partial class AnimeController
                 }
             },
             dynamicResolver: _dynamicDirectResolver).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || Response.HasStarted)
+        {
+            _logger.LogDebug("Client disconnected from live Consumet stream {Provider}/{EpId}", provider, episodeId);
+        }
+        catch (IOException) when (Response.HasStarted)
+        {
+            _logger.LogDebug("Socket closed during live Consumet stream {Provider}/{EpId}", provider, episodeId);
+        }
 
         if (liveSw.Elapsed > TimeSpan.FromSeconds(5) && !System.IO.File.Exists(cachePath) && !MkvRemuxHelper.IsInConsumetNegativeCache(provider, episodeId, cat))
         {
