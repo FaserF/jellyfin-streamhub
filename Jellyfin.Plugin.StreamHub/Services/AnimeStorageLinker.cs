@@ -300,32 +300,7 @@ internal static partial class AnimeStorageLinker
         }
     }
 
-    internal static async Task<bool> WriteIfChangedAsync(string filePath, string newContent, CancellationToken cancellationToken)
-    {
-        if (File.Exists(filePath))
-        {
-            try
-            {
-                var existing = await File.ReadAllTextAsync(filePath, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
-                if (string.Equals(existing.Trim(), newContent.Trim(), StringComparison.Ordinal))
-                {
-                    return false;
-                }
-            }
-            catch (Exception)
-            {
-                // In case of read collision, overwrite
-            }
-        }
-
-        var dir = Path.GetDirectoryName(filePath);
-        if (!string.IsNullOrEmpty(dir))
-        {
-            Directory.CreateDirectory(dir);
-        }
-
-        await File.WriteAllTextAsync(filePath, newContent, Utf8WithoutBom, cancellationToken).ConfigureAwait(false);
-        return true;
-    }
+    internal static Task<bool> WriteIfChangedAsync(string filePath, string newContent, CancellationToken cancellationToken)
+        => FaserF.Jellyfin.Common.IO.StrmFileWriter.WriteIfChangedAsync(filePath, newContent, logger: null, cancellationToken);
 
 }

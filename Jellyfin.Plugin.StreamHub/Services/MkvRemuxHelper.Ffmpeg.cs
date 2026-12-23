@@ -15,16 +15,22 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 
 internal static partial class MkvRemuxHelper
 {
+    private static readonly ConcurrentDictionary<string, SocketsHttpHandler> SharedHandlers = new(StringComparer.Ordinal);
+
     internal static HttpClient CreateHttpClient(IReadOnlyDictionary<string, string>? headers, string? proxyUrl = null)
     {
-        HttpMessageHandler handler = string.IsNullOrWhiteSpace(proxyUrl)
-            ? new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) }
-            : new HttpClientHandler
+        var key = string.IsNullOrWhiteSpace(proxyUrl) ? "__direct__" : proxyUrl.Trim();
+        var handler = SharedHandlers.GetOrAdd(key, k =>
+        {
+            var h = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) };
+            if (k != "__direct__")
             {
-                Proxy = new System.Net.WebProxy(proxyUrl.Trim()),
-                UseProxy = true
-            };
-        var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
+                h.Proxy = new System.Net.WebProxy(k);
+                h.UseProxy = true;
+            }
+            return h;
+        });
+        var http = new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(25) };
         var hasCustomUa = headers is not null && headers.Keys.Any(k => string.Equals(k, "User-Agent", StringComparison.OrdinalIgnoreCase));
         if (!hasCustomUa)
         {

@@ -120,9 +120,9 @@ public class MissingEpisodeService : IMissingEpisodeService
             }
         }
 
-        if (totalSynced > 0 && config.MissingEpisodes.AutoTriggerLibraryScan)
+        if (totalSynced > 0 && config.MissingEpisodes.AutoTriggerLibraryScan && _libraryManager != null)
         {
-            _libraryManager?.QueueLibraryScan();
+            _logger.LogInformation("Synced {Count} missing Mediathek episodes; skipping full library scan in favor of targeted refresh.", totalSynced);
         }
 
         return totalSynced;

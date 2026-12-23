@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using FaserF.Jellyfin.Common.Concurrency;
+using FaserF.Jellyfin.Common.Library;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Providers;
@@ -127,34 +129,28 @@ public class AnimeSyncService : IAnimeSyncService
 
         AnimeStorageLinker.CleanupLegacyTargetSymlinks(_libraryManager, storageRoot, _logger);
 
-        var results = new List<ProviderSyncResult>();
+        var resultsBag = new System.Collections.Concurrent.ConcurrentBag<ProviderSyncResult>();
         var totalEpisodes = 0;
-        var hasFailures = false;
+        var hasFailures = 0;
+        var completed = 0;
 
-        for (var i = 0; i < activeProviders.Count; i++)
+        await BoundedParallel.ForEachAsync(activeProviders, maxConcurrency: 3, async (provider, ct) =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var provider = activeProviders[i];
             try
             {
                 _logger.LogInformation("Executing sync for provider: {Name} ({Id})...", provider.DisplayName, provider.ProviderId);
-                var providerIndex = i;
-                var providerCount = activeProviders.Count;
-                IProgress<double>? providerProgress = progress != null
-                    ? new Progress<double>(p => progress.Report((providerIndex + Math.Clamp(p, 0.0, 100.0) / 100.0) / providerCount * 100.0))
-                    : null;
-                var res = await provider.SyncEpisodesAsync(context, providerProgress, cancellationToken).ConfigureAwait(false);
-                results.Add(res);
+                var res = await provider.SyncEpisodesAsync(context, progress: null, ct).ConfigureAwait(false);
+                resultsBag.Add(res);
                 if (res.Success)
                 {
-                    totalEpisodes += res.EpisodesSynced;
+                    Interlocked.Add(ref totalEpisodes, res.EpisodesSynced);
                 }
                 else
                 {
-                    hasFailures = true;
+                    Interlocked.Exchange(ref hasFailures, 1);
                 }
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 _logger.LogInformation("Synchronization canceled for provider {Name}", provider.DisplayName);
                 throw;
@@ -162,19 +158,23 @@ public class AnimeSyncService : IAnimeSyncService
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Synchronization failed for provider {Name}", provider.DisplayName);
-                hasFailures = true;
-                results.Add(new ProviderSyncResult(provider.ProviderId, provider.DisplayName, false, 0, ex.Message));
+                Interlocked.Exchange(ref hasFailures, 1);
+                resultsBag.Add(new ProviderSyncResult(provider.ProviderId, provider.DisplayName, false, 0, ex.Message));
             }
 
-            progress?.Report((double)(i + 1) / activeProviders.Count * 100.0);
-        }
+            var done = Interlocked.Increment(ref completed);
+            progress?.Report((double)done / activeProviders.Count * 100.0);
+        }, cancellationToken).ConfigureAwait(false);
+
+        var results = resultsBag.ToList();
+        var anyFailure = hasFailures != 0;
 
         // Update plugin state
         if (Plugin.Instance != null)
         {
             config.LastSyncUtc = DateTime.UtcNow;
             config.TotalSyncedEpisodes = totalEpisodes;
-            config.LastSyncStatus = hasFailures
+            config.LastSyncStatus = anyFailure
                 ? $"Sync finished with partial errors. {totalEpisodes} episodes synced across {activeProviders.Count} providers."
                 : $"Successfully synchronized {totalEpisodes} episodes across {activeProviders.Count} providers.";
             Plugin.Instance.SaveConfiguration();
@@ -199,18 +199,17 @@ public class AnimeSyncService : IAnimeSyncService
                           m.GetMediaStreams().All(s => s.Type != MediaBrowser.Model.Entities.MediaStreamType.Video))
               .ToList();
 
-            foreach (var movie in unprobedMovies)
+            await BoundedParallel.ForEachAsync(unprobedMovies, maxConcurrency: 3, async (movie, ct) =>
             {
-                cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    await _mediaSourceManager.GetPlaybackMediaSources(movie, null, true, false, cancellationToken).ConfigureAwait(false);
+                    await _mediaSourceManager.GetPlaybackMediaSources(movie, null, true, false, ct).ConfigureAwait(false);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _logger.LogDebug(ex, "Could not auto-probe AnimeKai movie {Movie}", movie.Name);
                 }
-            }
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         if (_mediaSegmentManager != null)
@@ -298,7 +297,7 @@ public class AnimeSyncService : IAnimeSyncService
             }
         }
 
-        return new OverallSyncResult(!hasFailures, totalEpisodes, results, config.LastSyncStatus);
+        return new OverallSyncResult(!anyFailure, totalEpisodes, results, config.LastSyncStatus);
     }
 
     internal static async Task QueueTargetedRefreshAsync(
@@ -313,44 +312,9 @@ public class AnimeSyncService : IAnimeSyncService
             return;
         }
 
-        if (directoryService == null)
-        {
-            libraryManager.QueueLibraryScan();
-            return;
-        }
-
-        var refreshed = 0;
-        foreach (var path in targetPaths.Where(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (libraryManager.FindByPath(path, true) is Folder folder)
-            {
-                try
-                {
-                    var opts = new MetadataRefreshOptions(directoryService)
-                    {
-                        MetadataRefreshMode = MetadataRefreshMode.Default,
-                        ImageRefreshMode = MetadataRefreshMode.Default,
-                        ReplaceAllMetadata = false
-                    };
-                    await folder.ValidateChildren(new Progress<double>(), opts, recursive: true, cancellationToken: cancellationToken).ConfigureAwait(false);
-                    refreshed++;
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    logger.LogDebug(ex, "Targeted folder refresh failed for {Path}", path);
-                }
-            }
-        }
-
-        if (refreshed > 0)
-        {
-            logger.LogInformation("Completed targeted refresh across {Count} StreamHub folder(s) without full global scan.", refreshed);
-        }
-        else
-        {
-            libraryManager.QueueLibraryScan();
-        }
+        using var coordinator = new DebouncedRefreshCoordinator(libraryManager, libraryMonitor: null, directoryService, logger);
+        coordinator.ReportChangedPaths(targetPaths);
+        await coordinator.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

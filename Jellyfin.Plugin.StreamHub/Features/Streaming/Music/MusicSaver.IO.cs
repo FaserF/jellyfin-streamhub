@@ -212,9 +212,14 @@ public sealed partial class MusicSaver
     // False when a scan is already running, so the caller asks again afterwards.
     private bool Scan()
     {
-        if (Libraries().Count == 0) return true;
+        if (Libraries().Count == 0 || Folder is not { } root) return true;
         if (library.IsScanRunning) return false;
-        library.QueueLibraryScan();
+        _ = Task.Run(async () =>
+        {
+            using var coordinator = new FaserF.Jellyfin.Common.Library.DebouncedRefreshCoordinator(library);
+            coordinator.ReportChangedPath(root);
+            await coordinator.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+        });
         return true;
     }
 

@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using FaserF.Jellyfin.Common.IO;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -109,14 +110,14 @@ public class MovieTvStreamProvider : IAnimeStreamProvider
         var streamUrl = BuildSignedStreamUrl(config, item.Provider, ep.Id, info.Id);
         if (!string.IsNullOrEmpty(streamUrl))
         {
-            await File.WriteAllTextAsync(strmPath, streamUrl, cancellationToken).ConfigureAwait(false);
+            var changed = await StrmFileWriter.WriteIfChangedAsync(strmPath, streamUrl, _logger, cancellationToken).ConfigureAwait(false);
             var nfoPath = Path.Combine(movieDir, $"{folderName}.nfo");
             if (!File.Exists(nfoPath))
             {
                 var nfo = $"<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n<movie>\n  <title>{System.Security.SecurityElement.Escape(info.Title)}</title>\n  <year>{year}</year>\n</movie>\n";
-                await File.WriteAllTextAsync(nfoPath, nfo, cancellationToken).ConfigureAwait(false);
+                await StrmFileWriter.WriteIfChangedAsync(nfoPath, nfo, _logger, cancellationToken).ConfigureAwait(false);
             }
-            return 1;
+            return changed ? 1 : 0;
         }
 
         return 0;
@@ -146,8 +147,10 @@ public class MovieTvStreamProvider : IAnimeStreamProvider
             var streamUrl = BuildSignedStreamUrl(config, item.Provider, ep.Id, info.Id);
             if (!string.IsNullOrEmpty(streamUrl))
             {
-                await File.WriteAllTextAsync(strmPath, streamUrl, cancellationToken).ConfigureAwait(false);
-                count++;
+                if (await StrmFileWriter.WriteIfChangedAsync(strmPath, streamUrl, _logger, cancellationToken).ConfigureAwait(false))
+                {
+                    count++;
+                }
             }
         }
 
@@ -162,17 +165,9 @@ public class MovieTvStreamProvider : IAnimeStreamProvider
             pubBase = "http://127.0.0.1:8096";
         }
 
-        var exp = DateTimeOffset.UtcNow.AddHours(12).ToUnixTimeSeconds();
+        // Emit stable token-free URLs so .strm files never churn mtime across syncs.
         var path = $"/MovieTv/Stream?provider={Uri.EscapeDataString(provider)}&episodeId={Uri.EscapeDataString(episodeId)}&mediaId={Uri.EscapeDataString(mediaId)}";
-        if (string.IsNullOrWhiteSpace(config.StreamSigningSecret))
-        {
-            return $"{pubBase}{path}";
-        }
-
-        var payload = $"{provider}:{episodeId}:{mediaId}:{exp}";
-        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(config.StreamSigningSecret));
-        var sig = Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
-        return $"{pubBase}{path}&exp={exp}&sig={sig}";
+        return $"{pubBase}{path}";
     }
 
     private static string ExtractYear(string? releaseDate)
@@ -186,9 +181,5 @@ public class MovieTvStreamProvider : IAnimeStreamProvider
         return match.Success ? match.Value : string.Empty;
     }
 
-    private static string SanitizeFileName(string name)
-    {
-        var invalid = Path.GetInvalidFileNameChars();
-        return new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
-    }
+    private static string SanitizeFileName(string name) => PathSanitizer.SanitizeFileName(name);
 }

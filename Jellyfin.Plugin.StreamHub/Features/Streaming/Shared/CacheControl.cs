@@ -130,7 +130,7 @@ public sealed class CatalogWarmTask(CatalogWarmer warmer) : IScheduledTask
 {
     public string Name => "Warm StreamHub catalogs";
     public string Key => "StreamHubCatalogWarm";
-    public string Description => "Loads the first pages of StreamHub's anime and movie/TV catalogs into its cache, one request at a time, at startup and every six hours.";
+    public string Description => "Loads the first pages of StreamHub's anime and movie/TV catalogs into its cache, one request at a time, every six hours.";
     public string Category => "StreamHub";
 
     public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)

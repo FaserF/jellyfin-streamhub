@@ -8,6 +8,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using FaserF.Jellyfin.Common.Concurrency;
+using FaserF.Jellyfin.Common.IO;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Features.Streaming;
 using Microsoft.Extensions.Logging;
@@ -93,31 +95,27 @@ public sealed class DexterSyncService(
         }
 
         var synced = 0;
-        foreach (var ((kind, tmdbId), label) in targets)
+        var filteredTargets = targets
+            .Where(kv => (kv.Key.Kind != FilmKind.Movie || streaming.DexterSyncMovies)
+                && (kv.Key.Kind != FilmKind.Tv || streaming.DexterSyncTv))
+            .ToList();
+
+        await BoundedParallel.ForEachAsync(filteredTargets, maxConcurrency: 3, async (entry, ct) =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (kind == FilmKind.Movie && !streaming.DexterSyncMovies)
-            {
-                continue;
-            }
-
-            if (kind == FilmKind.Tv && !streaming.DexterSyncTv)
-            {
-                continue;
-            }
-
+            var ((kind, tmdbId), label) = entry;
             try
             {
-                var film = await tmdbCatalog.GetAsync(kind, tmdbId, cancellationToken).ConfigureAwait(false);
-                synced += kind == FilmKind.Movie
-                    ? await ProvisionMovieAsync(config, moviesRoot, film, cancellationToken).ConfigureAwait(false)
-                    : await ProvisionTvShowAsync(config, tvRoot, film, cancellationToken).ConfigureAwait(false);
+                var film = await tmdbCatalog.GetAsync(kind, tmdbId, ct).ConfigureAwait(false);
+                var count = kind == FilmKind.Movie
+                    ? await ProvisionMovieAsync(config, moviesRoot, film, ct).ConfigureAwait(false)
+                    : await ProvisionTvShowAsync(config, tvRoot, film, ct).ConfigureAwait(false);
+                Interlocked.Add(ref synced, count);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 logger.LogDebug(ex, "Dexter sync skipped {Kind} {Id} ({Label})", kind, tmdbId, label);
             }
-        }
+        }, cancellationToken).ConfigureAwait(false);
 
         logger.LogInformation("Dexter library sync finished: provisioned {Count} .strm entries across {Targets} titles.", synced, targets.Count);
         return synced;
@@ -176,31 +174,23 @@ public sealed class DexterSyncService(
         Directory.CreateDirectory(movieDir);
 
         var strmPath = Path.Combine(movieDir, $"{folderName}.strm");
-        if (!File.Exists(strmPath))
-        {
-            var url = BuildSignedDirectFilmUrl(config, FilmKind.Movie, film.Id, null, null);
-            await File.WriteAllTextAsync(strmPath, url, ct).ConfigureAwait(false);
-        }
+        var url = BuildSignedDirectFilmUrl(config, FilmKind.Movie, film.Id, null, null);
+        var changed = await StrmFileWriter.WriteIfChangedAsync(strmPath, url, logger, ct).ConfigureAwait(false);
 
         var nfoPath = Path.Combine(movieDir, $"{folderName}.nfo");
         if (!File.Exists(nfoPath))
         {
             var yearXml = film.Year.HasValue ? $"  <year>{film.Year.Value}</year>\n" : string.Empty;
             var nfo = $"<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n<movie>\n  <title>{SecurityElement.Escape(film.Title)}</title>\n{yearXml}  <tmdbid>{film.Id}</tmdbid>\n</movie>\n";
-            await File.WriteAllTextAsync(nfoPath, nfo, ct).ConfigureAwait(false);
+            await StrmFileWriter.WriteIfChangedAsync(nfoPath, nfo, logger, ct).ConfigureAwait(false);
         }
 
-        return 1;
+        return changed ? 1 : 0;
     }
 
     private async Task<int> ProvisionTvShowAsync(PluginConfiguration config, string tvRoot, Film film, CancellationToken ct)
     {
-        if (HasLocalRealVideo("tv", film.Title))
-        {
-            logger.LogDebug("Dexter sync skipped TV series '{Title}' (TMDB {Id}): local real video already exists.", film.Title, film.Id);
-            return 0;
-        }
-
+        var (localShowDir, coveredLocalEps) = TryGetLocalSeriesCoverage(film.Title);
         var seasons = await tmdbCatalog.SeasonsAsync(film.Id, ct).ConfigureAwait(false);
         if (seasons.Count == 0)
         {
@@ -209,7 +199,7 @@ public sealed class DexterSyncService(
 
         var title = SanitizeFileName(film.Title);
         var folderName = film.Year.HasValue ? $"{title} ({film.Year.Value}) [tmdbid-{film.Id}]" : $"{title} [tmdbid-{film.Id}]";
-        var showDir = Path.Combine(tvRoot, folderName);
+        var showDir = localShowDir ?? Path.Combine(tvRoot, folderName);
         Directory.CreateDirectory(showDir);
 
         var nfoPath = Path.Combine(showDir, "tvshow.nfo");
@@ -230,8 +220,15 @@ public sealed class DexterSyncService(
                 continue;
             }
 
-            // Probe first episode of the season to confirm dexter.pw carries this season before writing .strm files.
-            var firstCheck = await dexterSource.ResolveAsync(film, season.Number, episodes[0].Number, ct).ConfigureAwait(false);
+            // Skip querying Dexter when every episode in this season already has a local real video.
+            var missingEps = episodes.Where(ep => !coveredLocalEps.Contains((season.Number, ep.Number))).ToList();
+            if (missingEps.Count == 0)
+            {
+                continue;
+            }
+
+            // Probe first missing episode of the season to confirm dexter.pw carries this season before writing .strm files.
+            var firstCheck = await dexterSource.ResolveAsync(film, season.Number, missingEps[0].Number, ct).ConfigureAwait(false);
             if (firstCheck.Count == 0)
             {
                 continue;
@@ -240,13 +237,12 @@ public sealed class DexterSyncService(
             var seasonDir = Path.Combine(showDir, $"Season {season.Number:D2}");
             Directory.CreateDirectory(seasonDir);
 
-            foreach (var ep in episodes)
+            foreach (var ep in missingEps)
             {
                 var strmPath = Path.Combine(seasonDir, $"{title} - S{season.Number:D2}E{ep.Number:D2}.strm");
-                if (!File.Exists(strmPath))
+                var url = BuildSignedDirectFilmUrl(config, FilmKind.Tv, film.Id, season.Number, ep.Number);
+                if (await StrmFileWriter.WriteIfChangedAsync(strmPath, url, logger, ct).ConfigureAwait(false))
                 {
-                    var url = BuildSignedDirectFilmUrl(config, FilmKind.Tv, film.Id, season.Number, ep.Number);
-                    await File.WriteAllTextAsync(strmPath, url, ct).ConfigureAwait(false);
                     count++;
                 }
             }
@@ -299,6 +295,48 @@ public sealed class DexterSyncService(
         return false;
     }
 
+    private static readonly System.Text.RegularExpressions.Regex LocalEpRx = new(@"S(\d{1,3})E(\d{1,4})", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    internal static (string? LocalShowDir, HashSet<(int Season, int Episode)> CoveredEpisodes) TryGetLocalSeriesCoverage(
+        string title,
+        IEnumerable<string>? extraRoots = null)
+    {
+        var covered = new HashSet<(int, int)>();
+        var targetKey = NormalizeLocalTitleKey(title);
+        if (string.IsNullOrWhiteSpace(targetKey))
+        {
+            return (null, covered);
+        }
+
+        var roots = extraRoots ?? new[] { "/data/merged/tv", "/data/tv" };
+        string? matchedDir = null;
+
+        foreach (var root in roots)
+        {
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
+            foreach (var dir in Directory.GetDirectories(root))
+            {
+                if (!string.Equals(NormalizeLocalTitleKey(Path.GetFileName(dir)), targetKey, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                matchedDir ??= dir;
+                foreach (var f in Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories)
+                    .Where(f => LocalVideoExtensions.Contains(Path.GetExtension(f))))
+                {
+                    var m = LocalEpRx.Match(Path.GetFileNameWithoutExtension(f));
+                    if (m.Success)
+                    {
+                        covered.Add((int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)));
+                    }
+                }
+            }
+        }
+
+        return (matchedDir, covered);
+    }
+
     private static string NormalizeLocalTitleKey(string rawName)
     {
         var s = System.Text.RegularExpressions.Regex.Replace(rawName, @"\s*\[[^\]]+\]", string.Empty);
@@ -311,22 +349,11 @@ public sealed class DexterSyncService(
         var pubBase = string.IsNullOrWhiteSpace(config.PublicServerUrl)
             ? "http://127.0.0.1:8096"
             : config.PublicServerUrl.TrimEnd('/');
-        var kindStr = kind == FilmKind.Tv ? "tv" : "movie";
-        var epKey = kind == FilmKind.Movie ? "movie" : $"{season ?? 1}:{episode ?? 1}";
-        var exp = DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds();
+        // Emit stable token-free URLs so .strm files never churn mtime across syncs.
         var path = kind == FilmKind.Movie
-            ? $"/StreamHub/DirectStream/film?tmdbId={tmdbId}&kind=movie&provider=dexter&exp={exp}"
-            : $"/StreamHub/DirectStream/film?tmdbId={tmdbId}&kind=tv&season={season ?? 1}&ep={episode ?? 1}&provider=dexter&exp={exp}";
-
-        if (string.IsNullOrWhiteSpace(config.StreamSigningSecret))
-        {
-            return $"{pubBase}{path}";
-        }
-
-        var payload = $"direct-film:{epKey}:{tmdbId}:{exp}";
-        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(config.StreamSigningSecret));
-        var sig = Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
-        return $"{pubBase}{path}&sig={sig}";
+            ? $"/StreamHub/DirectStream/film?tmdbId={tmdbId}&kind=movie&provider=dexter"
+            : $"/StreamHub/DirectStream/film?tmdbId={tmdbId}&kind=tv&season={season ?? 1}&ep={episode ?? 1}&provider=dexter";
+        return $"{pubBase}{path}";
     }
 
     private static int PurgeRootDirectories(params string[] roots)
@@ -346,7 +373,7 @@ public sealed class DexterSyncService(
                     Directory.Delete(dir, recursive: true);
                     count++;
                 }
-                catch
+                catch (IOException)
                 {
                     // Ignore transient lock
                 }
@@ -355,9 +382,5 @@ public sealed class DexterSyncService(
         return count;
     }
 
-    private static string SanitizeFileName(string name)
-    {
-        var invalid = Path.GetInvalidFileNameChars();
-        return new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
-    }
+    private static string SanitizeFileName(string name) => PathSanitizer.SanitizeFileName(name);
 }

@@ -87,13 +87,13 @@ public class DexterSourceTests
         var query = HttpUtility.ParseQueryString(new Uri(url).Query);
 
         Assert.Equal("dexter", query["provider"]);
-        Assert.True(MovieTvController.VerifySignature(
-            config,
-            "direct-film",
-            "1:2",
-            "1405",
-            long.Parse(query["exp"]!),
-            query["sig"]!));
+        Assert.Equal("1405", query["tmdbId"]);
+        Assert.Null(query["exp"]);
+        Assert.Null(query["sig"]);
+
+        var exp = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
+        var sig = MovieTvController.CreateSignature(config, "direct-film", "1:2", "1405", exp);
+        Assert.True(MovieTvController.VerifySignature(config, "direct-film", "1:2", "1405", exp, sig));
     }
 
     [Fact]

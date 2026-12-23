@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
+using FaserF.Jellyfin.Common.IO;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Controllers;
 using Jellyfin.Plugin.StreamHub.Providers.Misc;
@@ -143,7 +144,7 @@ public sealed class MiscSyncService(
         foreach (var item in collected)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (WriteItemFiles(config, storageRoot, item, forcedTag))
+            if (await WriteItemFilesAsync(config, storageRoot, item, forcedTag, cancellationToken).ConfigureAwait(false))
             {
                 written++;
             }
@@ -154,7 +155,7 @@ public sealed class MiscSyncService(
         return written;
     }
 
-    private bool WriteItemFiles(PluginConfiguration config, string storageRoot, MiscVideoItem item, string forcedTag)
+    private async Task<bool> WriteItemFilesAsync(PluginConfiguration config, string storageRoot, MiscVideoItem item, string forcedTag, CancellationToken cancellationToken)
     {
         var displayTitle = config.MiscDisguiseMetadata
             ? MiscMetadataHelper.BuildDisguisedTitle(item)
@@ -174,7 +175,7 @@ public sealed class MiscSyncService(
         var nfoPath = Path.Combine(itemDir, $"{folderName}.nfo");
 
         var strmUrl = BuildSignedStreamUrl(config, item.Provider, item.ExternalId);
-        File.WriteAllText(strmPath, strmUrl + Environment.NewLine, Encoding.UTF8);
+        var changed = await StrmFileWriter.WriteIfChangedAsync(strmPath, strmUrl + "\n", logger, cancellationToken).ConfigureAwait(false);
 
         string? localPosterName = null;
         if (config.MiscDisguiseMetadata)
@@ -188,8 +189,8 @@ public sealed class MiscSyncService(
         }
 
         var doc = MiscMetadataHelper.BuildNfo(config, item, forcedTag, localPosterName);
-        doc.Save(nfoPath);
-        return true;
+        await StrmFileWriter.WriteIfChangedAsync(nfoPath, doc.ToString(), logger, cancellationToken).ConfigureAwait(false);
+        return changed;
     }
 
     private string BuildSignedStreamUrl(PluginConfiguration config, string provider, string externalId)
@@ -198,9 +199,8 @@ public sealed class MiscSyncService(
             ? config.PublicServerUrl.TrimEnd('/')
             : serverHost.GetLocalApiUrl("127.0.0.1", "http", serverHost.HttpPort).TrimEnd('/');
 
-        var exp = DateTimeOffset.UtcNow.AddDays(365).ToUnixTimeSeconds();
-        var sig = MovieTvController.CreateSignature(config, "misc", provider, externalId, exp);
-        return $"{baseUrl}/StreamHub/DirectStream/misc?provider={Uri.EscapeDataString(provider)}&id={Uri.EscapeDataString(externalId)}&exp={exp}&sig={Uri.EscapeDataString(sig)}";
+        // Emit stable token-free URLs so .strm files never churn mtime across syncs.
+        return $"{baseUrl}/StreamHub/DirectStream/misc?provider={Uri.EscapeDataString(provider)}&id={Uri.EscapeDataString(externalId)}";
     }
 
     private static IEnumerable<IMiscVideoProvider> ResolveTargetProviders(
@@ -217,9 +217,5 @@ public sealed class MiscSyncService(
             : Array.Empty<IMiscVideoProvider>();
     }
 
-    private static string SanitizeFileName(string name)
-    {
-        var cleaned = new string(name.Select(c => InvalidFileChars.Contains(c) ? '_' : c).ToArray()).Trim();
-        return cleaned.Length > 80 ? cleaned[..80].Trim() : cleaned;
-    }
+    private static string SanitizeFileName(string name) => PathSanitizer.SanitizeFileName(name, maxLength: 80);
 }

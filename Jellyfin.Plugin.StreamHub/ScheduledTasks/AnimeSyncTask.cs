@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
@@ -77,6 +78,15 @@ public class AnimeSyncTask : IScheduledTask
                 },
                 new[] { "/data/merged/movies", "/data/movies" },
                 _logger);
+            LocalDuplicateQuarantineHelper.Run(
+                localTvRoots,
+                new[] { "/data/merged/movies", "/data/movies" },
+                "/data/.quarantine/duplicates",
+                _logger);
+            PruneDynamicAnimeStrmTask.RewriteHairpinLoopbackStrms(
+                localTvRoots.Concat(strmRoots).Concat(new[] { "/data/emby/profiles" }),
+                config.PublicServerUrl,
+                _logger);
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.CollapseMediathekStreamDuplicates(localTvRoots, _logger);
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localTvRoots, _logger);
 
@@ -88,23 +98,6 @@ public class AnimeSyncTask : IScheduledTask
             if (_recommendationService != null && config.EnableAutoRecommendProvisioning)
             {
                 await _recommendationService.RunAutoProvisionAsync(config, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (_migrationService != null && config.Streaming.EnableStreamingChannels)
-            {
-                try
-                {
-                    var migration = await _migrationService.MigrateConsumetToDirectAsync(config, config.HygieneDryRun, cancellationToken).ConfigureAwait(false);
-                    _logger.LogInformation(
-                        "Automatic Consumet-to-DirectStream migration after sync: scanned={Scanned}, converted={Converted}, kept={Kept}",
-                        migration.ScannedConsumetFiles,
-                        migration.ConvertedFiles,
-                        migration.KeptConsumetFiles);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    _logger.LogWarning(ex, "Automatic Consumet-to-DirectStream migration after sync failed; Consumet playback fallback remains active.");
-                }
             }
         }
         catch (OperationCanceledException)
@@ -119,21 +112,13 @@ public class AnimeSyncTask : IScheduledTask
     }
 
     /// <inheritdoc />
-    public IEnumerable<TaskTriggerInfo> GetDefaultTriggers()
-    {
-        var intervalHours = Plugin.Instance?.Configuration.SyncIntervalHours ?? 12;
-        if (intervalHours < 1)
+    public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() =>
+    [
+        new TaskTriggerInfo
         {
-            intervalHours = 12;
+            Type = TaskTriggerInfoType.DailyTrigger,
+            TimeOfDayTicks = TimeSpan.FromHours(2).Ticks,
+            MaxRuntimeTicks = TimeSpan.FromMinutes(45).Ticks
         }
-
-        return new[]
-        {
-            new TaskTriggerInfo
-            {
-                Type = TaskTriggerInfoType.IntervalTrigger,
-                IntervalTicks = TimeSpan.FromHours(intervalHours).Ticks
-            }
-        };
-    }
+    ];
 }

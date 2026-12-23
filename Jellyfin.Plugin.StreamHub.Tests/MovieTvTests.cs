@@ -23,9 +23,13 @@ public class MovieTvTests
         var uri = new Uri(url);
         var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
 
-        var exp = long.Parse(query["exp"]!);
-        var sig = query["sig"]!;
+        Assert.Equal("cinemeta", query["provider"]);
+        Assert.Equal("tt1375666", query["episodeId"]);
+        Assert.Null(query["exp"]);
+        Assert.Null(query["sig"]);
 
+        var exp = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+        var sig = MovieTvController.CreateSignature(config, "cinemeta", "tt1375666", "tt1375666", exp);
         Assert.True(MovieTvController.VerifySignature(config, "cinemeta", "tt1375666", "tt1375666", exp, sig));
         Assert.False(MovieTvController.VerifySignature(config, "cinemeta", "tt9999999", "tt1375666", exp, sig));
         Assert.False(MovieTvController.VerifySignature(config, "cinemeta", "tt1375666", "tt1375666", 1000, sig));

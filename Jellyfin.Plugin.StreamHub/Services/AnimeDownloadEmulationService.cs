@@ -371,7 +371,7 @@ public class AnimeDownloadEmulationService
         }
         else
         {
-            _ = _libraryManager.ValidateMediaLibrary(new Progress<double>(), CancellationToken.None);
+            _logger.LogDebug("Skipping global ValidateMediaLibrary fallback for {Path} (no ILibraryMonitor).", targetPath);
         }
     }
 

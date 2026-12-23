@@ -37,14 +37,7 @@ public sealed class MigrateConsumetToDirectTask : IScheduledTask
 
     public string Category => "StreamHub";
 
-    public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => new[]
-    {
-        new TaskTriggerInfo
-        {
-            Type = TaskTriggerInfoType.IntervalTrigger,
-            IntervalTicks = TimeSpan.FromHours(24).Ticks
-        }
-    };
+    public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => Array.Empty<TaskTriggerInfo>();
 
     public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {

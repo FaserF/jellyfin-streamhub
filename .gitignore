@@ -5,6 +5,7 @@ obj/
 .vs/
 .idea/
 dist/
+publish/
 artifacts/
 *.zip
 *.log

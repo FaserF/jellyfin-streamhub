@@ -189,9 +189,8 @@ public class MediathekStreamProvider : IAnimeStreamProvider
                 var safeName = SanitizeFileName($"{item.Channel} - {item.Topic} - {item.Title}");
                 var strmPath = Path.Combine(trendingDir, $"{safeName}.strm");
                 keepPaths.Add(strmPath);
-                if (!File.Exists(strmPath))
+                if (await FaserF.Jellyfin.Common.IO.StrmFileWriter.WriteIfChangedAsync(strmPath, streamUrl + "\n", _logger, cancellationToken).ConfigureAwait(false))
                 {
-                    await File.WriteAllTextAsync(strmPath, streamUrl + Environment.NewLine, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
                     synced++;
                 }
             }

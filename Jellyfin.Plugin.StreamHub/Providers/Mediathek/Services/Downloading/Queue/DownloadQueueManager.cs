@@ -347,8 +347,16 @@ public sealed class DownloadQueueManager : IDownloadQueueManager, IDisposable
                         && d.Status != DownloadStatus.Downloading
                         && d.Status != DownloadStatus.Processing))
                 {
-                    _logger.LogInformation("Triggering library scan (all downloads finished).");
-                    libraryManager.QueueLibraryScan();
+                    var destDirs = download.Job.DownloadItems
+                        .Select(i => Path.GetDirectoryName(i.DestinationPath))
+                        .Where(d => !string.IsNullOrWhiteSpace(d))
+                        .ToList();
+                    if (destDirs.Count > 0)
+                    {
+                        using var coordinator = new FaserF.Jellyfin.Common.Library.DebouncedRefreshCoordinator(libraryManager, logger: _logger);
+                        coordinator.ReportChangedPaths(destDirs);
+                        await coordinator.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
                 }
             }
             else if (download.Status != DownloadStatus.Cancelled)

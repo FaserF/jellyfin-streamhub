@@ -126,11 +126,10 @@ public partial class VirtualLibrarySyncService
                 var strmPath = Path.Combine(seasonDir, $"{fileName}.strm");
                 var nfoPath = Path.Combine(seasonDir, $"{fileName}.nfo");
 
-                if (!File.Exists(strmPath))
+                if (await FaserF.Jellyfin.Common.IO.StrmFileWriter.WriteIfChangedAsync(strmPath, videoUrl, _logger, cancellationToken).ConfigureAwait(false))
                 {
-                    await File.WriteAllTextAsync(strmPath, videoUrl, cancellationToken).ConfigureAwait(false);
                     var epNfo = BuildEpisodeNfo(epCleanTitle, item.Description, sVal, eVal, item.Timestamp.DateTime, videoUrl);
-                    await File.WriteAllTextAsync(nfoPath, epNfo, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                    await FaserF.Jellyfin.Common.IO.StrmFileWriter.WriteIfChangedAsync(nfoPath, epNfo, _logger, cancellationToken).ConfigureAwait(false);
                     synced++;
                 }
             }
@@ -152,11 +151,10 @@ public partial class VirtualLibrarySyncService
                 var strmPath = Path.Combine(seasonDir, $"{fileName}.strm");
                 var nfoPath = Path.Combine(seasonDir, $"{fileName}.nfo");
 
-                if (!File.Exists(strmPath))
+                if (await FaserF.Jellyfin.Common.IO.StrmFileWriter.WriteIfChangedAsync(strmPath, videoUrl, _logger, cancellationToken).ConfigureAwait(false))
                 {
-                    await File.WriteAllTextAsync(strmPath, videoUrl, cancellationToken).ConfigureAwait(false);
                     var epNfo = BuildEpisodeNfo(epCleanTitle, item.Description, 1, 1, item.Timestamp.DateTime, videoUrl);
-                    await File.WriteAllTextAsync(nfoPath, epNfo, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                    await FaserF.Jellyfin.Common.IO.StrmFileWriter.WriteIfChangedAsync(nfoPath, epNfo, _logger, cancellationToken).ConfigureAwait(false);
                     synced++;
                 }
             }
@@ -183,11 +181,10 @@ public partial class VirtualLibrarySyncService
                 var strmPath = Path.Combine(movieFolder, $"{movieTitle}.strm");
                 var nfoPath = Path.Combine(movieFolder, $"{movieTitle}.nfo");
 
-                if (!File.Exists(strmPath))
+                if (await FaserF.Jellyfin.Common.IO.StrmFileWriter.WriteIfChangedAsync(strmPath, videoUrl, _logger, cancellationToken).ConfigureAwait(false))
                 {
-                    await File.WriteAllTextAsync(strmPath, videoUrl, cancellationToken).ConfigureAwait(false);
                     var movNfo = BuildMovieNfo(cleanTitle, item.Description, year, videoUrl);
-                    await File.WriteAllTextAsync(nfoPath, movNfo, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                    await FaserF.Jellyfin.Common.IO.StrmFileWriter.WriteIfChangedAsync(nfoPath, movNfo, _logger, cancellationToken).ConfigureAwait(false);
                     synced++;
                 }
             }

@@ -158,9 +158,11 @@ public partial class VirtualLibrarySyncService : IVirtualLibrarySyncService
             }
         }
 
-        if (totalItems > 0 && config.VirtualLibrary.AutoTriggerLibraryScan)
+        if (totalItems > 0 && config.VirtualLibrary.AutoTriggerLibraryScan && _libraryManager != null)
         {
-            _libraryManager?.QueueLibraryScan();
+            using var coordinator = new FaserF.Jellyfin.Common.Library.DebouncedRefreshCoordinator(_libraryManager, logger: _logger);
+            coordinator.ReportChangedPath(rootPath);
+            await coordinator.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
 
         return totalItems;

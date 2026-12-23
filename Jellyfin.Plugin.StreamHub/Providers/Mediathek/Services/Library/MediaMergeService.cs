@@ -84,8 +84,7 @@ public class MediaMergeService : IMediaMergeService
 
         if (totalProcessed > 0)
         {
-            _logger.LogInformation("Merged/cleaned up {Count} media instances.", totalProcessed);
-            _libraryManager?.QueueLibraryScan();
+            _logger.LogInformation("Merged/cleaned up {Count} media instances (deferring scan to scheduled window / monitor).", totalProcessed);
         }
 
         return totalProcessed;
