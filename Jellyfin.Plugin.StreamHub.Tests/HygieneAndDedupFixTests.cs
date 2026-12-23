@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.IO;
 using FluentAssertions;
 using Jellyfin.Plugin.StreamHub.Providers.Consumet;
@@ -135,5 +136,46 @@ public sealed class HygieneAndDedupFixTests
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public void PruneStrmsCoveredByLocalVideos_ShouldMergeMissingEpisodesAndDeleteJunkRecap()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"streamhub_merge_{Guid.NewGuid():N}");
+        var localTv = Path.Combine(root, "local-tv");
+        var dexterTv = Path.Combine(root, "dexter-tv");
+        var localShow = Path.Combine(localTv, "Magical Explorer (2026)", "Season 01");
+        var dexterShow = Path.Combine(dexterTv, "Magical Explorer (2026) [tmdbid-335194]", "Season 01");
+        var junkRecap = Path.Combine(dexterTv, "Is it wrong to try to pick up girls in a dungeon iv play back", "Season 01");
+        Directory.CreateDirectory(localShow); Directory.CreateDirectory(dexterShow); Directory.CreateDirectory(junkRecap);
+        try
+        {
+            File.WriteAllText(Path.Combine(localShow, "Magical.Explorer.S01E01.mkv"), "mkv");
+            File.WriteAllText(Path.Combine(dexterShow, "Magical Explorer - S01E01.strm"), "http://127.0.0.1:8096/1");
+            File.WriteAllText(Path.Combine(dexterShow, "Magical Explorer - S01E07.strm"), "http://127.0.0.1:8096/7");
+            File.WriteAllText(Path.Combine(dexterShow, "Magical Explorer - S01E07.nfo"), "<episodedetails/>");
+            File.WriteAllText(Path.Combine(junkRecap, "Show - S01E01.strm"), "http://127.0.0.1:8096/recap");
+            var removed = PruneDynamicAnimeStrmTask.PruneStrmsCoveredByLocalVideos(new[] { dexterTv }, new[] { localTv }, NullLogger.Instance);
+            removed.Should().Be(2);
+            File.Exists(Path.Combine(localShow, "Magical Explorer - S01E07.strm")).Should().BeTrue();
+            Directory.Exists(Path.Combine(dexterTv, "Is it wrong to try to pick up girls in a dungeon iv play back")).Should().BeFalse();
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public void RewriteHairpinLoopbackStrms_ShouldRewriteExternalPublicHostToLoopback()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"streamhub_loop_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var strm = Path.Combine(root, "S01E01.strm");
+            File.WriteAllText(strm, "https://public.example.invalid/AnimeKai/Stream/consumet/hianime/150048.mkv\n");
+            var count = PruneDynamicAnimeStrmTask.RewriteHairpinLoopbackStrms(new[] { root }, "https://public.example.invalid", NullLogger.Instance);
+            count.Should().Be(1);
+            File.ReadAllText(strm).Trim().Should().Be("http://127.0.0.1:8096/AnimeKai/Stream/consumet/hianime/150048.mkv");
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
 }

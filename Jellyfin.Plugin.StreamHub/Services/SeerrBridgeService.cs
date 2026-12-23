@@ -185,7 +185,8 @@ public partial class SeerrBridgeService
             }
             else
             {
-                payloadObj = new { mediaType = "tv", mediaId = tmdbId, seasons = new[] { 1 } };
+                var seasons = await ResolveAiredSeasonNumbersAsync(baseUrl, config.SeerrApiKey, tmdbId, cancellationToken).ConfigureAwait(false);
+                payloadObj = new { mediaType = "tv", mediaId = tmdbId, seasons };
             }
             req.Content = new StringContent(JsonSerializer.Serialize(payloadObj), Encoding.UTF8, "application/json");
             using var resp = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
@@ -230,7 +231,7 @@ public partial class SeerrBridgeService
             {
                 mediaType = "tv",
                 mediaId = tmdbId.Value,
-                seasons = new[] { 1 }
+                seasons = await ResolveAiredSeasonNumbersAsync(config.SeerrUrl.TrimEnd('/'), config.SeerrApiKey, tmdbId.Value, cancellationToken).ConfigureAwait(false)
             });
             req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
             using var resp = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
@@ -247,6 +248,53 @@ public partial class SeerrBridgeService
             return false;
         }
     }
+
+    internal async Task<int[]> ResolveAiredSeasonNumbersAsync(string seerrBaseUrl, string apiKey, int tmdbId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{seerrBaseUrl.TrimEnd('/')}/api/v1/tv/{tmdbId}");
+            req.Headers.Add("X-Api-Key", apiKey);
+            using var resp = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return new[] { 1 };
+            var json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("seasons", out var seasonsEl) && seasonsEl.ValueKind == JsonValueKind.Array)
+            {
+                var list = new List<int>();
+                foreach (var s in seasonsEl.EnumerateArray())
+                {
+                    var sNum = s.TryGetProperty("seasonNumber", out var snEl) && snEl.TryGetInt32(out var sn) ? sn : 0;
+                    var epCount = s.TryGetProperty("episodeCount", out var ecEl) && ecEl.TryGetInt32(out var ec) ? ec : 0;
+                    if (sNum > 0 && epCount > 0) list.Add(sNum);
+                }
+                if (list.Count > 0) return list.Distinct().OrderBy(n => n).ToArray();
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Could not resolve aired seasons for TMDB {TmdbId}; defaulting to season 1", tmdbId);
+        }
+        return new[] { 1 };
+    }
+
+    internal async Task TriggerSeerrAvailabilityScanAsync(PluginConfiguration config, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(config.SeerrUrl) || string.IsNullOrWhiteSpace(config.SeerrApiKey)) return;
+        var baseUrl = config.SeerrUrl.TrimEnd('/');
+        foreach (var job in new[] { "jellyfin-recently-added-scan", "availability-sync" })
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/{job}/run");
+                req.Headers.Add("X-Api-Key", config.SeerrApiKey);
+                using var resp = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+                _logger.LogInformation("Triggered Seerr {Job}: HTTP {Status}", job, (int)resp.StatusCode);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogDebug(ex, "Could not trigger Seerr job {Job}", job); }
+        }
+    }
+
 
     private async Task<List<AnimeDiscoverItem>> QuerySeerrAsync(
         string? query,

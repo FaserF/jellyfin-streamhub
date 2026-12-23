@@ -336,6 +336,13 @@ public partial class AnimeController
         {
             if (!resp.IsSuccessStatusCode)
             {
+                if ((int)resp.StatusCode is 403 or 410)
+                {
+                    _masterPlaylistCache.TryRemove(masterCacheKey, out _);
+                    _masterPlaylistCache.TryRemove($"{provider}|{episodeId}|sub", out _);
+                    _masterPlaylistCache.TryRemove($"{provider}|{episodeId}|dub", out _);
+                }
+
                 if ((int)resp.StatusCode is 403 or 429 or >= 500)
                 {
                     _logger.LogWarning("ConsumetHls upstream HTTP {Status} for {Provider}/{Ep}/{Asset}", (int)resp.StatusCode, provider, episodeId, asset);

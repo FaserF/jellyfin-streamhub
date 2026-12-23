@@ -72,6 +72,12 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
         removed += PruneStrmsCoveredByLocalVideos(roots, localTvRoots, _logger);
         removed += PruneStrmsCoveredByLocalVideos(movieStrmRoots, localMovieRoots, _logger);
         removed += Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.CollapseMediathekStreamDuplicates(localTvRoots, _logger);
+        var localCleanup = LocalDuplicateQuarantineHelper.Run(localTvRoots, localMovieRoots, "/data/.quarantine/duplicates", _logger);
+        removed += localCleanup.RemovedMediathekDuplicates;
+        var rewrittenLoopback = RewriteHairpinLoopbackStrms(
+            localTvRoots.Concat(roots).Concat(new[] { "/data/emby/profiles" }),
+            config.PublicServerUrl,
+            _logger);
         var unlocked = Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localTvRoots, _logger);
 
         foreach (var root in roots)
@@ -99,39 +105,112 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
             }
         }
 
-        _logger.LogInformation("Pruned {Count} dynamic AnimeKai/Dexter .strm/.nfo files (Fan-Edits preserved) and unlocked {Unlocked} NFOs", removed, unlocked);
-        if (removed > 0 || unlocked > 0)
+        _logger.LogInformation(
+            "Pruned {Count} dynamic AnimeKai/Dexter .strm/.nfo files (Fan-Edits preserved), unlocked {Unlocked} NFOs, quarantined {Q} duplicate local videos, rewrote {Loop} hairpin loopback STRMs",
+            removed, unlocked, localCleanup.QuarantinedVideos, rewrittenLoopback);
+        if (removed > 0 || unlocked > 0 || localCleanup.QuarantinedVideos > 0 || rewrittenLoopback > 0)
         {
-            await AnimeSyncService.QueueTargetedRefreshAsync(_libraryManager, _directoryService, _logger, roots, cancellationToken).ConfigureAwait(false);
+            await AnimeSyncService.QueueTargetedRefreshAsync(_libraryManager, _directoryService, _logger, roots.Concat(localTvRoots), cancellationToken).ConfigureAwait(false);
         }
 
         progress.Report(100);
     }
 
-    /// <summary>
-    /// Removes duplicate .strm/.nfo files inside STRM roots (e.g. /data/streams/dexter/tv) whenever a local real video series covers the same normalized title.
-    /// </summary>
-    internal static int PruneStrmsCoveredByLocalVideos(IEnumerable<string> strmRoots, IEnumerable<string> localTvRoots, ILogger logger)
-    {
-        var videoExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts", ".webm" };
-        var localSeries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private static readonly System.Text.RegularExpressions.Regex SeasonEpRx = new(@"S(\d{1,3})E(\d{1,4})", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex JunkRecapFolderRx = new(@"\b(?:play\s*back|recap|digest|pv|trailer)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
-        foreach (var lRoot in localTvRoots)
+    /// <summary>
+    /// Rewrites external hairpin STRM URLs (e.g. https://public.host/AnimeKai/...) to http://127.0.0.1:8096/...
+    /// so Jellyfin's server-side FFmpeg never times out routing back through Cloudflare/reverse proxy.
+    /// </summary>
+    internal static int RewriteHairpinLoopbackStrms(IEnumerable<string> roots, string? publicServerUrl, ILogger logger)
+    {
+        var publicHost = Uri.TryCreate(publicServerUrl, UriKind.Absolute, out var pubUri) ? pubUri.Host : string.Empty;
+        var rewritten = 0;
+
+        foreach (var root in roots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (!Directory.Exists(lRoot)) continue;
-            foreach (var dir in Directory.GetDirectories(lRoot))
+            IEnumerable<string> strms;
+            try
             {
-                var hasRealVideo = Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories)
-                    .Any(f => videoExts.Contains(Path.GetExtension(f)));
-                if (hasRealVideo)
+                strms = Directory.EnumerateFiles(root, "*.strm", SearchOption.AllDirectories).ToList();
+            }
+            catch (IOException)
+            {
+                continue;
+            }
+
+            foreach (var strm in strms)
+            {
+                try
                 {
-                    var key = NormalizeTitleKey(Path.GetFileName(dir));
-                    if (!string.IsNullOrWhiteSpace(key)) localSeries.Add(key);
+                    var url = File.ReadAllText(strm).Trim();
+                    if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) continue;
+                    var isLocalRoute = uri.AbsolutePath.StartsWith("/AnimeKai/", StringComparison.OrdinalIgnoreCase) ||
+                                       uri.AbsolutePath.StartsWith("/StreamHub/", StringComparison.OrdinalIgnoreCase);
+                    if (!isLocalRoute) continue;
+                    if (uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+                        uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(publicHost) && !uri.Host.Equals(publicHost, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var localUrl = $"http://127.0.0.1:8096{uri.PathAndQuery}";
+                    File.WriteAllText(strm, localUrl + "\n");
+                    rewritten++;
+                }
+                catch (IOException ex)
+                {
+                    logger.LogDebug(ex, "Could not rewrite hairpin STRM {Path}", strm);
                 }
             }
         }
 
-        if (localSeries.Count == 0) return 0;
+        if (rewritten > 0)
+        {
+            logger.LogInformation("Rewrote {Count} hairpin loopback .strm URL(s) to http://127.0.0.1:8096.", rewritten);
+        }
+
+        return rewritten;
+    }
+
+    internal static int PruneStrmsCoveredByLocalVideos(IEnumerable<string> strmRoots, IEnumerable<string> localRoots, ILogger logger)
+    {
+        var videoExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts", ".webm" };
+        var localSeries = new Dictionary<string, (string Dir, HashSet<(int Season, int Episode)> RealEps)>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var lRoot in localRoots)
+        {
+            if (!Directory.Exists(lRoot)) continue;
+            foreach (var dir in Directory.GetDirectories(lRoot))
+            {
+                var realFiles = Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories)
+                    .Where(f => videoExts.Contains(Path.GetExtension(f)))
+                    .ToList();
+                if (realFiles.Count == 0) continue;
+
+                var key = NormalizeTitleKey(Path.GetFileName(dir));
+                if (string.IsNullOrWhiteSpace(key)) continue;
+
+                var epSet = new HashSet<(int, int)>();
+                foreach (var f in realFiles)
+                {
+                    var m = SeasonEpRx.Match(Path.GetFileNameWithoutExtension(f));
+                    if (m.Success)
+                    {
+                        epSet.Add((int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)));
+                    }
+                }
+
+                if (!localSeries.ContainsKey(key)) localSeries[key] = (dir, epSet);
+                else localSeries[key].RealEps.UnionWith(epSet);
+            }
+        }
 
         var removed = 0;
         foreach (var sRoot in strmRoots)
@@ -141,24 +220,89 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
             {
                 var folderName = Path.GetFileName(dir);
                 if (PreservedFanEditFolders.Contains(folderName)) continue;
-
-                var key = NormalizeTitleKey(folderName);
-                if (!localSeries.Contains(key)) continue;
-
                 var hasRealVideo = Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories)
                     .Any(f => videoExts.Contains(Path.GetExtension(f)));
                 if (hasRealVideo) continue;
 
-                try
+                if (JunkRecapFolderRx.IsMatch(folderName))
                 {
-                    var files = Directory.EnumerateFiles(dir, "*.strm", SearchOption.AllDirectories).ToList();
-                    Directory.Delete(dir, recursive: true);
-                    removed += files.Count;
-                    logger.LogInformation("Pruned duplicate STRM series '{Dir}' covered by local real video library.", dir);
+                    try
+                    {
+                        var strmCount = Directory.EnumerateFiles(dir, "*.strm", SearchOption.AllDirectories).Count();
+                        Directory.Delete(dir, recursive: true);
+                        removed += strmCount;
+                        logger.LogInformation("Pruned junk recap/playback STRM folder '{Dir}'.", dir);
+                    }
+                    catch (IOException ex) { logger.LogDebug(ex, "Could not delete junk recap folder {Dir}", dir); }
+                    continue;
                 }
-                catch (IOException ex)
+
+                var key = NormalizeTitleKey(folderName);
+                if (!localSeries.TryGetValue(key, out var localInfo)) continue;
+                var strms = Directory.EnumerateFiles(dir, "*.strm", SearchOption.AllDirectories)
+                    .Where(f => !string.Equals(Path.GetFileName(f), "trailer.strm", StringComparison.OrdinalIgnoreCase)).ToList();
+
+                if (localInfo.RealEps.Count == 0)
                 {
-                    logger.LogDebug(ex, "Could not delete duplicate STRM series dir {Dir}", dir);
+                    try
+                    {
+                        Directory.Delete(dir, recursive: true);
+                        removed += strms.Count;
+                        logger.LogInformation("Pruned duplicate STRM movie '{Dir}' covered by local real video.", dir);
+                    }
+                    catch (IOException ex) { logger.LogDebug(ex, "Could not delete duplicate STRM movie dir {Dir}", dir); }
+                    continue;
+                }
+
+                foreach (var strm in strms)
+                {
+                    var m = SeasonEpRx.Match(Path.GetFileNameWithoutExtension(strm));
+                    if (!m.Success) continue;
+
+                    var epKey = (Season: int.Parse(m.Groups[1].Value), Episode: int.Parse(m.Groups[2].Value));
+                    if (localInfo.RealEps.Contains(epKey))
+                    {
+                        try
+                        {
+                            File.Delete(strm);
+                            var nfo = Path.ChangeExtension(strm, ".nfo");
+                            if (File.Exists(nfo)) File.Delete(nfo);
+                            removed++;
+                        }
+                        catch (IOException ex) { logger.LogDebug(ex, "Could not delete covered episode STRM {Path}", strm); }
+                    }
+                    else
+                    {
+                        try
+                        {
+                            var destSeason = Path.Combine(localInfo.Dir, $"Season {epKey.Season:D2}");
+                            Directory.CreateDirectory(destSeason);
+                            var destStrm = Path.Combine(destSeason, Path.GetFileName(strm));
+                            if (!File.Exists(destStrm))
+                            {
+                                File.Move(strm, destStrm, overwrite: false);
+                                var srcNfo = Path.ChangeExtension(strm, ".nfo");
+                                var destNfo = Path.ChangeExtension(destStrm, ".nfo");
+                                if (File.Exists(srcNfo) && !File.Exists(destNfo)) File.Move(srcNfo, destNfo, overwrite: false);
+                                logger.LogInformation("Merged missing episode S{S:D2}E{E:D2} STRM into local series '{Dir}'.", epKey.Season, epKey.Episode, localInfo.Dir);
+                            }
+                            else
+                            {
+                                File.Delete(strm);
+                                var nfo = Path.ChangeExtension(strm, ".nfo");
+                                if (File.Exists(nfo)) File.Delete(nfo);
+                                removed++;
+                            }
+                        }
+                        catch (IOException ex) { logger.LogDebug(ex, "Could not merge episode STRM {Path}", strm); }
+                    }
+                }
+
+                var remaining = Directory.EnumerateFiles(dir, "*.strm", SearchOption.AllDirectories)
+                    .Any(f => !string.Equals(Path.GetFileName(f), "trailer.strm", StringComparison.OrdinalIgnoreCase));
+                if (!remaining)
+                {
+                    try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
                 }
             }
         }
@@ -170,7 +314,6 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
     {
         var s = System.Text.RegularExpressions.Regex.Replace(rawName, @"\s*\[[^\]]+\]", string.Empty);
         s = System.Text.RegularExpressions.Regex.Replace(s, @"(?:\s*\(\d{4}\))+\s*$", string.Empty);
-        s = System.Text.RegularExpressions.Regex.Replace(s.ToLowerInvariant(), @"[^a-z0-9]+", " ").Trim();
-        return s;
+        return System.Text.RegularExpressions.Regex.Replace(s.ToLowerInvariant(), @"[^a-z0-9]+", " ").Trim();
     }
 }
