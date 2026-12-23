@@ -14,6 +14,11 @@
   "imagePath": "thumb.png",
   "assemblies": [
     "FaserF.Jellyfin.Common.dll",
+    "FuzzySharp.dll",
+    "Npgsql.dll",
+    "Npgsql.EntityFrameworkCore.PostgreSQL.dll",
+    "Polly.Core.dll",
+    "Polly.dll",
     "Jellyfin.Plugin.StreamHub.dll"
   ]
 }
