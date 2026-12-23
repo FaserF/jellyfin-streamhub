@@ -33,78 +33,63 @@ Universal multi-platform streaming & download hub for Jellyfin: AnimeKai, Live-A
 [⚙️ Configuration](https://faserf.github.io/jellyfin-streamhub/configuration/) · [✨ Features](https://faserf.github.io/jellyfin-streamhub/features/) · [🛡️ Security](https://faserf.github.io/jellyfin-streamhub/security/) · [📄 Consumet Setup](https://faserf.github.io/jellyfin-streamhub/consumet-setup/) · [📄 Credits And Legal](https://faserf.github.io/jellyfin-streamhub/credits-and-legal/) · [📄 Newsletter](https://faserf.github.io/jellyfin-streamhub/newsletter/) · [📄 Providers](https://faserf.github.io/jellyfin-streamhub/providers/) · [📄 Seerr And Arr](https://faserf.github.io/jellyfin-streamhub/seerr-and-arr/)
 <!-- readme:docs-end -->
 
-<!-- readme:custom-start -->
----
+<!-- readme:auto-start -->
 
-## 📚 Documentation
+## 🏗️ Architecture Overview
 
-| Guide | What's Inside |
-|---|---|
-| **[Supported Providers](docs/providers.md)** | Re:Zero Perfect Run, One Pace, Naruto Kai, Bleach Kai, Consumet HLS, Direct Anime (HiAnime/AnimeGG/AnimeHeaven), Direct Movies/TV (Dexter/FlixHQ/Astra/VidRift/Vidly/VidBolt/Rive/Punkflix), Lossless Music (Monochrome FLAC/Deezer), CloudStream Channel, YouTube Fan-Dubs |
-| **[Configuration Reference](docs/configuration.md)** | Complete reference of all ~100 plugin settings, types, and defaults |
-| **[Consumet Proxy Setup](docs/consumet-setup.md)** | Docker Compose deployment, environment variables, DoH/HMAC security, and troubleshooting |
-| **[Seerr & `*Arr` Integration](docs/seerr-and-arr.md)** | Jellyseerr/Overseerr discovery & async requests + Prowlarr/Sonarr/Radarr Newznab & SABnzbd setup |
-| **[Advanced Features & API](docs/features.md)** | Inline `Season 00` specials & movies, AniSkip v2 segments/chapters, metadata anti-poisoning, Rclone migration, REST API |
-| **[Built-in Newsletter](docs/newsletter.md)** | Native weekly highlights email (Jellyfin vs. Emby breakdown, YouTube/Anime exclusions, franchise grouping, SMTP + Microsoft Graph) |
-| **[VPN & Privacy Routing](docs/vpn-and-privacy.md)** | Gluetun/SOCKS5/HTTP & Komodo on-demand VPN routing, privacy threat model, risks, and legal disclaimer |
-| **[Credits & Legal Notice](docs/credits-and-legal.md)** | Upstream project attributions, MIT license, and no-hosted-content disclaimer |
+Universal multi-platform streaming & download hub for Jellyfin: AnimeKai, Live-Action Movies/TV, CloudStream, and Mediathek (ARD, ZDF, ORF, SRF, KiKA, ARTE, 3sat). (`v1.0.1-dev0`)
 
----
+- **Type:** `jellyfin-plugin`
+- **Repository:** `https://github.com/FaserF/jellyfin-streamhub`
+- **Detected CLI Flags:** 17 option(s)
 
-## 🌟 Highlights
+## 📋 Prerequisites
 
-- **100% Direct HTTPS / Zero-Torrent:** Streams via direct TLS/HTTPS `.strm` pointers—zero BitTorrent swarms, zero DHT, zero seeding.
-- **Three Clean Content Categories + Direct Streaming Channels:**
-  - **AnimeKai (`/data/animekai`) & Direct Anime Channel:** *Re:Zero - The Perfect Run*, *One Pace*, *Naruto Kai*, *Bleach Kai*, *Consumet* (HiAnime/Zoro/AnimePahe), *Direct Anime* (HiAnime, AnimeGG, AnimeHeaven, AniZone, AllAnime via AniList), and *YouTube Fan-Dub* fallbacks.
-  - **Live-Action Movies & TV (`/data/streams/{movies,tv}`) & Direct Film Channel:** *MovieTv* (Consumet/FMHY), *CloudStream* channel parity, and 11-source parallel TMDB direct streaming (*Dexter*, *FlixHQ*, *Astra*, *VidRift*, *Vidly*, *VidBolt*, *Rive*, *Punkflix*, *VixSrc*, *VidSrc*, *VidLink*) via centralized `StreamingProviderCatalog` with unified deduplication, quality ranking, independent `SeerrEnabledProviders[]` scan toggles, and fail-closed VPN enforcement.
-  - **Live TV / IPTV (`/StreamHub/LiveTv/playlist.m3u`):** Merged, deduplicated `#EXTM3U` playlist with EPG headers from `iptv-org` (DE/DEU), `Free-TV`, `Kodinerds`, and `Vavoo` (optional `vavoo-proxy` rewrite and atomic export).
-  - **Lossless Music Channel & OpenSubsonic (`/StreamHub/rest`):** *Monochrome* (CD & 24-bit FLAC), *Deezer* fallback, *LRCLIB* synced lyrics, *ListenBrainz* Instant Mix/Radio, on-disk song cache, starred album FLAC export, and *Playlist Import* (`/StreamHub/Import` for Spotify, Apple Music, Deezer, CSV, JSON, XML).
-  - **Mediathek (`/data/mediathek/{tv,movies}`):** ARD, ZDF, ORF, SRF, KiKA, ARTE, and 3sat via MediathekViewWeb (`.strm` or local downloads, smart subscriptions, missing-episode sync, instance merging, Top Streams, and Recommendations).
-  - **Optional Isolated Misc Module (`Z-Misc`, off by default):** Direct JSON API integration for Eporner, RedTube, and optional Hentai with ad-free stream filtering, manual subscriptions, mandatory isolated library, automatic `hidden-user` tagging, and strict per-user visibility enforcement.
-- **AI Semantic Search & Discovery:** Built-in vector embedding index, natural-language search popup, and native Jellyfin search fallback (ported from `jellyfin-plugin-ai-search`).
-- **Inline Specials & Companion Movies:** Automatically places `Season 00` specials and companion anime movies chronologically inside their parent seasons.
-- **Universal Intro/Outro & Chapters:** Native Jellyfin `IMediaSegmentProvider` powered by local NFO markers, AniSkip v2 (`op`/`ed`/`mixed-op`/`mixed-ed`/`recap`), and Consumet fallback across both `.strm` and `.mkv`/`.mp4` episodes.
-- **Seerr & `*Arr` Ready:** Non-blocking `/StreamHub/Request` portal with Seerr discovery/notifications plus Newznab (`/StreamHub/Newznab`) and SABnzbd (`/StreamHub/Sabnzbd`) emulation.
-- **Selective VPN Routing:** Optional Gluetun/HTTP/SOCKS5/Komodo on-demand VPN tunneling for third-party scrapers while keeping metadata APIs direct.
+- Jellyfin Server 10.9+ (or compatible fork)
+- .NET 8 SDK (only when building from source)
 
----
-
-## 🏗️ Architecture
-
-```mermaid
-flowchart LR
-    Providers["Upstream Providers<br>(Re:Zero, One Pace, Naruto/Bleach Kai,<br>consumet-proxy, CloudStream, YouTube)"] --> Engine["AnimeSyncService &<br>AnimeInlineSpecialsLinker"]
-    Seerr["Seerr / *Arr<br>(Jellyseerr, Prowlarr, Sonarr, Radarr)"] --> API["AnimeController<br>(/StreamHub/*)"]
-    API --> Engine
-    Engine --> Storage["Local NVMe / Library<br>(.strm & .nfo)"]
-    Storage --> Jellyfin["Jellyfin Server &<br>AnimeMediaSegmentProvider (AniSkip)"]
-```
-
----
-
-## 🚀 Quick Start
-
-1. **Install Plugin:** Add the plugin repository or copy `Jellyfin.Plugin.StreamHub.dll` into Jellyfin's `plugins/StreamHub/` directory and restart Jellyfin.
-2. **Deploy `consumet-proxy` *(optional fallback)*:** Direct Anime (HiAnime, AnimeGG, AnimeHeaven), Direct Movies/TV (8 native sources), Lossless Music (Monochrome/Deezer), and Mediathek all work **100% natively without external proxies**. For optional Consumet fallback (`animepahe`, `gogoanime`, `sflix`, etc.), follow the [Consumet Proxy Setup Guide](docs/consumet-setup.md).
-3. **Configure Providers:** Open **Jellyfin Dashboard → Plugins → StreamHub** (all external providers default to `false` until enabled). See [Configuration Reference](docs/configuration.md).
-4. **Connect Seerr / `*Arr` *(optional)*:** Follow [Seerr & `*Arr` Integration](docs/seerr-and-arr.md).
-
----
-
-## 🛠️ Local Build & Tests
+## 🚀 Quickstart
 
 ```bash
-dotnet restore
-dotnet build -c Release
-dotnet test -c Release
+git clone https://github.com/FaserF/jellyfin-streamhub.git
+cd jellyfin-streamhub
 ```
 
----
+## ⚙️ Configuration
 
-## 🙏 Credits & Legal
+| Flag | Scope | Type | Description |
+| :--- | :--- | :--- | :--- |
+| `--captions` | `cli` | `option` | Detected CLI option |
+| `--changelog-file` | `cli` | `option` | Detected CLI option |
+| `--channel` | `cli` | `option` | Detected CLI option |
+| `--format` | `cli` | `option` | Detected CLI option |
+| `--language` | `cli` | `option` | Detected CLI option |
+| `--manifest-path` | `cli` | `option` | Detected CLI option |
+| `--out-dir` | `cli` | `option` | Detected CLI option |
+| `--quality` | `cli` | `option` | Detected CLI option |
+| `--rclone-target` | `cli` | `option` | Detected CLI option |
+| `--remove` | `cli` | `option` | Detected CLI option |
+| `--repo` | `cli` | `option` | Detected CLI option |
+| `--season` | `cli` | `option` | Detected CLI option |
+| `--tag` | `cli` | `option` | Detected CLI option |
+| `--update-meta` | `cli` | `option` | Detected CLI option |
+| `--url` | `cli` | `option` | Detected CLI option |
+| `--version` | `cli` | `option` | Detected CLI option |
+| `--zip-path` | `cli` | `option` | Detected CLI option |
 
-Built with ❤️ on [Jellyfin](https://jellyfin.org/), Consumet (`@consumet/extensions`), [One Pace](https://onepace.net/), [Re:Zero - The Perfect Run](https://rezeroperfect.run/), [AniList](https://anilist.co/), [TMDB](https://www.themoviedb.org/), AniSkip (`api.aniskip.com/v2`), [Monochrome](https://monochrome.tf/), [LRCLIB](https://lrclib.net/), [ListenBrainz](https://listenbrainz.org/), and [Jellyseerr](https://github.com/seerr-team/seerr). See [Credits & Legal Notice](docs/credits-and-legal.md) for full attribution and disclaimers.
-<!-- readme:custom-end -->
+## 🔗 Automatic FaserF Ecosystem Connectors
+
+| Connector | Protocol | Integration |
+| :--- | :--- | :--- |
+| **Jellyfin Suite** | `auto-discovery` | Media playback, sessions & IssueReporter hooks |
+
+## 🛠️ Troubleshooting
+
+- Check application / Home Assistant logs with `debug` logging enabled.
+- Verify `/api/health` returns `200 OK` (for services/add-ons with a web backend).
+- Open an issue at `https://github.com/FaserF/jellyfin-streamhub/issues` with redacted diagnostics.
+
+<!-- readme:auto-end -->
 
 <!-- readme:install-start -->
 ## 📦 Installation
