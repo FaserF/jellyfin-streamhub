@@ -9,6 +9,22 @@
     "imageUrl": "https://raw.githubusercontent.com/FaserF/jellyfin-streamhub/main/Jellyfin.Plugin.StreamHub/thumb.png",
     "versions": [
       {
+        "version": "1.4.7.0",
+        "changelog": "- meta: Declare Npgsql, FuzzySharp, and Polly in meta.json assemblies\n- library: Per-episode gap merge, loopback STRMs, Seerr rescue, and local dup quarantine\n- sync: Adopt FaserF.Jellyfin.Common, token-free STRMs, bounded parallelism & debounced refresh\n- readme: Adopt Wave 3 auto-generated README parity",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/FaserF/jellyfin-streamhub/releases/download/v1.4.7/animekai.zip",
+        "checksum": "aa528213ffacd7031a50b11df9dae53a",
+        "timestamp": "2026-12-23T04:41:08Z"
+      },
+      {
+        "version": "1.4.7.0",
+        "changelog": "- meta: Declare Npgsql, FuzzySharp, and Polly in meta.json assemblies\n- library: Per-episode gap merge, loopback STRMs, Seerr rescue, and local dup quarantine\n- sync: Adopt FaserF.Jellyfin.Common, token-free STRMs, bounded parallelism & debounced refresh\n- readme: Adopt Wave 3 auto-generated README parity",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/FaserF/jellyfin-streamhub/releases/download/v1.4.7/animekai.zip",
+        "checksum": "aa528213ffacd7031a50b11df9dae53a",
+        "timestamp": "2026-12-23T04:41:08Z"
+      },
+      {
         "version": "1.4.6.0",
         "changelog": "- dedup: Block Dexter local-video re-creation, collapse [Mediathek Stream] duplicates, and prune duplicate movie STRMs",
         "targetAbi": "10.10.0.0",
