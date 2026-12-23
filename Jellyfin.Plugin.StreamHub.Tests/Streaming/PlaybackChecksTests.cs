@@ -12,7 +12,7 @@ public class PlaybackChecksTests
     [InlineData("10.0.0.5", false)]
     [InlineData("192.168.1.10", false)]
     [InlineData("172.16.0.1", false)]
-    [InlineData("100.64.0.1", false)]
+    [InlineData("198.51.100.1", false)]
     [InlineData("169.254.169.254", false)]
     [InlineData("::1", false)]
     [InlineData("8.8.8.8", true)]
