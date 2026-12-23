@@ -118,8 +118,8 @@ public class SeerrAndAniSkipTests
         var urls = SeerrBridgeService.ResolveSeerrCandidateBaseUrls("http://jellyseerr:5055/");
         urls.Should().Equal("http://jellyseerr:5055", "http://127.0.0.1:5055");
 
-        var custom = SeerrBridgeService.ResolveSeerrCandidateBaseUrls("http://10.0.0.5:5055");
-        custom.Should().Equal("http://10.0.0.5:5055");
+        var custom = SeerrBridgeService.ResolveSeerrCandidateBaseUrls("https://seerr.example.com:5055");
+        custom.Should().Equal("https://seerr.example.com:5055");
     }
 
     [Fact]
