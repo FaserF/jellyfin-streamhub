@@ -61,6 +61,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     /// <inheritdoc />
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
+        serviceCollection.AddHttpContextAccessor();
         serviceCollection.AddHttpClient<IRezeroApiClient, RezeroApiClient>(client =>
         {
             var config = Plugin.Instance?.Configuration;

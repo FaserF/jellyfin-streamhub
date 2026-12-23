@@ -4,11 +4,13 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
+using Jellyfin.Plugin.StreamHub.Services;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Dto;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.StreamHub.Providers;
@@ -21,14 +23,19 @@ public class AnimeMediaSourceProvider : IMediaSourceProvider, IHasOrder
 {
     private readonly IEnumerable<IAnimeStreamProvider> _providers;
     private readonly ILogger<AnimeMediaSourceProvider> _logger;
+    private readonly IHttpContextAccessor? _httpContextAccessor;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AnimeMediaSourceProvider"/> class.
     /// </summary>
-    public AnimeMediaSourceProvider(IEnumerable<IAnimeStreamProvider> providers, ILogger<AnimeMediaSourceProvider> logger)
+    public AnimeMediaSourceProvider(
+        IEnumerable<IAnimeStreamProvider> providers,
+        ILogger<AnimeMediaSourceProvider> logger,
+        IHttpContextAccessor? httpContextAccessor = null)
     {
         _providers = providers;
         _logger = logger;
+        _httpContextAccessor = httpContextAccessor;
     }
 
     /// <inheritdoc />
@@ -57,15 +64,24 @@ public class AnimeMediaSourceProvider : IMediaSourceProvider, IHasOrder
         var tasks = enabled.Select(async provider =>
         {
             using var providerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            providerCts.CancelAfter(TimeSpan.FromMilliseconds(2500));
+            providerCts.CancelAfter(TimeSpan.FromMilliseconds(4000));
             try
             {
                 var sources = await provider.GetMediaSourcesAsync(item, providerCts.Token).ConfigureAwait(false);
-                return sources?.ToArray() ?? Array.Empty<MediaSourceInfo>();
+                var arr = sources?.ToArray() ?? Array.Empty<MediaSourceInfo>();
+                foreach (var src in arr)
+                {
+                    if (!string.IsNullOrWhiteSpace(src.Path))
+                    {
+                        src.Path = RequestOriginRewriter.RewriteSelfHostedUrl(src.Path, _httpContextAccessor, config.PublicServerUrl);
+                    }
+                }
+
+                return arr;
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                _logger.LogDebug("MediaSources lookup timed out (2.5s) for provider {Provider}", provider.ProviderId);
+                _logger.LogDebug("MediaSources lookup timed out (4s) for provider {Provider}", provider.ProviderId);
                 return Array.Empty<MediaSourceInfo>();
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

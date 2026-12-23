@@ -32,6 +32,7 @@ public partial class ConsumetStreamProvider : IAnimeStreamProvider
     private readonly YouTubeFanDubService? _youTubeFanDubService;
     private readonly ILibraryMonitor? _libraryMonitor;
     private readonly Services.Recommendations.RecommendationDismissalStore? _dismissalStore;
+    private readonly Microsoft.AspNetCore.Http.IHttpContextAccessor? _httpContextAccessor;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ConsumetStreamProvider"/> class.
@@ -42,7 +43,8 @@ public partial class ConsumetStreamProvider : IAnimeStreamProvider
         ILogger<ConsumetStreamProvider> logger,
         YouTubeFanDubService? youTubeFanDubService = null,
         ILibraryMonitor? libraryMonitor = null,
-        Services.Recommendations.RecommendationDismissalStore? dismissalStore = null)
+        Services.Recommendations.RecommendationDismissalStore? dismissalStore = null,
+        Microsoft.AspNetCore.Http.IHttpContextAccessor? httpContextAccessor = null)
     {
         _httpClient = httpClient;
         _libraryManager = libraryManager;
@@ -50,6 +52,7 @@ public partial class ConsumetStreamProvider : IAnimeStreamProvider
         _youTubeFanDubService = youTubeFanDubService;
         _libraryMonitor = libraryMonitor;
         _dismissalStore = dismissalStore;
+        _httpContextAccessor = httpContextAccessor;
     }
 
     /// <inheritdoc />

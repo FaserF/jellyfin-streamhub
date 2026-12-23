@@ -97,6 +97,9 @@ public partial class ConsumetStreamProvider
             return Array.Empty<MediaSourceInfo>();
         }
 
+        var cfgForOrigin = Plugin.Instance?.Configuration;
+        strmUrl = RequestOriginRewriter.RewriteSelfHostedUrl(strmUrl, _httpContextAccessor, cfgForOrigin?.PublicServerUrl);
+
         var isDonghua = IsChineseDonghua(item);
         var origLangCode = isDonghua ? "zho" : "jpn";
         var origLangTitle = isDonghua ? "Chinese (Original)" : "Japanese (Original)";
@@ -124,7 +127,15 @@ public partial class ConsumetStreamProvider
         };
 
         var cfg = Plugin.Instance?.Configuration;
-        var watch = await ConsumetMetadataEnricher.FetchWatchMetadataAsync(_httpClient, strmUrl, cfg?.ConsumetApiUrl, _logger, cancellationToken, timeoutSeconds: 2.5).ConfigureAwait(false);
+        ConsumetWatchResponse? watch = null;
+        try
+        {
+            watch = await ConsumetMetadataEnricher.FetchWatchMetadataAsync(_httpClient, strmUrl, cfg?.ConsumetApiUrl, _logger, cancellationToken, timeoutSeconds: 2.0).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogDebug("Consumet metadata enrich timed out for {Item}; continuing with fallback MediaSources.", item.Name);
+        }
         var hasDub = !string.IsNullOrWhiteSpace(watch?.DubUrl);
         var preferDub = !string.Equals(cfg?.ConsumetPreferredAudio, "sub", StringComparison.OrdinalIgnoreCase);
         var defaultSubs = cfg?.ConsumetEnableSubtitlesByDefault == true;
