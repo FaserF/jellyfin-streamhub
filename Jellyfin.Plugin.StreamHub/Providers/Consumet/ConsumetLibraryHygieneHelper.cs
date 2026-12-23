@@ -232,6 +232,9 @@ internal static partial class ConsumetLibraryHygieneHelper
                         {
                             collapsed += CollapseDuplicateStrmsInDir(seasonDir, isSeasonDir: true);
                         }
+                        var showName = Path.GetFileName(showDir);
+                        foreach (var spDir in Directory.EnumerateDirectories(showDir).Where(d => Path.GetFileName(d).Equals("Season 00", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(d).Equals("Specials", StringComparison.OrdinalIgnoreCase)))
+                            collapsed += CollapseDuplicateSpecialStrms(spDir, showName, logger);
                     }
                 }
                 catch (IOException)

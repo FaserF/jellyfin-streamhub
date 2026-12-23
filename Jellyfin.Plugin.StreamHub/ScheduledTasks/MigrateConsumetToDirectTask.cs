@@ -106,6 +106,11 @@ public sealed class MigrateConsumetToDirectTask : IScheduledTask
         var brokenNfosRemoved = config.HygieneDryRun
             ? 0
             : Providers.Consumet.ConsumetLibraryHygieneHelper.RepairOrRemoveBrokenEpisodeNfos(tvRoots, _logger);
+        if (!config.HygieneDryRun)
+        {
+            brokenNfosRemoved += Providers.Consumet.ConsumetLibraryHygieneHelper.RepairStubEpisodeNfos(tvRoots, _logger);
+            Providers.Consumet.ConsumetLibraryHygieneHelper.RemoveOrphanEpisodeSidecars(tvRoots, _logger);
+        }
         progress.Report(55);
 
         var report = await _migrationService.MigrateConsumetToDirectAsync(config, dryRun: config.HygieneDryRun, cancellationToken).ConfigureAwait(false);
