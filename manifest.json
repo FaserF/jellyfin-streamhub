@@ -9,6 +9,22 @@
     "imageUrl": "https://raw.githubusercontent.com/FaserF/jellyfin-streamhub/main/Jellyfin.Plugin.StreamHub/thumb.png",
     "versions": [
       {
+        "version": "1.4.8.0",
+        "changelog": "- update: Bump FaserF.Jellyfin.Common to 8.4.0 and add UpdateStatus endpoint\n- hygiene: Strip show prefix before SxxEyy in specials dedup and skip orphan NFO repair\n- hygiene: Add missing Services using and orphan movie trailer sidecar cleanup\n- hygiene: Dedup Season 00 specials by id/title/local mkv, repair stub NFOs, prune orphans\n- privacy: Remove hardcoded Tailscale IP from public repo (e317707, ce27fd1, beb4bb7, +1 more)\n- meta: Remove host-stripped EF Core DLLs from meta.json assemblies\n- build: Strip host EF Core DLLs on Build as well as Publish",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/FaserF/jellyfin-streamhub/releases/download/v1.4.8/animekai.zip",
+        "checksum": "bd5ab956b2421aef5805762048818f82",
+        "timestamp": "2026-12-23T14:28:17Z"
+      },
+      {
+        "version": "1.4.8.0",
+        "changelog": "- update: Bump FaserF.Jellyfin.Common to 8.4.0 and add UpdateStatus endpoint\n- hygiene: Strip show prefix before SxxEyy in specials dedup and skip orphan NFO repair\n- hygiene: Add missing Services using and orphan movie trailer sidecar cleanup\n- hygiene: Dedup Season 00 specials by id/title/local mkv, repair stub NFOs, prune orphans\n- privacy: Remove hardcoded Tailscale IP from public repo (e317707, ce27fd1, beb4bb7, +1 more)\n- meta: Remove host-stripped EF Core DLLs from meta.json assemblies\n- build: Strip host EF Core DLLs on Build as well as Publish",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/FaserF/jellyfin-streamhub/releases/download/v1.4.8/animekai.zip",
+        "checksum": "bd5ab956b2421aef5805762048818f82",
+        "timestamp": "2026-12-23T14:28:17Z"
+      },
+      {
         "version": "1.4.7.0",
         "changelog": "- meta: Declare Npgsql, FuzzySharp, and Polly in meta.json assemblies\n- library: Per-episode gap merge, loopback STRMs, Seerr rescue, and local dup quarantine\n- sync: Adopt FaserF.Jellyfin.Common, token-free STRMs, bounded parallelism & debounced refresh\n- readme: Adopt Wave 3 auto-generated README parity",
         "targetAbi": "10.10.0.0",
