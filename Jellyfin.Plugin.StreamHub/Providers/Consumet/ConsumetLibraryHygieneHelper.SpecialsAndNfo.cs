@@ -1,3 +1,4 @@
+using Jellyfin.Plugin.StreamHub.Services;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
