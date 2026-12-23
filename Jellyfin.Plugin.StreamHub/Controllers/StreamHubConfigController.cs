@@ -207,6 +207,25 @@ public class StreamHubConfigController : ControllerBase
         return Ok(new { Sent = sent, Movies = movies, Series = series, Message = msg });
     }
 
+    private static FaserF.Jellyfin.Common.Updates.GitHubReleaseChecker? _updateChecker;
+
+    /// <summary>
+    /// Checks GitHub Releases for a newer StreamHub version (notify-only, cached).
+    /// </summary>
+    [HttpGet("UpdateStatus")]
+    public async Task<ActionResult> GetUpdateStatus(
+        [FromQuery] string channel = "stable",
+        [FromQuery] bool force = false,
+        CancellationToken cancellationToken = default)
+    {
+        var plugin = Plugin.Instance;
+        var version = plugin?.Version.ToString() ?? typeof(StreamHubConfigController).Assembly.GetName().Version?.ToString() ?? "0.0.0";
+        var cachePath = plugin is not null ? System.IO.Path.Combine(plugin.DataFolderPath, "update-cache.json") : null;
+        var checker = _updateChecker ??= new FaserF.Jellyfin.Common.Updates.GitHubReleaseChecker(cachePath: cachePath);
+        var result = await checker.CheckAsync("FaserF/jellyfin-streamhub", version, channel, force, ct: cancellationToken).ConfigureAwait(false);
+        return Ok(result);
+    }
+
     private static DateTime? ParseSinceDate(string? sinceDate)
     {
         if (string.IsNullOrWhiteSpace(sinceDate))

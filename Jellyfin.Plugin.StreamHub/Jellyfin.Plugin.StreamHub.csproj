@@ -50,7 +50,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="FaserF.Jellyfin.Common" Version="8.2.0" />
+    <PackageReference Include="FaserF.Jellyfin.Common" Version="8.4.0" />
     <PackageReference Include="FuzzySharp" Version="2.0.2" />
     <PackageReference Include="Polly" Version="8.9.1" />
     <!-- Pin EF Core & Npgsql to Jellyfin host ABI (10.0.14); newer EF Core bumps break Jellyfin PluginLoadContext -->
