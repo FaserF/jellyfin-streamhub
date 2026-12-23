@@ -86,8 +86,11 @@
   </ItemGroup>
 
   <!-- Strip host-provided EF Core assemblies so PluginLoadContext reuses Jellyfin's single EF Core 10.0.14 ALC -->
-  <Target Name="RemoveHostEfCoreAssemblies" AfterTargets="Publish">
+  <Target Name="RemoveHostEfCoreAssemblies" AfterTargets="Build;Publish">
     <ItemGroup>
+      <_HostEfCoreFiles Include="$(OutDir)Microsoft.EntityFrameworkCore.dll" />
+      <_HostEfCoreFiles Include="$(OutDir)Microsoft.EntityFrameworkCore.Abstractions.dll" />
+      <_HostEfCoreFiles Include="$(OutDir)Microsoft.EntityFrameworkCore.Relational.dll" />
       <_HostEfCoreFiles Include="$(PublishDir)Microsoft.EntityFrameworkCore.dll" />
       <_HostEfCoreFiles Include="$(PublishDir)Microsoft.EntityFrameworkCore.Abstractions.dll" />
       <_HostEfCoreFiles Include="$(PublishDir)Microsoft.EntityFrameworkCore.Relational.dll" />
