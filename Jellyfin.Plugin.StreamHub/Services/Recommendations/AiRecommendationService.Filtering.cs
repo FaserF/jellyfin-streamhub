@@ -244,6 +244,8 @@ public partial class AiRecommendationService
     {
         var localLibIds = request.LocalLibraryIds ?? request.LibraryIds;
         var localLibNames = request.LocalLibraryNames ?? request.LibraryNames;
+        var excludeInProgress = request.ExcludeInProgress ?? config.RecommendationExcludeInProgress;
+        var enableEarlyDropPenalty = request.EnableEarlyDropPenalty ?? config.RecommendationEnableEarlyDropPenalty;
         var candidates = _tasteService.GetUnwatchedLocalCandidates(
             request.UserId,
             localLibIds,
@@ -251,7 +253,9 @@ public partial class AiRecommendationService
             mediaType,
             config,
             profile.StartedSeriesIds,
-            profile.SeriesEpisodeCounts);
+            profile.SeriesEpisodeCounts,
+            request.ExcludedTags,
+            excludeInProgress);
 
         var excludedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var d in dismissed)
@@ -270,7 +274,7 @@ public partial class AiRecommendationService
             .Where(c => minRating <= 0 || !c.CommunityRating.HasValue || c.CommunityRating.Value >= minRating)
             .Where(c => minYear <= 0 || !c.Year.HasValue || c.Year.Value >= minYear)
             .Where(c => maxYear <= 0 || !c.Year.HasValue || c.Year.Value <= maxYear)
-            .Select(c => (Candidate: c, Score: ScoreLocalCandidate(c, profile, request.MinEpisodes)))
+            .Select(c => (Candidate: c, Score: ScoreLocalCandidate(c, profile, request.MinEpisodes, enableEarlyDropPenalty)))
             .Where(x => PassesFilters(MapLocalCandidate(x.Candidate, string.Empty, "local"), request, config))
             .OrderByDescending(x => x.Score)
             .ToList();
@@ -328,7 +332,7 @@ public partial class AiRecommendationService
                     }
                 }
 
-                selected = SelectWithQuotas(selected, request, targetMovies, targetSeries, count);
+                selected = SelectWithQuotas(selected, request, targetMovies, targetSeries, count, profile, config);
                 if (selected.Count > 0)
                 {
                     modelUsed = $"local-taste-ai ({(string.IsNullOrWhiteSpace(config.OmniRouteModel) ? "chat-cascade" : config.OmniRouteModel)})";
@@ -352,7 +356,7 @@ public partial class AiRecommendationService
                     $"Unwatched in {x.Candidate.LibraryName} (★ {x.Candidate.CommunityRating?.ToString("0.0") ?? "N/A"}, taste score {x.Score:0.0})",
                     "local"))
                 .ToList();
-            selected.AddRange(SelectWithQuotas(fallbackItems, request, remMovies, remSeries, count - selected.Count));
+            selected.AddRange(SelectWithQuotas(fallbackItems, request, remMovies, remSeries, count - selected.Count, profile, config));
         }
 
         return new RecommendationResponse

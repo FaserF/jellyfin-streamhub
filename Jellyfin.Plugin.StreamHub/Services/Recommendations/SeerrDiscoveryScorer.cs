@@ -52,7 +52,8 @@ public sealed class SeerrDiscoveryScorer
         bool includeSeries,
         PluginConfiguration config,
         CancellationToken cancellationToken,
-        string? moodPrompt = null)
+        string? moodPrompt = null,
+        bool enableEarlyDropPenalty = true)
     {
         var byKey = new Dictionary<string, ScoredDiscoveryCandidate>(StringComparer.OrdinalIgnoreCase);
         var animeOnly = mediaScope is "anime_series" or "anime_movies" or "anime_mix";
@@ -94,13 +95,14 @@ public sealed class SeerrDiscoveryScorer
                 var animeBonus = (isAnime && profile.AnimeAffinityRatio >= 0.35) ? 6.0 : 0.0;
                 // Penalize completely unseeded generic discover items with zero genre overlap.
                 var zeroMatchPenalty = string.IsNullOrWhiteSpace(seedTitle) && !isAnime && profile.GenreWeights.Count >= 3 && genreAffinity < 0.05 ? -20.0 : 0.0;
+                var dropPenalty = AiRecommendationService.ComputeEarlyDropPenalty(item.Title, genres, profile, enableEarlyDropPenalty);
 
                 entry = new ScoredDiscoveryCandidate
                 {
                     Item = item,
                     GenreAffinity = genreAffinity,
                     IsAnime = isAnime,
-                    Score = (bayesian * 5.0) + voteLog + affinityBonus + animeBonus + baseBonus + unverifiedPenalty + zeroMatchPenalty,
+                    Score = (bayesian * 5.0) + voteLog + affinityBonus + animeBonus + baseBonus + unverifiedPenalty + zeroMatchPenalty + dropPenalty,
                     FromSeedRecommendation = isRec
                 };
                 byKey[key] = entry;
@@ -293,18 +295,20 @@ public sealed class SeerrDiscoveryScorer
         PluginConfiguration config,
         int targetMovies,
         int targetSeries,
-        int totalCount)
+        int totalCount,
+        UserTasteProfile? profile = null)
     {
         var items = new List<RecommendationItem>();
         var moviesAdded = 0;
         var seriesAdded = 0;
         var hasExplicitQuotas = request.MovieCount.HasValue || request.SeriesCount.HasValue;
+        var useRatioBuckets = !hasExplicitQuotas && profile != null;
         var minRating = request.MinRating ?? config.RecommendationMinRating;
         var minVotes = request.MinVoteCount ?? config.RecommendationMinVoteCount;
 
         foreach (var scored in candidates.OrderByDescending(c => c.Score))
         {
-            if (items.Count >= totalCount)
+            if (!useRatioBuckets && items.Count >= totalCount)
             {
                 break;
             }
@@ -313,7 +317,7 @@ public sealed class SeerrDiscoveryScorer
             if (string.IsNullOrWhiteSpace(c.Title) ||
                 TasteProfileHelpers.IsJunkTitle(c.Title) ||
                 AiRecommendationService.IsTitleExcluded(c.Title, excludedSet) ||
-                (alreadySelected != null && alreadySelected.Contains(c.Title.Trim())))
+                (alreadySelected != null && alreadySelected.Contains(AiRecommendationService.NormalizeTitleKey(c.Title))))
             {
                 continue;
             }
@@ -344,8 +348,9 @@ public sealed class SeerrDiscoveryScorer
                     continue;
                 }
             }
-            else if (string.Equals(request.MediaType, "mix_all", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(request.MediaType, "anime_mix", StringComparison.OrdinalIgnoreCase))
+            else if (!useRatioBuckets &&
+                     (string.Equals(request.MediaType, "mix_all", StringComparison.OrdinalIgnoreCase) ||
+                      string.Equals(request.MediaType, "anime_mix", StringComparison.OrdinalIgnoreCase)))
             {
                 var half = Math.Max(1, totalCount / 2);
                 if (itemType == "movie" && moviesAdded >= half && seriesAdded < totalCount - half)
@@ -406,6 +411,8 @@ public sealed class SeerrDiscoveryScorer
             }
         }
 
-        return items;
+        return useRatioBuckets
+            ? AiRecommendationService.SelectWithRatios(items, request, profile!, config, totalCount)
+            : items;
     }
 }

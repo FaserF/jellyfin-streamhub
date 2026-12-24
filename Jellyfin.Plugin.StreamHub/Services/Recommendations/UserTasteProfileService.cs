@@ -30,6 +30,8 @@ public partial class UserTasteProfileService
 
     private sealed record EpisodeRollup(int PlayedCount, int TotalCount, DateTime? LastPlayed, bool HasPartial);
 
+    private sealed record DroppedEntry(string Label, string RawTitle, IReadOnlyList<string> Genres);
+
     private readonly IUserManager _userManager;
     private readonly ILibraryManager _libraryManager;
     private readonly IUserDataManager _userDataManager;
@@ -77,7 +79,8 @@ public partial class UserTasteProfileService
         Guid userId,
         IReadOnlyCollection<Guid>? requestedLibraryIds,
         PluginConfiguration config,
-        IReadOnlyCollection<string>? requestedLibraryNames = null)
+        IReadOnlyCollection<string>? requestedLibraryNames = null,
+        string? requestExcludedTags = null)
     {
         var user = _userManager.GetUserById(userId)
             ?? throw new KeyNotFoundException($"Jellyfin user {userId} not found.");
@@ -114,13 +117,13 @@ public partial class UserTasteProfileService
 
         var hits = new List<EngagedEntry>();
         var inProgress = new List<(DateTime? LastPlayed, string Label)>();
-        var drops = new List<string>();
+        var drops = new List<DroppedEntry>();
         var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var priorityOwned = new List<(double Priority, string Title)>();
         var seenItemIds = new HashSet<Guid>();
         var nowUtc = DateTime.UtcNow;
 
-        var miscTag = config.MiscItemTag ?? "hidden-user";
+        var excludedTags = BuildExcludedTagSet(config, requestExcludedTags);
         var miscPath = config.MiscStoragePath ?? "/data/z-misc";
 
         foreach (var lib in allScanLibraries)
@@ -138,7 +141,7 @@ public partial class UserTasteProfileService
                 if (!seenItemIds.Add(item.Id) ||
                     string.IsNullOrWhiteSpace(item.Name) ||
                     (!string.IsNullOrWhiteSpace(item.Path) && item.Path.Contains(miscPath, StringComparison.OrdinalIgnoreCase)) ||
-                    (item.Tags ?? Array.Empty<string>()).Any(t => string.Equals(t, miscTag, StringComparison.OrdinalIgnoreCase)))
+                    HasExcludedTag(item.Tags, excludedTags))
                 {
                     continue;
                 }
@@ -177,7 +180,7 @@ public partial class UserTasteProfileService
         PopulateAggregates(profile, hits, inProgress, drops, owned, priorityOwned);
 
         _logger.LogInformation(
-            "Built taste profile for {User}: {Libs} libs, {Hits} hits ({RealSeeds} seeds), {InProg} in-progress, {Drops} drops, {Owned} owned, animeRatio={AnimeRatio:0.00}",
+            "Built taste profile for {User}: {Libs} libs, {Hits} hits ({RealSeeds} seeds), {InProg} in-progress, {Drops} drops, {Owned} owned, animeRatio={AnimeRatio:0.00}, seriesRatio={SeriesRatio:0.00}",
             profile.Username,
             profile.AnalyzedLibraries.Count,
             profile.CompletedHits.Count,
@@ -185,7 +188,8 @@ public partial class UserTasteProfileService
             profile.InProgressTitles.Count,
             profile.DroppedEarly.Count,
             profile.AllOwnedTitles.Count,
-            profile.AnimeAffinityRatio);
+            profile.AnimeAffinityRatio,
+            profile.SeriesAffinityRatio);
 
         return profile;
     }
@@ -240,7 +244,9 @@ public partial class UserTasteProfileService
         string mediaType,
         PluginConfiguration config,
         HashSet<Guid>? startedSeriesIds = null,
-        IReadOnlyDictionary<Guid, int>? seriesEpisodeCounts = null)
+        IReadOnlyDictionary<Guid, int>? seriesEpisodeCounts = null,
+        string? requestExcludedTags = null,
+        bool excludeInProgress = true)
     {
         var user = _userManager.GetUserById(userId)
             ?? throw new KeyNotFoundException($"Jellyfin user {userId} not found.");
@@ -272,7 +278,7 @@ public partial class UserTasteProfileService
             itemTypes.Add(BaseItemKind.Movie);
         }
 
-        var miscTag = config.MiscItemTag ?? "hidden-user";
+        var excludedTags = BuildExcludedTagSet(config, requestExcludedTags);
         var miscPath = config.MiscStoragePath ?? "/data/z-misc";
         var candidates = new List<LocalMediaCandidate>();
         var seenIds = new HashSet<Guid>();
@@ -294,20 +300,28 @@ public partial class UserTasteProfileService
                     string.IsNullOrWhiteSpace(item.Name) ||
                     TasteProfileHelpers.IsJunkTitle(item.Name) ||
                     (!string.IsNullOrWhiteSpace(item.Path) && item.Path.Contains(miscPath, StringComparison.OrdinalIgnoreCase)) ||
-                    (item.Tags ?? Array.Empty<string>()).Any(t => string.Equals(t, miscTag, StringComparison.OrdinalIgnoreCase)))
-                {
-                    continue;
-                }
-
-                if (startedSeriesIds != null && startedSeriesIds.Contains(item.Id))
+                    HasExcludedTag(item.Tags, excludedTags))
                 {
                     continue;
                 }
 
                 var userData = _userDataManager.GetUserData(user, item);
-                if (userData != null && (userData.Played || userData.PlayCount > 0 || userData.PlaybackPositionTicks > 0))
+                if (userData != null && (userData.Played || userData.PlayCount > 0))
                 {
                     continue;
+                }
+
+                if (excludeInProgress)
+                {
+                    if (startedSeriesIds != null && startedSeriesIds.Contains(item.Id))
+                    {
+                        continue;
+                    }
+
+                    if (userData != null && userData.PlaybackPositionTicks > 0)
+                    {
+                        continue;
+                    }
                 }
 
                 var cleanName = TasteProfileHelpers.CleanDisplayTitle(item.Name);

@@ -121,6 +121,11 @@ public class RecommendationsController : ControllerBase
         [FromQuery] string? libraryNames = null,
         [FromQuery] string? localLibraryIds = null,
         [FromQuery] string? localLibraryNames = null,
+        [FromQuery] int? seriesRatioPct = null,
+        [FromQuery] int? animeRatioPct = null,
+        [FromQuery] string? excludedTags = null,
+        [FromQuery] bool? excludeInProgress = null,
+        [FromQuery] bool? enableEarlyDropPenalty = null,
         [FromQuery] bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
@@ -144,6 +149,11 @@ public class RecommendationsController : ControllerBase
             MinEpisodes = minEpisodes,
             AudioPreference = audioPreference ?? string.Empty,
             MoodPrompt = moodPrompt,
+            SeriesRatioPct = seriesRatioPct,
+            AnimeRatioPct = animeRatioPct,
+            ExcludedTags = excludedTags,
+            ExcludeInProgress = excludeInProgress,
+            EnableEarlyDropPenalty = enableEarlyDropPenalty,
             DryRun = dryRun
         };
 

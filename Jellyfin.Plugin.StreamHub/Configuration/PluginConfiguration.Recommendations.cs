@@ -155,4 +155,29 @@ public partial class PluginConfiguration
     /// Gets or sets comma-separated library name substrings to exclude from local-only recommendations.
     /// </summary>
     public string RecommendationLocalExcludedLibraries { get; set; } = "Emby,YouTube,Mediathek,TV-Mediathek,Live TV,Bücher,Sammlungen";
+
+    /// <summary>
+    /// Gets or sets the target percentage of series vs. movies (-1 = Auto from watch history, 0-100 = explicit % series).
+    /// </summary>
+    public int RecommendationSeriesRatioPct { get; set; } = -1;
+
+    /// <summary>
+    /// Gets or sets the target percentage of anime vs. live-action (-1 = Auto from watch history, 0-100 = explicit % anime).
+    /// </summary>
+    public int RecommendationAnimeRatioPct { get; set; } = -1;
+
+    /// <summary>
+    /// Gets or sets comma-separated item tags (case-insensitive) excluded from taste analysis and recommendations.
+    /// </summary>
+    public string RecommendationExcludedTags { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether currently in-progress titles are excluded from recommendations.
+    /// </summary>
+    public bool RecommendationExcludeInProgress { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether early-dropped titles apply negative genre and franchise penalties.
+    /// </summary>
+    public bool RecommendationEnableEarlyDropPenalty { get; set; } = true;
 }

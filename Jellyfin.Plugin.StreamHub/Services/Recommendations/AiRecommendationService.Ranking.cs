@@ -19,13 +19,15 @@ public partial class AiRecommendationService
             InProgressCount = profile.InProgressTitles.Count,
             DropsAnalyzed = profile.DroppedEarly.Count,
             AnimeAffinityRatio = profile.AnimeAffinityRatio,
+            SeriesAffinityRatio = profile.SeriesAffinityRatio,
             TopGenres = profile.GenreWeights.OrderByDescending(kv => kv.Value).Take(8).Select(kv => kv.Key).ToList()
         };
 
     private static HashSet<string> BuildExclusionSet(
         UserTasteProfile profile,
         IReadOnlyList<DismissedTitleEntry> dismissed,
-        PluginConfiguration config)
+        PluginConfiguration config,
+        bool excludeInProgress = true)
     {
         var excludedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -33,9 +35,13 @@ public partial class AiRecommendationService
             "pokémon"
         };
 
-        foreach (var raw in profile.AllOwnedTitles
-                     .Concat(profile.InProgressTitles.Select(StripBracketSuffix))
-                     .Concat(dismissed.Select(d => d.Title)))
+        var titleSources = profile.AllOwnedTitles.Concat(dismissed.Select(d => d.Title));
+        if (excludeInProgress)
+        {
+            titleSources = titleSources.Concat(profile.InProgressTitles.Select(StripBracketSuffix));
+        }
+
+        foreach (var raw in titleSources)
         {
             AddExclusionKeys(excludedSet, raw);
         }
@@ -95,7 +101,11 @@ public partial class AiRecommendationService
     /// <summary>
     /// Computes a composite taste score for an unwatched local item so empty-metadata 10.0 flukes cannot outrank acclaimed genre matches.
     /// </summary>
-    public static double ScoreLocalCandidate(LocalMediaCandidate candidate, UserTasteProfile profile, int minEpisodes)
+    public static double ScoreLocalCandidate(
+        LocalMediaCandidate candidate,
+        UserTasteProfile profile,
+        int minEpisodes,
+        bool enableEarlyDropPenalty = true)
     {
         // Shrink unverified local ratings toward 6.9 so 10.0 flukes with no metadata lose to proven 8.5 matches.
         var hasMetadata = candidate.Genres.Count > 0 && !string.IsNullOrWhiteSpace(candidate.Overview);
@@ -114,7 +124,8 @@ public partial class AiRecommendationService
             : 0.0;
 
         var recencyBonus = candidate.Year.HasValue && candidate.Year.Value >= 2018 ? 2.5 : (candidate.Year.HasValue && candidate.Year.Value >= 2010 ? 1.0 : 0.0);
-        return (bayesian * 5.0) + (genreAffinity * 26.0) + completenessBonus + animeBonus + episodeBonus + recencyBonus;
+        var dropPenalty = ComputeEarlyDropPenalty(candidate.Title, candidate.Genres, profile, enableEarlyDropPenalty);
+        return (bayesian * 5.0) + (genreAffinity * 26.0) + completenessBonus + animeBonus + episodeBonus + recencyBonus + dropPenalty;
     }
 
     private static List<LocalMediaCandidate> BuildBalancedLocalPool(
@@ -158,11 +169,15 @@ public partial class AiRecommendationService
         RecommendationRequest request,
         int targetMovies,
         int targetSeries,
-        int totalCount)
+        int totalCount,
+        UserTasteProfile? profile = null,
+        PluginConfiguration? config = null)
     {
         if (!request.MovieCount.HasValue && !request.SeriesCount.HasValue)
         {
-            return candidates.Take(totalCount).ToList();
+            return profile != null && config != null
+                ? SelectWithRatios(candidates, request, profile, config, totalCount)
+                : candidates.Take(totalCount).ToList();
         }
 
         var selected = new List<RecommendationItem>();
@@ -242,7 +257,7 @@ public partial class AiRecommendationService
         }
     }
 
-    private static string StripFranchiseSuffix(string title)
+    internal static string StripFranchiseSuffix(string title)
     {
         var cleaned = Regex.Replace(StripBracketSuffix(title), @"\s*\(\d{4}\)\s*$", string.Empty).Trim();
         var colonIdx = cleaned.IndexOf(':');

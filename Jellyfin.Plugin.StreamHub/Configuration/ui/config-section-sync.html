@@ -294,6 +294,32 @@
                             <label class="inputLabel inputLabelUnfocused" for="txtRecExcludedLanguages">Excluded Original Languages (ISO-639-1, comma-separated)</label>
                             <input id="txtRecExcludedLanguages" type="text" is="emby-input" placeholder="hi,ta,te" />
                         </div>
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;">
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtRecSeriesRatioPct">Series Ratio % (-1 = Auto, 0-100)</label>
+                                <input id="txtRecSeriesRatioPct" type="number" is="emby-input" min="-1" max="100" value="-1" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtRecAnimeRatioPct">Anime Ratio % (-1 = Auto, 0-100)</label>
+                                <input id="txtRecAnimeRatioPct" type="number" is="emby-input" min="-1" max="100" value="-1" />
+                            </div>
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtRecExcludedTags">Excluded Item Tags (comma-separated, case-insensitive)</label>
+                            <input id="txtRecExcludedTags" type="text" is="emby-input" placeholder="e.g. kids,archive" />
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="chkRecExcludeInProgress" type="checkbox" is="emby-checkbox" />
+                                <span>Exclude In-Progress Titles from Recommendations</span>
+                            </label>
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="chkRecEnableEarlyDropPenalty" type="checkbox" is="emby-checkbox" />
+                                <span>Apply Early-Drop Genre &amp; Franchise Penalties</span>
+                            </label>
+                        </div>
                         <div class="checkboxContainer checkboxContainer-withDescription" style="margin-top: 12px;">
                             <label class="emby-checkbox-label">
                                 <input id="chkEnableAutoRecommendProvisioning" type="checkbox" is="emby-checkbox" />

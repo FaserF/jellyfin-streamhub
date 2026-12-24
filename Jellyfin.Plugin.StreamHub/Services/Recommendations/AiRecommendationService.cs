@@ -71,8 +71,10 @@ public partial class AiRecommendationService
 
         var source = (request.Source ?? string.Empty).Trim().ToLowerInvariant();
         var isLocalOnly = request.LocalOnly ?? (source == "local" || (string.IsNullOrEmpty(source) && config.RecommendationDefaultLocalOnly));
-        var profile = _tasteService.BuildProfile(request.UserId, request.LibraryIds, config, request.LibraryNames);
+        var profile = _tasteService.BuildProfile(request.UserId, request.LibraryIds, config, request.LibraryNames, request.ExcludedTags);
         var dismissed = _dismissalStore.GetDismissed(request.UserId);
+        var excludeInProgress = request.ExcludeInProgress ?? config.RecommendationExcludeInProgress;
+        var enableEarlyDropPenalty = request.EnableEarlyDropPenalty ?? config.RecommendationEnableEarlyDropPenalty;
 
         if (isLocalOnly)
         {
@@ -95,13 +97,13 @@ public partial class AiRecommendationService
             _ => config.EnableAiRecommendations
         };
         var allowDiscoveryFallback = source != "ai";
-        var excludedSet = BuildExclusionSet(profile, dismissed, config);
+        var excludedSet = BuildExclusionSet(profile, dismissed, config, excludeInProgress);
 
         var includeMovies = mediaType is "mix_all" or "movies" or "anime_movies" or "anime_mix" || targetMovies > 0;
         var includeSeries = mediaType is "mix_all" or "series" or "anime_series" or "anime_mix" or "mix" || targetSeries > 0;
 
         var scoredCandidates = !useAi || config.RecommendationIncludeTrendingContext || config.RecommendationIncludeTmdbSimilar
-            ? await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt).ConfigureAwait(false)
+            ? await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt, enableEarlyDropPenalty).ConfigureAwait(false)
             : new List<ScoredDiscoveryCandidate>();
 
         List<RecommendationItem> items;
@@ -139,7 +141,8 @@ public partial class AiRecommendationService
                         config,
                         remMovies,
                         remSeries,
-                        count - items.Count);
+                        count - items.Count,
+                        profile);
                     items.AddRange(fallback);
                 }
             }
@@ -148,16 +151,16 @@ public partial class AiRecommendationService
                 _logger.LogWarning(ex, "OmniRoute AI recommendation failed; falling back to taste-scored TMDb/Seerr discovery.");
                 if (scoredCandidates.Count == 0)
                 {
-                    scoredCandidates = await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt).ConfigureAwait(false);
+                    scoredCandidates = await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt, enableEarlyDropPenalty).ConfigureAwait(false);
                 }
 
-                items = SeerrDiscoveryScorer.SelectFallbackItems(scoredCandidates, excludedSet, null, request, config, targetMovies, targetSeries, count);
+                items = SeerrDiscoveryScorer.SelectFallbackItems(scoredCandidates, excludedSet, null, request, config, targetMovies, targetSeries, count, profile);
                 modelUsed = "tmdb-seerr-fallback";
             }
         }
         else
         {
-            items = SeerrDiscoveryScorer.SelectFallbackItems(scoredCandidates, excludedSet, null, request, config, targetMovies, targetSeries, count);
+            items = SeerrDiscoveryScorer.SelectFallbackItems(scoredCandidates, excludedSet, null, request, config, targetMovies, targetSeries, count, profile);
             modelUsed = source == "seerr" ? "tmdb-seerr" : "tmdb-seerr-only (AI disabled)";
         }
 
@@ -307,7 +310,7 @@ public partial class AiRecommendationService
                 }
             }
 
-            var roundPicked = SelectWithQuotas(passing, request, remMovies, remSeries, needed);
+            var roundPicked = SelectWithQuotas(passing, request, remMovies, remSeries, needed, profile, config);
             foreach (var pick in roundPicked)
             {
                 if (acceptedKeys.Add(NormalizeTitleKey(pick.Title)))

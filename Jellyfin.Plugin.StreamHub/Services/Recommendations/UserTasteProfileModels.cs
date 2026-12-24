@@ -44,6 +44,15 @@ public sealed class UserTasteProfile
     /// <summary>Gets or sets the fraction (0.0-1.0) of engaged titles classified as anime.</summary>
     public double AnimeAffinityRatio { get; set; } = 0.5;
 
+    /// <summary>Gets or sets the fraction (0.0-1.0) of engaged titles classified as series (vs. movies).</summary>
+    public double SeriesAffinityRatio { get; set; } = 0.5;
+
+    /// <summary>Gets or sets negative genre penalty weights derived from early-dropped titles.</summary>
+    public Dictionary<string, double> EarlyDropGenrePenalties { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets or sets normalized franchise keys for titles dropped early.</summary>
+    public HashSet<string> DroppedFranchiseKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Gets or sets the median release year of engaged titles.</summary>
     public int? MedianPreferredYear { get; set; }
 

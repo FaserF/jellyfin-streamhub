@@ -9,6 +9,52 @@ namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 
 public partial class UserTasteProfileService
 {
+    /// <summary>
+    /// Builds a case-insensitive tag exclusion set combining MiscItemTag, global RecommendationExcludedTags, and optional request overrides.
+    /// </summary>
+    public static HashSet<string> BuildExcludedTagSet(PluginConfiguration config, string? requestExcludedTags = null)
+    {
+        var tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var miscTag = config.MiscItemTag ?? "hidden-user";
+        if (!string.IsNullOrWhiteSpace(miscTag))
+        {
+            tags.Add(miscTag.Trim());
+        }
+
+        foreach (var t in SplitCsv(config.RecommendationExcludedTags))
+        {
+            tags.Add(t);
+        }
+
+        foreach (var t in SplitCsv(requestExcludedTags))
+        {
+            tags.Add(t);
+        }
+
+        return tags;
+    }
+
+    /// <summary>
+    /// Returns true if any tag on the item matches the excluded tag set (case-insensitive).
+    /// </summary>
+    public static bool HasExcludedTag(IReadOnlyCollection<string>? itemTags, IReadOnlySet<string> excludedTags)
+    {
+        if (itemTags == null || itemTags.Count == 0 || excludedTags.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var tag in itemTags)
+        {
+            if (!string.IsNullOrWhiteSpace(tag) && excludedTags.Contains(tag.Trim()))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static void ClassifyMovie(
         UserItemData? userData,
         bool isPrimaryLib,
@@ -21,7 +67,7 @@ public partial class UserTasteProfileService
         int? year,
         IReadOnlyList<string> genres,
         List<EngagedEntry> hits,
-        List<string> drops)
+        List<DroppedEntry> drops)
     {
         if (userData == null)
         {
@@ -46,7 +92,7 @@ public partial class UserTasteProfileService
         }
         else if (userData.PlaybackPositionTicks > 0)
         {
-            drops.Add(label);
+            drops.Add(new DroppedEntry(label, cleanName, genres));
         }
     }
 
@@ -66,7 +112,7 @@ public partial class UserTasteProfileService
         HashSet<Guid> startedSeriesIds,
         List<EngagedEntry> hits,
         List<(DateTime? LastPlayed, string Label)> inProgress,
-        List<string> drops)
+        List<DroppedEntry> drops)
     {
         var playedEp = rollup?.PlayedCount ?? 0;
         var totalEp = rollup?.TotalCount ?? 0;
@@ -103,7 +149,7 @@ public partial class UserTasteProfileService
         else if ((playedEp is 1 or 2 && totalEp >= 6 && !isRecent) ||
                  (playedEp == 0 && (rollup?.HasPartial == true || userData?.PlaybackPositionTicks > 0) && !isRecent))
         {
-            drops.Add(totalEp > 0 ? $"{label} [{playedEp}/{totalEp} Ep.]" : label);
+            drops.Add(new DroppedEntry(totalEp > 0 ? $"{label} [{playedEp}/{totalEp} Ep.]" : label, cleanName, genres));
         }
         else if (seriesPlayed && isEmptyShell)
         {
@@ -116,7 +162,7 @@ public partial class UserTasteProfileService
         UserTasteProfile profile,
         List<EngagedEntry> hits,
         List<(DateTime? LastPlayed, string Label)> inProgress,
-        List<string> drops,
+        List<DroppedEntry> drops,
         HashSet<string> owned,
         List<(double Priority, string Title)> priorityOwned)
     {
@@ -147,6 +193,8 @@ public partial class UserTasteProfileService
         {
             var animeCount = scoringHits.Count(h => h.IsAnime);
             profile.AnimeAffinityRatio = Math.Round((double)animeCount / scoringHits.Count, 2);
+            var seriesCount = scoringHits.Count(h => string.Equals(h.MediaType, "tv", StringComparison.OrdinalIgnoreCase));
+            profile.SeriesAffinityRatio = Math.Round((double)seriesCount / scoringHits.Count, 2);
         }
 
         var years = scoringHits.Where(h => h.Year.HasValue && h.Year.Value >= 1980).Select(h => h.Year!.Value).OrderBy(y => y).ToList();
@@ -211,7 +259,60 @@ public partial class UserTasteProfileService
         TakeBucket(_ => true, 16);
         profile.SeedTmdbItems = chosenSeeds.Take(16).ToList();
 
-        profile.DroppedEarly = drops.Distinct(StringComparer.OrdinalIgnoreCase).Take(30).ToList();
+        var hitGenreCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var h in scoringHits)
+        {
+            foreach (var g in TasteProfileHelpers.ExpandCanonicalGenres(h.Genres).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!TasteProfileHelpers.DefaultNoiseGenres.Contains(g))
+                {
+                    hitGenreCounts[g] = hitGenreCounts.GetValueOrDefault(g) + 1;
+                }
+            }
+        }
+
+        var dropGenreCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var droppedFranchises = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in drops)
+        {
+            var fullKey = AiRecommendationService.NormalizeTitleKey(d.RawTitle);
+            if (!string.IsNullOrEmpty(fullKey))
+            {
+                droppedFranchises.Add(fullKey);
+            }
+
+            var baseKey = AiRecommendationService.NormalizeTitleKey(AiRecommendationService.StripFranchiseSuffix(d.RawTitle));
+            if (!string.IsNullOrEmpty(baseKey) && baseKey.Length >= 5)
+            {
+                droppedFranchises.Add(baseKey);
+            }
+
+            foreach (var g in TasteProfileHelpers.ExpandCanonicalGenres(d.Genres).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!TasteProfileHelpers.DefaultNoiseGenres.Contains(g))
+                {
+                    dropGenreCounts[g] = dropGenreCounts.GetValueOrDefault(g) + 1;
+                }
+            }
+        }
+
+        profile.DroppedEarly = drops.Select(d => d.Label).Distinct(StringComparer.OrdinalIgnoreCase).Take(30).ToList();
+        profile.DroppedFranchiseKeys = droppedFranchises;
+        profile.EarlyDropGenrePenalties = dropGenreCounts
+            .ToDictionary(
+                kv => kv.Key,
+                kv =>
+                {
+                    var hitsForGenre = hitGenreCounts.GetValueOrDefault(kv.Key);
+                    var raw = Math.Min(1.0, kv.Value * 0.35);
+                    var dampened = raw * (kv.Value / (kv.Value + (hitsForGenre * 0.5)));
+                    return Math.Round(dampened, 2);
+                },
+                StringComparer.OrdinalIgnoreCase)
+            .Where(kv => kv.Value >= 0.05)
+            .OrderByDescending(kv => kv.Value)
+            .Take(15)
+            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
         profile.AllOwnedTitles = owned.OrderBy(t => t, StringComparer.OrdinalIgnoreCase).ToList();
         profile.PriorityOwnedExclusions = priorityOwned
             .OrderByDescending(p => p.Priority)

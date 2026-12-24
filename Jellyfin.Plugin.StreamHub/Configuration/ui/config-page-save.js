@@ -196,6 +196,17 @@
                         config.RecommendationMaxRuntimeMinutes = parseInt(page.querySelector("#txtRecMaxRuntimeMinutes").value, 10) || 0;
                         config.RecommendationExcludedGenres = page.querySelector("#txtRecExcludedGenres").value.trim();
                         config.RecommendationExcludedLanguages = page.querySelector("#txtRecExcludedLanguages").value.trim();
+                        if (page.querySelector("#txtRecSeriesRatioPct")) {
+                            var seriesRatio = parseInt(page.querySelector("#txtRecSeriesRatioPct").value, 10);
+                            config.RecommendationSeriesRatioPct = isNaN(seriesRatio) ? -1 : Math.max(-1, Math.min(100, seriesRatio));
+                        }
+                        if (page.querySelector("#txtRecAnimeRatioPct")) {
+                            var animeRatio = parseInt(page.querySelector("#txtRecAnimeRatioPct").value, 10);
+                            config.RecommendationAnimeRatioPct = isNaN(animeRatio) ? -1 : Math.max(-1, Math.min(100, animeRatio));
+                        }
+                        if (page.querySelector("#txtRecExcludedTags")) config.RecommendationExcludedTags = page.querySelector("#txtRecExcludedTags").value.trim();
+                        if (page.querySelector("#chkRecExcludeInProgress")) config.RecommendationExcludeInProgress = page.querySelector("#chkRecExcludeInProgress").checked;
+                        if (page.querySelector("#chkRecEnableEarlyDropPenalty")) config.RecommendationEnableEarlyDropPenalty = page.querySelector("#chkRecEnableEarlyDropPenalty").checked;
                         config.EnableAutoRecommendProvisioning = page.querySelector("#chkEnableAutoRecommendProvisioning").checked;
                         config.AutoRecommendDryRun = page.querySelector("#chkAutoRecommendDryRun").checked;
                         config.AutoRecommendDeliveryMode = page.querySelector("#selectAutoRecommendDeliveryMode").value || "auto";

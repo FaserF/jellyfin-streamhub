@@ -64,6 +64,21 @@ public sealed class RecommendationRequest
 
     /// <summary>Gets or sets optional library names for the local-only candidate pool.</summary>
     public List<string>? LocalLibraryNames { get; set; }
+
+    /// <summary>Gets or sets an optional series percentage override (-1 = Auto from watch history, 0-100 = explicit % series).</summary>
+    public int? SeriesRatioPct { get; set; }
+
+    /// <summary>Gets or sets an optional anime percentage override (-1 = Auto from watch history, 0-100 = explicit % anime).</summary>
+    public int? AnimeRatioPct { get; set; }
+
+    /// <summary>Gets or sets optional comma-separated item tags (case-insensitive) to exclude from taste analysis and candidates.</summary>
+    public string? ExcludedTags { get; set; }
+
+    /// <summary>Gets or sets an optional override controlling whether in-progress titles are excluded.</summary>
+    public bool? ExcludeInProgress { get; set; }
+
+    /// <summary>Gets or sets an optional override controlling whether early-drop penalties are applied.</summary>
+    public bool? EnableEarlyDropPenalty { get; set; }
 }
 
 /// <summary>
@@ -136,6 +151,9 @@ public sealed class RecommendationTasteSummary
 
     /// <summary>Gets or sets the fraction (0.0-1.0) of engaged titles identified as anime.</summary>
     public double AnimeAffinityRatio { get; set; }
+
+    /// <summary>Gets or sets the fraction (0.0-1.0) of engaged titles identified as series (vs. movies).</summary>
+    public double SeriesAffinityRatio { get; set; }
 
     /// <summary>Gets or sets the user's top weighted genres.</summary>
     public List<string> TopGenres { get; set; } = new();
