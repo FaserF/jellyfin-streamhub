@@ -22,6 +22,7 @@ public class StreamHubUiController : ControllerBase
             "faserf-base.css" => "text/css; charset=utf-8",
             "ui-core.css" => "text/css; charset=utf-8",
             "faserf-jellyfin-ui.css" => "text/css; charset=utf-8",
+            "config-page.css" => "text/css; charset=utf-8",
             "ui-core.js" => "application/javascript; charset=utf-8",
             "ui-core-dialogs.js" => "application/javascript; charset=utf-8",
             "ui-core-lit.js" => "application/javascript; charset=utf-8",

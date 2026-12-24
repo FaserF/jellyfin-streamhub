@@ -1,0 +1,163 @@
+/* StreamHub Configuration Page — Tokenized Styles (v10.0.0) */
+.sh-tls-banner {
+    background-color: color-mix(in oklch, var(--faserf-accent) 14%, transparent);
+    border: 1px solid var(--faserf-accent);
+    border-radius: var(--faserf-radius-sm, 6px);
+    padding: 12px 16px;
+    margin-bottom: 20px;
+    font-size: 0.92em;
+    line-height: 1.45;
+    color: var(--faserf-text);
+}
+
+.sh-sub-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    margin-bottom: 4px;
+    background: var(--faserf-surface-2);
+    border: 1px solid var(--faserf-border);
+    border-radius: var(--faserf-radius-sm, 4px);
+    gap: 8px;
+}
+
+.sh-btn-xs {
+    padding: 4px 10px;
+    cursor: pointer;
+}
+
+.sh-warn-text {
+    color: var(--faserf-warn);
+}
+
+.sh-warn-note {
+    color: var(--faserf-warn);
+    font-size: 0.85em;
+}
+
+.sh-mig-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.sh-mig-table tr + tr,
+.sh-mig-table tbody tr {
+    border-top: 1px solid var(--faserf-border);
+}
+
+.sh-mig-table th {
+    text-align: left;
+    padding: 6px 8px;
+    color: var(--faserf-text-muted);
+}
+
+.sh-mig-table td {
+    padding: 6px 8px;
+}
+
+.sh-rec-lib {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+}
+
+.sh-dismiss-chip {
+    background: var(--faserf-surface-2);
+    border: 1px solid var(--faserf-border);
+    padding: 4px 8px;
+    border-radius: var(--faserf-radius-sm, 4px);
+    font-size: 0.85em;
+}
+
+.sh-dismiss-undo {
+    color: var(--faserf-err);
+    margin-left: 6px;
+    text-decoration: none;
+    font-weight: 700;
+}
+
+.sh-rec-card {
+    background: var(--faserf-surface);
+    border: 1px solid var(--faserf-border);
+    border-radius: var(--faserf-radius-md, 8px);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.sh-rec-card-head {
+    display: flex;
+    gap: 10px;
+}
+
+.sh-rec-poster {
+    width: 72px;
+    height: 108px;
+    object-fit: cover;
+    border-radius: 4px;
+    flex-shrink: 0;
+}
+
+.sh-rec-body {
+    flex: 1;
+    min-width: 0;
+}
+
+.sh-rec-title {
+    font-weight: 700;
+    font-size: 1em;
+}
+
+.sh-rec-meta {
+    font-size: 0.82em;
+    color: var(--faserf-text-muted);
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+}
+
+.sh-rec-audio {
+    font-size: 0.8em;
+    color: var(--faserf-accent-text, var(--faserf-accent));
+    margin-top: 2px;
+}
+
+.sh-rec-reason {
+    font-size: 0.86em;
+    line-height: 1.4;
+    color: var(--faserf-text);
+}
+
+.sh-rec-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: auto;
+    flex-wrap: wrap;
+}
+
+.sh-rec-btn {
+    padding: 6px 10px;
+    font-size: 0.82em;
+}
+
+.sh-section-mt {
+    margin-top: 1.5em;
+}
+
+.sh-section-mt-lg {
+    margin-top: 2em;
+}
+
+.sh-hidden {
+    display: none;
+}
+
+@media (max-width: 640px) {
+    .sh-btn-xs,
+    .sh-rec-btn {
+        min-height: 44px;
+    }
+}

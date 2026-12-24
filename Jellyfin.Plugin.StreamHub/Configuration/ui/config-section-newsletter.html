@@ -65,10 +65,10 @@
                                 <button id="btnPreviewNewsletter" is="emby-button" type="button" class="raised"><span>Preview Mail</span></button>
                                 <button id="btnSendTestNewsletter" is="emby-button" type="button" class="raised button-submit"><span>Send Live Test</span></button>
                             </div>
-                            <div id="newsletterTestStatus" class="fieldDescription" style="margin-top:8px;"></div>
+                            <div id="newsletterTestStatus" role="status" aria-live="polite" class="fieldDescription" style="margin-top:8px;"></div>
                             <div id="newsletterPreviewWrap" style="display:none;margin-top:12px;">
                                 <div id="newsletterPreviewMeta" class="fieldDescription" style="margin-bottom:6px;font-weight:bold;"></div>
-                                <iframe id="newsletterPreviewFrame" sandbox="allow-same-origin" style="width:100%;height:520px;border:1px solid rgba(255,255,255,0.2);border-radius:8px;background:#0f172a;"></iframe>
+                                <iframe id="newsletterPreviewFrame" sandbox="allow-same-origin" style="width:100%;height:520px;border:1px solid rgba(255,255,255,0.2);border-radius:8px;background:var(--faserf-surface);"></iframe>
                             </div>
                         </div>
                     </div>

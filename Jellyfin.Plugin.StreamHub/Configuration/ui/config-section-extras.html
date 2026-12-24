@@ -44,7 +44,7 @@
                         <button is="emby-button" type="button" id="btnGenerateRecommendations" class="raised button-submit">
                             <span>Generate Recommendations</span>
                         </button>
-                        <span id="recStatusText" style="margin-left: 12px; font-size: 0.9em; opacity: 0.85;"></span>
+                        <span id="recStatusText" role="status" aria-live="polite" style="margin-left: 12px; font-size: 0.9em; opacity: 0.85;"></span>
                     </div>
                     <div id="recResultsGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 16px;"></div>
                     <!-- Category 3: Mediathek (ARD, ZDF, ORF, SRF, KiKA, ARTE, 3sat) -->
@@ -58,7 +58,7 @@
                                 Integrates MediathekViewWeb VOD streaming (.strm) and local downloads with smart subscriptions, missing-episode sync, instance merging, Seerr/Arr bridges, and Top Streams/Recommendations.
                             </div>
                         </div>
-                        <div id="sectionMediathekSettings" style="display: none; padding-left: 16px; border-left: 2px solid #00a4dc; margin-top: 12px;">
+                        <div id="sectionMediathekSettings" style="display: none; padding-left: 16px; border-left: 2px solid var(--faserf-accent); margin-top: 12px;">
                             <div class="selectContainer">
                                 <label class="selectLabel" for="selectMediathekSyncMode">Mediathek Provisioning Mode</label>
                                 <select is="emby-select" id="selectMediathekSyncMode" class="emby-select">
@@ -170,7 +170,7 @@
                                 Integrates local vector embeddings + natural-language search popup and native Jellyfin semantic fallback (ported from jellyfin-plugin-ai-search).
                             </div>
                         </div>
-                        <div id="sectionAiSearchSettings" style="display: none; padding-left: 16px; border-left: 2px solid #9c27b0; margin-top: 12px;">
+                        <div id="sectionAiSearchSettings" style="display: none; padding-left: 16px; border-left: 2px solid var(--faserf-accent); margin-top: 12px;">
                             <div class="checkboxContainer checkboxContainer-withDescription">
                                 <label class="emby-checkbox-label">
                                     <input is="emby-checkbox" type="checkbox" id="chkAiSemanticSearchEnabled" />

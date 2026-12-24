@@ -372,7 +372,7 @@
                             var id = p.Id;
                             var isOn = enabledSet[id.toLowerCase()] || p.Enabled === true;
                             var isSeerrOn = seerrSet[id.toLowerCase()] || p.SeerrEnabled === true;
-                            var vpnBadge = p.RequiresVpn ? '<span style="color:#f59e0b;">VPN Required</span>' : '<span style="color:#10b981;">Direct</span>';
+                            var vpnBadge = p.RequiresVpn ? '<span style="color:var(--faserf-warn);">VPN Required</span>' : '<span style="color:var(--faserf-ok);">Direct</span>';
                             var seerrCell = p.SupportsSeerrScan ? '<input type="checkbox" class="chkDynProviderSeerr" data-id="' + id + '"' + (isSeerrOn ? ' checked' : '') + ' />' : '—';
                             html += '<tr style="border-top:1px solid rgba(255,255,255,0.08);">' +
                                 '<td style="padding:6px 4px;"><strong>' + p.Name + '</strong><div style="opacity:0.7;font-size:0.85em;">' + (p.Description || '') + '</div></td>' +
