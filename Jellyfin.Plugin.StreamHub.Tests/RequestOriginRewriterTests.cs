@@ -29,7 +29,7 @@ public class RequestOriginRewriterTests
     public void RewriteSelfHostedUrl_UsesForwardedPublicOriginForTailnetStrmUrl()
     {
         var accessor = CreateAccessor("http", "127.0.0.1:8096", "https", "stream.example.com, proxy.internal");
-        const string url = "https://stream.tailnet.example.com/AnimeKai/Stream/consumet/hianime/8402.mkv?category=dub";
+        const string url = "https://stream-private.example.com/AnimeKai/Stream/consumet/hianime/8402.mkv?category=dub";
 
         var rewritten = RequestOriginRewriter.RewriteSelfHostedUrl(url, accessor, "https://fallback.example.com");
         rewritten.Should().Be("https://stream.example.com/AnimeKai/Stream/consumet/hianime/8402.mkv?category=dub");
@@ -38,11 +38,11 @@ public class RequestOriginRewriterTests
     [Fact]
     public void RewriteSelfHostedUrl_UsesTailnetOriginWhenClientConnectsOverTailnet()
     {
-        var accessor = CreateAccessor("https", "stream.tailnet.example.com");
+        var accessor = CreateAccessor("https", "stream-private.example.com");
         const string url = "https://stream.example.com/StreamHub/DirectStream/anime?aniListId=123&ep=1";
 
         var rewritten = RequestOriginRewriter.RewriteSelfHostedUrl(url, accessor, "https://stream.example.com");
-        rewritten.Should().Be("https://stream.tailnet.example.com/StreamHub/DirectStream/anime?aniListId=123&ep=1");
+        rewritten.Should().Be("https://stream-private.example.com/StreamHub/DirectStream/anime?aniListId=123&ep=1");
     }
 
     [Fact]
