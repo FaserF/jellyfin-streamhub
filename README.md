@@ -1,17 +1,16 @@
 <!-- readme:header-start -->
 <!-- ha-marketplace:exclude-start -->
 <p align="center">
-  <img src="https://capsule-render.vercel.app/api?type=waving&color=aa5cc3&height=200&section=header&text=jellyfin-streamhub&fontSize=44&fontColor=ffffff&fontAlignY=40&desc=Universal%20multi-platform%20streaming%20%26%20download%20hub%20for%20Jellyfin%3A%20AnimeKai%2C%20Live-Action%20M...&descAlignY=68&descSize=18" alt="jellyfin-streamhub Banner" width="100%">
+  <img src="https://opengraph.githubassets.com/1/FaserF/jellyfin-streamhub" alt="jellyfin-streamhub Banner" width="100%">
 </p>
 <!-- ha-marketplace:exclude-end -->
 
 # jellyfin-streamhub
 
 <!-- ha-marketplace:exclude-start -->
-[![CI](https://github.com/FaserF/jellyfin-streamhub/actions/workflows/ci.yml/badge.svg)](https://github.com/FaserF/jellyfin-streamhub/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/FaserF/jellyfin-streamhub/ci.yml?label=CI&style=flat-square)](https://github.com/FaserF/jellyfin-streamhub/actions/workflows/ci.yml)
 [![GitHub Release](https://img.shields.io/github/v/release/FaserF/jellyfin-streamhub?style=flat-square)](https://github.com/FaserF/jellyfin-streamhub/releases)
 [![License](https://img.shields.io/github/license/FaserF/jellyfin-streamhub.svg?style=flat-square)](LICENSE)
-[![Hermes Agent](https://img.shields.io/badge/managed_by-Hermes_Fleet_AI-blue.svg)](https://github.com/apps/faserf-hermes-agent)
 [![Documentation](https://img.shields.io/badge/docs-Astro_Starlight-blue.svg?style=flat-square)](https://faserf.github.io/jellyfin-streamhub/)
 <!-- ha-marketplace:exclude-end -->
 
@@ -19,10 +18,7 @@ Universal multi-platform streaming & download hub for Jellyfin: AnimeKai, Live-A
 
 ## 🧭 Quick Links
 
-| | | | |
-| :--- | :--- | :--- | :--- |
-| [📖 Docs](https://faserf.github.io/jellyfin-streamhub/) | [✨ Features](#-features) | [📦 Installation](#-installation) | [🐛 Issues](https://github.com/FaserF/jellyfin-streamhub/issues) |
-| [🛡️ Security](SECURITY.md) | [🤝 Contributing](#-contributing) | [❤️ Support](#-support-this-project) | [📄 License](#-license) |
+[📖 Docs](https://faserf.github.io/jellyfin-streamhub/) · [✨ Features](#-features) · [📦 Installation](#-installation) · [🐛 Issues](https://github.com/FaserF/jellyfin-streamhub/issues) · [🛡️ Security](SECURITY.md) · [🤝 Contributing](#-contributing) · [❤️ Support](#-support-this-project) · [📄 License](#-license)
 <!-- readme:header-end -->
 
 <!-- readme:docs-start -->
