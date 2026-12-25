@@ -180,6 +180,48 @@ internal static class SeerrRequestGuard
         return !string.IsNullOrWhiteSpace(ids.TvdbId) && protectedTvdbIds.Contains(ids.TvdbId.Trim());
     }
 
+    internal static string ResolveDataDir()
+        => Plugin.Instance?.DataFolderPath is { Length: > 0 } p
+            ? p
+            : Path.Combine("/config/data/plugins/configurations", "StreamHub");
+
+    internal static bool ShouldSkipTrendingMinYear(bool requiresYearCheck, bool isSubscribed, int? resolvedYear, int minYear)
+        => requiresYearCheck && !isSubscribed && (resolvedYear == null || (resolvedYear.Value > 0 && resolvedYear.Value < minYear));
+
+    /// <summary>
+    /// Returns true when <paramref name="folderPathOrName"/> matches any slug in <paramref name="subscribedShowsCsv"/>
+    /// (stripping trailing year and numeric Consumet ID suffixes), protecting subscribed shows even if Seerr is unreachable.
+    /// </summary>
+    internal static bool IsSubscribedFolder(string? folderPathOrName, string? subscribedShowsCsv)
+    {
+        if (string.IsNullOrWhiteSpace(folderPathOrName) || string.IsNullOrWhiteSpace(subscribedShowsCsv))
+        {
+            return false;
+        }
+
+        var folderName = Path.GetFileName(folderPathOrName.TrimEnd('/', '\\'));
+        var normFolder = NormalizeMatchKey(System.Text.RegularExpressions.Regex.Replace(folderName, @"\s*\(\d{4}\)\s*$", string.Empty));
+        if (normFolder.Length < 3)
+        {
+            return false;
+        }
+
+        foreach (var rawSlug in subscribedShowsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var baseSlug = System.Text.RegularExpressions.Regex.Replace(rawSlug, @"-\d+$", string.Empty);
+            var normSlug = NormalizeMatchKey(baseSlug);
+            if (normSlug.Length >= 3 && string.Equals(normFolder, normSlug, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string NormalizeMatchKey(string value)
+        => System.Text.RegularExpressions.Regex.Replace(value.ToLowerInvariant(), @"[^a-z0-9]+", string.Empty);
+
     internal static void AppendTombstone(
         string dataDir,
         string path,

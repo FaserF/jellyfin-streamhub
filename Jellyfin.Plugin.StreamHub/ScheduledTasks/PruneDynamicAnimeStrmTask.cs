@@ -88,7 +88,8 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var folderName = Path.GetFileName(dir);
-                if (PreservedFanEditFolders.Contains(folderName))
+                if (PreservedFanEditFolders.Contains(folderName) ||
+                    SeerrRequestGuard.IsSubscribedFolder(folderName, config.ConsumetSubscribedShows))
                 {
                     continue;
                 }

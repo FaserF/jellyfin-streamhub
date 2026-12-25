@@ -222,7 +222,8 @@ public partial class ConsumetStreamProvider
                             nfoHints: nfoHints).ConfigureAwait(false)
                         : null;
 
-                    if (requiresYearCheck && ((!isSubscribed && enriched?.Year == null) || (enriched?.Year is > 0 && enriched.Year.Value < minYear)))
+                    // Only apply MinYear filtering to non-subscribed auto-trending discovery.
+                    if (SeerrRequestGuard.ShouldSkipTrendingMinYear(requiresYearCheck, isSubscribed, enriched?.Year, minYear))
                     {
                         _logger.LogInformation(
                             "Skipping trending show {Title} ({Slug}) due to MinYear {MinYear} (resolved year: {Year}).",
@@ -313,9 +314,11 @@ public partial class ConsumetStreamProvider
                                            !string.Equals(Path.GetFileName(sd), "Season 01", StringComparison.OrdinalIgnoreCase));
                             var s1Dir = Path.Combine(probeTvDir, "Season 01");
                             var s1Count = Directory.Exists(s1Dir) ? Directory.GetFiles(s1Dir, "*.strm").Length + Directory.GetFiles(s1Dir, "*.mkv").Length : 0;
-                            if (!hasMultiSeason && s1Count <= 1)
+                            if (!hasMultiSeason && s1Count <= 1 && !SeerrRequestGuard.IsSubscribedFolder(probeTvDir, config.ConsumetSubscribedShows))
                             {
+                                var tvIds = CanonicalTvRootHelper.ReadSeriesIds(probeTvDir);
                                 Directory.Delete(probeTvDir, true);
+                                SeerrRequestGuard.AppendTombstone(SeerrRequestGuard.ResolveDataDir(), probeTvDir, "movie-duplicate-cleanup", tvIds);
                                 _logger.LogInformation("Removed stale TV duplicate folder for movie {Dir}", probeTvDir);
                             }
                         }
@@ -324,11 +327,13 @@ public partial class ConsumetStreamProvider
                             // Ignore transient lock
                         }
                     }
-                    else if (!isMovie && Directory.Exists(probeMovieDir) && info.Episodes.Count > 2)
+                    else if (!isMovie && Directory.Exists(probeMovieDir) && info.Episodes.Count > 2 && !SeerrRequestGuard.IsSubscribedFolder(probeMovieDir, config.ConsumetSubscribedShows))
                     {
                         try
                         {
+                            var movieIds = CanonicalTvRootHelper.ReadSeriesIds(probeMovieDir);
                             Directory.Delete(probeMovieDir, true);
+                            SeerrRequestGuard.AppendTombstone(SeerrRequestGuard.ResolveDataDir(), probeMovieDir, "tv-duplicate-cleanup", movieIds);
                             _logger.LogInformation("Removed stale movie duplicate folder for TV series {Dir}", probeMovieDir);
                         }
                         catch (IOException)
@@ -384,9 +389,14 @@ public partial class ConsumetStreamProvider
                         if (!ConsumetLibraryHygieneHelper.IsWatchPlayable(ep0Watch))
                         {
                             _logger.LogInformation("Skipping unplayable movie {Title} ({Slug}): no playable stream sources returned.", showTitle, showSlug);
-                            if (!existedBefore && Directory.Exists(targetShowDir))
+                            if (!existedBefore && !isSubscribed && Directory.Exists(targetShowDir))
                             {
-                                try { Directory.Delete(targetShowDir, recursive: true); } catch (IOException) { /* ignore */ }
+                                try
+                                {
+                                    Directory.Delete(targetShowDir, recursive: true);
+                                    SeerrRequestGuard.AppendTombstone(SeerrRequestGuard.ResolveDataDir(), targetShowDir, "unplayable-new-movie", null);
+                                }
+                                catch (IOException) { /* ignore */ }
                             }
                             return totalSynced;
                         }
