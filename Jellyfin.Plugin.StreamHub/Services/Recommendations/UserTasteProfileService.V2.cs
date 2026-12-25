@@ -14,77 +14,141 @@ namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 
 public partial class UserTasteProfileService
 {
+    private const int EpisodePageSize = 250;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (DateTime ExpiresUtc, Dictionary<Guid, EpisodeRollup> Data)> RollupCache = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, System.Threading.SemaphoreSlim> RollupLocks = new();
+
     private Dictionary<Guid, EpisodeRollup> BuildEpisodeRollups(
         Jellyfin.Database.Implementations.Entities.User user,
         IReadOnlyList<RecommendationLibraryInfo> libraries)
     {
-        var acc = new Dictionary<Guid, (int Played, int Total, int MaxPlay, int RewatchEps, DateTime? LastPlayed, bool HasPartial, List<EpisodeMeta> Regulars)>();
-        var seenEpisodeIds = new HashSet<Guid>();
-
-        var nowUtc = DateTime.UtcNow;
-        foreach (var lib in libraries)
+        var userLock = RollupLocks.GetOrAdd(user.Id, _ => new System.Threading.SemaphoreSlim(1, 1));
+        userLock.Wait();
+        try
         {
-            var epQuery = new InternalItemsQuery(user)
+            if (RollupCache.TryGetValue(user.Id, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
             {
-                ParentId = lib.Id,
-                IncludeItemTypes = new[] { BaseItemKind.Episode },
-                Recursive = true
-            };
-
-            foreach (var raw in _libraryManager.GetItemList(epQuery))
-            {
-                if (raw is not Episode ep || !seenEpisodeIds.Add(ep.Id) || ep.SeriesId == Guid.Empty)
-                {
-                    continue;
-                }
-
-                // Exclude Season 0 specials AND future / TBA placeholder episodes.
-                var seasonNum = ep.ParentIndexNumber ?? -1;
-                if (seasonNum == 0 || IsFutureOrPlaceholderEpisode(ep, nowUtc))
-                {
-                    continue;
-                }
-
-                acc.TryGetValue(ep.SeriesId, out var cur);
-                var regulars = cur.Regulars ?? new List<EpisodeMeta>();
-                var ud = _userDataManager.GetUserData(user, ep);
-                var playCount = ud?.PlayCount ?? 0;
-                // .strm RunTimeTicks=0 frontier fix: treat LastPlayedDate / PlaybackPositionTicks as engaged when resolving NextEpisode.
-                var isPlayed = ud != null && (ud.Played || playCount > 0 || ud.LastPlayedDate.HasValue);
-                var playedInc = isPlayed ? 1 : 0;
-                var maxPlay = Math.Max(Math.Max(1, cur.MaxPlay), playCount);
-                var rewatchInc = playCount >= 2 ? 1 : 0;
-                var partial = cur.HasPartial || (ud != null && ud.PlaybackPositionTicks > 0 && !isPlayed);
-                var last = cur.LastPlayed;
-                if (ud?.LastPlayedDate != null && (last == null || ud.LastPlayedDate > last))
-                {
-                    last = ud.LastPlayedDate;
-                }
-
-                var epNum = ep.IndexNumber ?? 0;
-                if (seasonNum > 0 && epNum > 0)
-                {
-                    int? runtimeMin = ep.RunTimeTicks.HasValue && ep.RunTimeTicks.Value > 0
-                        ? (int)Math.Max(1, Math.Round(TimeSpan.FromTicks(ep.RunTimeTicks.Value).TotalMinutes))
-                        : null;
-                    regulars.Add(new EpisodeMeta(
-                        ep.Id,
-                        seasonNum,
-                        epNum,
-                        ep.Name ?? string.Empty,
-                        runtimeMin,
-                        ToUtcOffset(ep.DateCreated),
-                        ToUtcOffset(ep.PremiereDate),
-                        isPlayed));
-                }
-
-                acc[ep.SeriesId] = (cur.Played + playedInc, cur.Total + 1, maxPlay, cur.RewatchEps + rewatchInc, last, partial, regulars);
+                return cached.Data;
             }
-        }
 
-        return acc.ToDictionary(
-            kv => kv.Key,
-            kv => new EpisodeRollup(kv.Value.Played, kv.Value.Total, Math.Max(1, kv.Value.MaxPlay), kv.Value.RewatchEps, kv.Value.LastPlayed, kv.Value.HasPartial, kv.Value.Regulars));
+            var acc = new Dictionary<Guid, (int Played, int Total, int MaxPlay, int RewatchEps, DateTime? LastPlayed, bool HasPartial, List<EpisodeMeta> Regulars)>();
+            var seenEpisodeIds = new HashSet<Guid>();
+            var nowUtc = DateTime.UtcNow;
+
+            foreach (var lib in libraries)
+            {
+                // Skip non-TV/excluded libraries early so we never scan irrelevant items.
+                if (lib.Name.Contains("YouTube", StringComparison.OrdinalIgnoreCase) ||
+                    lib.Name.Contains("Bücher", StringComparison.OrdinalIgnoreCase) ||
+                    lib.Name.Contains("Books", StringComparison.OrdinalIgnoreCase) ||
+                    lib.Name.Contains("Filme", StringComparison.OrdinalIgnoreCase) ||
+                    lib.Name.Contains("Movies", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                // Paginate series first, then query episodes strictly per-series so EF Core never materializes 40k+ episodes at once.
+                var seriesQuery = new InternalItemsQuery(user)
+                {
+                    ParentId = lib.Id,
+                    IncludeItemTypes = new[] { BaseItemKind.Series },
+                    Recursive = true,
+                    DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
+                };
+
+                var seriesList = _libraryManager.GetItemList(seriesQuery);
+                foreach (var series in seriesList)
+                {
+                    var offset = 0;
+                    while (true)
+                    {
+                        var epQuery = new InternalItemsQuery(user)
+                        {
+                            AncestorIds = new[] { series.Id },
+                            IncludeItemTypes = new[] { BaseItemKind.Episode },
+                            Recursive = true,
+                            StartIndex = offset,
+                            Limit = EpisodePageSize,
+                            EnableTotalRecordCount = false,
+                            DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
+                        };
+
+                        var page = _libraryManager.GetItemList(epQuery);
+                        if (page.Count == 0)
+                        {
+                            break;
+                        }
+
+                        foreach (var raw in page)
+                        {
+                            if (raw is not Episode ep || !seenEpisodeIds.Add(ep.Id) || ep.SeriesId == Guid.Empty)
+                            {
+                                continue;
+                            }
+
+                            // Exclude Season 0 specials AND future / TBA placeholder episodes.
+                            var seasonNum = ep.ParentIndexNumber ?? -1;
+                            if (seasonNum == 0 || IsFutureOrPlaceholderEpisode(ep, nowUtc))
+                            {
+                                continue;
+                            }
+
+                            acc.TryGetValue(ep.SeriesId, out var cur);
+                            var regulars = cur.Regulars ?? new List<EpisodeMeta>();
+                            var ud = _userDataManager.GetUserData(user, ep);
+                            var playCount = ud?.PlayCount ?? 0;
+                            // .strm RunTimeTicks=0 frontier fix: treat LastPlayedDate / PlaybackPositionTicks as engaged when resolving NextEpisode.
+                            var isPlayed = ud != null && (ud.Played || playCount > 0 || ud.LastPlayedDate.HasValue);
+                            var playedInc = isPlayed ? 1 : 0;
+                            var maxPlay = Math.Max(Math.Max(1, cur.MaxPlay), playCount);
+                            var rewatchInc = playCount >= 2 ? 1 : 0;
+                            var partial = cur.HasPartial || (ud != null && ud.PlaybackPositionTicks > 0 && !isPlayed);
+                            var last = cur.LastPlayed;
+                            if (ud?.LastPlayedDate != null && (last == null || ud.LastPlayedDate > last))
+                            {
+                                last = ud.LastPlayedDate;
+                            }
+
+                            var epNum = ep.IndexNumber ?? 0;
+                            if (seasonNum > 0 && epNum > 0)
+                            {
+                                int? runtimeMin = ep.RunTimeTicks.HasValue && ep.RunTimeTicks.Value > 0
+                                    ? (int)Math.Max(1, Math.Round(TimeSpan.FromTicks(ep.RunTimeTicks.Value).TotalMinutes))
+                                    : null;
+                                regulars.Add(new EpisodeMeta(
+                                    ep.Id,
+                                    seasonNum,
+                                    epNum,
+                                    ep.Name ?? string.Empty,
+                                    runtimeMin,
+                                    ToUtcOffset(ep.DateCreated),
+                                    ToUtcOffset(ep.PremiereDate),
+                                    isPlayed));
+                            }
+
+                            acc[ep.SeriesId] = (cur.Played + playedInc, cur.Total + 1, maxPlay, cur.RewatchEps + rewatchInc, last, partial, regulars);
+                        }
+
+                        if (page.Count < EpisodePageSize)
+                        {
+                            break;
+                        }
+
+                        offset += page.Count;
+                    }
+                }
+            }
+
+            var result = acc.ToDictionary(
+                kv => kv.Key,
+                kv => new EpisodeRollup(kv.Value.Played, kv.Value.Total, Math.Max(1, kv.Value.MaxPlay), kv.Value.RewatchEps, kv.Value.LastPlayed, kv.Value.HasPartial, kv.Value.Regulars));
+            RollupCache[user.Id] = (DateTime.UtcNow.AddMinutes(5), result);
+            return result;
+        }
+        finally
+        {
+            userLock.Release();
+        }
     }
 
     /// <summary>

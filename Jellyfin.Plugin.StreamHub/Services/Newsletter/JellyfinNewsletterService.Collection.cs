@@ -107,41 +107,89 @@ public sealed partial class JellyfinNewsletterService
         string? jfUrl,
         bool skipAnimeExclusion)
     {
-        var recentEpisodes = _libraryManager.GetItemList(new InternalItemsQuery
+        const int pageSize = 250;
+        var nowUtc = DateTime.UtcNow;
+        var episodesBySeries = new Dictionary<Guid, List<(DateTime AddedUtc, int? Season, int? Ep)>>();
+        var epOffset = 0;
+        while (true)
         {
-            IncludeItemTypes = new[] { BaseItemKind.Episode },
-            Recursive = true,
-            IsVirtualItem = false,
-            MinDateCreated = cutoffUtc,
-            DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
-        }).OfType<Episode>().Where(e =>
-            e.SeriesId != Guid.Empty
-            && (e.ParentIndexNumber ?? -1) > 0
-            && (e.IndexNumber ?? 0) > 0
-            && !Recommendations.UserTasteProfileService.IsFutureOrPlaceholderEpisode(e, DateTime.UtcNow)
-            && (e.DateCreated.ToUniversalTime() >= cutoffUtc || (e.PremiereDate.HasValue && e.PremiereDate.Value.ToUniversalTime() >= cutoffUtc)));
+            var page = _libraryManager.GetItemList(new InternalItemsQuery
+            {
+                IncludeItemTypes = new[] { BaseItemKind.Episode },
+                Recursive = true,
+                IsVirtualItem = false,
+                MinDateCreated = cutoffUtc,
+                StartIndex = epOffset,
+                Limit = pageSize,
+                EnableTotalRecordCount = false,
+                DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
+            });
+            if (page.Count == 0) break;
 
-        var episodesBySeries = recentEpisodes.GroupBy(e => e.SeriesId).ToDictionary(g => g.Key, g => g.ToList());
+            foreach (var raw in page)
+            {
+                if (raw is not Episode e
+                    || e.SeriesId == Guid.Empty
+                    || (e.ParentIndexNumber ?? -1) <= 0
+                    || (e.IndexNumber ?? 0) <= 0
+                    || Recommendations.UserTasteProfileService.IsFutureOrPlaceholderEpisode(e, nowUtc))
+                {
+                    continue;
+                }
 
-        var recentSeries = _libraryManager.GetItemList(new InternalItemsQuery
-        {
-            IncludeItemTypes = new[] { BaseItemKind.Series },
-            Recursive = true,
-            IsVirtualItem = false,
-            MinDateCreated = cutoffUtc,
-            DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
-        }).OfType<Series>().Where(s => s.DateCreated.ToUniversalTime() >= cutoffUtc);
+                var addedEp = e.DateCreated.ToUniversalTime();
+                var premiered = e.PremiereDate?.ToUniversalTime();
+                if (addedEp < cutoffUtc && !(premiered.HasValue && premiered.Value >= cutoffUtc))
+                {
+                    continue;
+                }
+
+                if (!episodesBySeries.TryGetValue(e.SeriesId, out var list))
+                {
+                    list = new List<(DateTime, int?, int?)>();
+                    episodesBySeries[e.SeriesId] = list;
+                }
+
+                list.Add((addedEp, e.ParentIndexNumber, e.IndexNumber));
+            }
+
+            if (page.Count < pageSize) break;
+            epOffset += page.Count;
+        }
 
         var seriesMap = new Dictionary<Guid, (Series Show, DateTime AddedUtc, int NewEpCount, string? EpRange)>();
-        foreach (var show in recentSeries)
+        var showOffset = 0;
+        while (true)
         {
-            seriesMap[show.Id] = (show, show.DateCreated.ToUniversalTime(), 0, null);
+            var showPage = _libraryManager.GetItemList(new InternalItemsQuery
+            {
+                IncludeItemTypes = new[] { BaseItemKind.Series },
+                Recursive = true,
+                IsVirtualItem = false,
+                MinDateCreated = cutoffUtc,
+                StartIndex = showOffset,
+                Limit = pageSize,
+                EnableTotalRecordCount = false,
+                DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
+            });
+            if (showPage.Count == 0) break;
+
+            foreach (var rawShow in showPage)
+            {
+                if (rawShow is Series show && show.DateCreated.ToUniversalTime() >= cutoffUtc)
+                {
+                    seriesMap[show.Id] = (show, show.DateCreated.ToUniversalTime(), 0, null);
+                }
+            }
+
+            if (showPage.Count < pageSize) break;
+            showOffset += showPage.Count;
         }
 
         foreach (var (seriesId, eps) in episodesBySeries)
         {
-            var latestEpUtc = eps.Max(e => e.DateCreated.ToUniversalTime());
-            var epRange = FormatEpisodeRange(eps.Select(e => (e.ParentIndexNumber, e.IndexNumber)));
+            var latestEpUtc = eps.Max(e => e.AddedUtc);
+            var epRange = FormatEpisodeRange(eps.Select(e => (e.Season, e.Ep)));
             if (seriesMap.TryGetValue(seriesId, out var existing))
             {
                 seriesMap[seriesId] = (existing.Show, latestEpUtc > existing.AddedUtc ? latestEpUtc : existing.AddedUtc, eps.Count, epRange);

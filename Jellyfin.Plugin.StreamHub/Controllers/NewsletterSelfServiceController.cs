@@ -97,16 +97,24 @@ public sealed class NewsletterSelfServiceController : ControllerBase
         [FromQuery] bool useCache = true,
         CancellationToken cancellationToken = default)
     {
+        var isAdminRole = User.IsInRole("Administrator");
         if (!TryGetAuthenticatedUserId(out var callerId))
         {
-            return Unauthorized(new { Message = "Authenticated Jellyfin user claim required." });
+            if (isAdminRole && userId.HasValue && userId.Value != Guid.Empty)
+            {
+                callerId = userId.Value;
+            }
+            else
+            {
+                return Unauthorized(new { Message = "Authenticated Jellyfin user claim required." });
+            }
         }
 
         var targetId = userId.HasValue && userId.Value != Guid.Empty ? userId.Value : callerId;
         if (targetId != callerId)
         {
             var caller = _userManager.GetUserById(callerId);
-            var isAdmin = User.IsInRole("Administrator") || caller?.HasPermission(PermissionKind.IsAdministrator) == true;
+            var isAdmin = isAdminRole || caller?.HasPermission(PermissionKind.IsAdministrator) == true;
             if (!isAdmin)
             {
                 return Forbid();

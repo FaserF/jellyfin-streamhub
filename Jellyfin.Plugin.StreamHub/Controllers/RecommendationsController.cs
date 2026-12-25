@@ -124,7 +124,18 @@ public class RecommendationsController : ControllerBase
     [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<RecommendationCacheStatusResponse> GetCacheStatus()
-        => Ok(_cacheStore.GetStatusSnapshot());
+    {
+        var snap = _cacheStore.GetStatusSnapshot();
+        foreach (var u in snap.Users)
+        {
+            if (string.IsNullOrWhiteSpace(u.Username))
+            {
+                u.Username = _userManager.GetUserById(u.UserId)?.Username ?? string.Empty;
+            }
+        }
+
+        return Ok(snap);
+    }
 
     /// <summary>
     /// Serves the unified 3-bucket Evening Feed (catch-up new episodes + local library picks + Seerr discovery picks)
