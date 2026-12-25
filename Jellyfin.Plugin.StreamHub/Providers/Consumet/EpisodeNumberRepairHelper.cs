@@ -65,13 +65,16 @@ internal static partial class EpisodeNumberRepairHelper
                     continue;
                 }
 
+                var isFanEdit = AnimeKaiNfoReader.IsFanEditPath(ep.Path);
                 var missingNumbers = ep.ParentIndexNumber is null || ep.IndexNumber is null;
-                if (!missingNumbers)
+                var falselyLocked = ep.IsLocked && !isFanEdit;
+                if (!missingNumbers && !falselyLocked)
                 {
                     continue;
                 }
 
-                if (!TryParseSeasonEpisode(ep.Path, out var season, out var episode))
+                var hasParsed = TryParseSeasonEpisode(ep.Path, out var season, out var episode);
+                if (missingNumbers && !hasParsed)
                 {
                     continue;
                 }
@@ -83,7 +86,7 @@ internal static partial class EpisodeNumberRepairHelper
                     {
                         var text = File.ReadAllText(nfoPath);
                         var updated = Regex.Replace(text, @"<lockdata>\s*true\s*</lockdata>", "<lockdata>false</lockdata>", RegexOptions.IgnoreCase);
-                        if (!Regex.IsMatch(updated, @"<season>\s*\d+\s*</season>", RegexOptions.IgnoreCase))
+                        if (missingNumbers && hasParsed && !Regex.IsMatch(updated, @"<season>\s*\d+\s*</season>", RegexOptions.IgnoreCase))
                         {
                             updated = Regex.Replace(updated, @"</episodedetails>", $"  <season>{season}</season>\n  <episode>{episode}</episode>\n</episodedetails>", RegexOptions.IgnoreCase);
                         }
@@ -99,8 +102,12 @@ internal static partial class EpisodeNumberRepairHelper
                 }
 
                 ep.IsLocked = false;
-                ep.ParentIndexNumber = season;
-                ep.IndexNumber = episode;
+                if (missingNumbers && hasParsed)
+                {
+                    ep.ParentIndexNumber = season;
+                    ep.IndexNumber = episode;
+                }
+
                 await libraryManager.UpdateItemAsync(ep, ep.GetParent(), ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
                 repaired++;
             }

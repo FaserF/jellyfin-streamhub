@@ -179,11 +179,20 @@ internal static partial class AnimeStorageLinker
                 var titleChanged = !string.IsNullOrWhiteSpace(desiredTitle) &&
                                    !string.Equals(ep.Name, desiredTitle, StringComparison.Ordinal);
 
+                var isFanEdit = Jellyfin.Plugin.StreamHub.Providers.AnimeKaiNfoReader.IsFanEditPath(ep.Path);
+                var shouldLock = LockPolicyHelper.ShouldLockItem(
+                    isFanEdit,
+                    hasValidTitle: !string.IsNullOrWhiteSpace(desiredTitle ?? ep.Name),
+                    hasValidPlot: AnimeNfoBuilder.IsValidPlot(ep.Overview),
+                    isEpisode: true,
+                    seasonNumber: ep.ParentIndexNumber,
+                    episodeNumber: ep.IndexNumber);
+
                 if (titleChanged ||
                     ep.AirsBeforeSeasonNumber.HasValue ||
                     ep.AirsAfterSeasonNumber.HasValue ||
                     ep.AirsBeforeEpisodeNumber.HasValue ||
-                    !ep.IsLocked ||
+                    ep.IsLocked != shouldLock ||
                     (ep.ProviderIds != null && ep.ProviderIds.Count > 0))
                 {
                     if (!string.IsNullOrWhiteSpace(desiredTitle))
@@ -197,7 +206,7 @@ internal static partial class AnimeStorageLinker
                     ep.AirsBeforeEpisodeNumber = null;
                     ep.OriginalTitle = ep.Name;
                     ep.ProviderIds?.Clear();
-                    ep.IsLocked = true;
+                    ep.IsLocked = shouldLock;
                     await libraryManager.UpdateItemAsync(ep, ep.GetParent(), ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
                     cleaned++;
                 }

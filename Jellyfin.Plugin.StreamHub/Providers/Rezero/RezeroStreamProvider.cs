@@ -79,12 +79,18 @@ public partial class RezeroStreamProvider : IAnimeStreamProvider
 
         var isStandalone = string.Equals(config.IntegrationMode, "StandaloneSeries", StringComparison.OrdinalIgnoreCase);
         // Keep Season 00 unlocked when sharing with official specials (<100); each Perfect Run .nfo locks itself.
+        var seasonPlot = "Chronological narrative fan re-cut of Re:Zero - Starting Life in Another World (Arcs 1-6).";
+        var seasonTitle = isStandalone ? "Re:Zero - The Perfect Run" : "Specials";
         var seasonNfo = Path.Combine(writeDir, "season.nfo");
         var seasonNfoContent = AnimeStorageLinker.BuildSeasonNfo(
-            isStandalone ? "Re:Zero - The Perfect Run" : "Specials",
+            seasonTitle,
             config.SeasonNumber,
-            "Chronological narrative fan re-cut of Re:Zero - Starting Life in Another World (Arcs 1-6).",
-            lockData: isStandalone || config.SeasonNumber != 0);
+            seasonPlot,
+            lockData: LockPolicyHelper.ShouldLockItem(
+                isFanEdit: isStandalone,
+                hasValidTitle: !string.IsNullOrWhiteSpace(seasonTitle),
+                hasValidPlot: AnimeNfoBuilder.IsValidPlot(seasonPlot),
+                isEpisode: false));
         await AnimeStorageLinker.WriteIfChangedAsync(seasonNfo, seasonNfoContent, cancellationToken).ConfigureAwait(false);
 
         // tvshow.nfo

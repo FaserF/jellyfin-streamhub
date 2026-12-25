@@ -258,16 +258,23 @@ internal static class AnimeKaiNfoReader
         }
 
         var lockText = root.Element("lockdata")?.Value?.Trim();
-        var shouldLock = IsFanEditPath(item.Path) &&
-                         string.Equals(lockText, "true", StringComparison.OrdinalIgnoreCase) &&
-                         !isPlaceholderPlot &&
-                         !(item is Episode && isGenericEpisodeTitle);
+        var isFanEdit = IsFanEditPath(item.Path);
+        var hasValidTitle = !(item is Episode && isGenericEpisodeTitle) && !string.IsNullOrWhiteSpace(item.Name);
+        var hasValidPlot = !isPlaceholderPlot && !string.IsNullOrWhiteSpace(plot);
+        var shouldLock = string.Equals(lockText, "true", StringComparison.OrdinalIgnoreCase) &&
+                         LockPolicyHelper.ShouldLockItem(
+                             isFanEdit,
+                             hasValidTitle,
+                             hasValidPlot,
+                             item is Episode,
+                             (item as Episode)?.ParentIndexNumber,
+                             (item as Episode)?.IndexNumber);
         if (shouldLock && !item.IsLocked)
         {
             item.IsLocked = true;
             changed = true;
         }
-        else if ((!IsFanEditPath(item.Path) || isPlaceholderPlot || (item is Movie && string.IsNullOrWhiteSpace(plot))) && item.IsLocked)
+        else if (!shouldLock && item.IsLocked)
         {
             item.IsLocked = false;
             changed = true;
@@ -276,7 +283,7 @@ internal static class AnimeKaiNfoReader
         return changed;
     }
 
-    private static bool IsFanEditPath(string? path) =>
+    internal static bool IsFanEditPath(string? path) =>
         !string.IsNullOrWhiteSpace(path) &&
         (path.Contains("One Pace", StringComparison.OrdinalIgnoreCase) ||
          path.Contains("OnePace", StringComparison.OrdinalIgnoreCase) ||
