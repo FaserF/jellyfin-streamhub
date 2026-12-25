@@ -81,7 +81,8 @@ internal static class DirectArrHelper
                 foreach (var a in page.Items)
                 {
                     var idStr = a.Id.ToString(CultureInfo.InvariantCulture);
-                    if (IsExcludedDirectAnime(a, idStr, sNum, config.ConsumetMinYear, excludedTokens))
+                    // Explicit Seerr/*Arr Newznab searches must not be blocked by auto-trending ConsumetMinYear.
+                    if (IsExcludedDirectAnime(a, idStr, sNum, minYear: 0, excludedTokens))
                     {
                         logger.LogDebug("DirectArrHelper: skipping excluded/invalid candidate '{Title}' (AniList {Id}, year={Year}, season={Season})", a.Title, idStr, a.Year, sNum);
                         continue;

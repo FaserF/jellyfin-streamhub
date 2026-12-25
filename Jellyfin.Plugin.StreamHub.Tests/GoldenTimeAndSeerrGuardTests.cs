@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using FluentAssertions;
 using Jellyfin.Plugin.StreamHub.Services;
 using Xunit;
@@ -39,5 +40,25 @@ public sealed class GoldenTimeAndSeerrGuardTests
     {
         SeerrRequestGuard.IsSubscribedFolder(folderPathOrName, subscribedCsv)
             .Should().Be(expected);
+    }
+
+    [Fact]
+    public void IsExcludedDirectAnime_AllowsPreMinYearWhenMinYearIsZeroForExplicitRequests()
+    {
+        var oldAnime = new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(
+            Id: 4613,
+            Title: "Golgo 13",
+            Aliases: [],
+            Year: 2008,
+            Overview: string.Empty,
+            Image: null,
+            Duration: 24,
+            IsAdult: false,
+            Genres: []);
+
+        DirectArrHelper.IsExcludedDirectAnime(oldAnime, "4613", 1, minYear: 0, new HashSet<string>())
+            .Should().BeFalse();
+        DirectArrHelper.IsExcludedDirectAnime(oldAnime, "4613", 1, minYear: 2012, new HashSet<string>())
+            .Should().BeTrue();
     }
 }
