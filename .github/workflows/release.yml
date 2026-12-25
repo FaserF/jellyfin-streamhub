@@ -74,6 +74,10 @@ permissions:
   contents: write
   packages: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     uses: FaserF/repo-template/.github/workflows/reusable-release.yml@v8

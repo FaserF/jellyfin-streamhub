@@ -1,5 +1,5 @@
                     <!-- Jellyfin Newsletter Settings -->
-                    <div class="verticalSection" style="margin-top: 24px; border-top: 1px solid rgba(255,255,255,0.15); padding-top: 20px;">
+                    <div class="verticalSection" style="margin-top: 24px; border-top: 1px solid var(--faserf-border); padding-top: 20px;">
                         <h2>Jellyfin Newsletter (Built-in)</h2>
                         <div class="checkboxContainer"><label><input id="chkEnableNewsletter" type="checkbox" is="emby-checkbox" /><span>Enable Weekly Newsletter Task</span></label></div>
                         <div class="selectContainer">
@@ -11,8 +11,8 @@
                             </select>
                         </div>
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterRecipients">Recipients (comma-separated)</label><input id="txtNewsletterRecipients" type="text" is="emby-input" placeholder="user1@example.com,user2@example.com" /></div>
-                        <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterSenderEmail">Sender Email</label><input id="txtNewsletterSenderEmail" type="text" is="emby-input" placeholder="Jellyfin &lt;hermes@fabiseitz.de&gt;" /></div>
-                        <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterJellyfinUrl">Public Jellyfin URL</label><input id="txtNewsletterJellyfinUrl" type="text" is="emby-input" placeholder="https://stream.fabiseitz.de" /></div>
+                        <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterSenderEmail">Sender Email</label><input id="txtNewsletterSenderEmail" type="text" is="emby-input" placeholder="Jellyfin &lt;noreply@example.com&gt;" /></div>
+                        <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterJellyfinUrl">Public Jellyfin URL</label><input id="txtNewsletterJellyfinUrl" type="text" is="emby-input" placeholder="https://jellyfin.example.com" /></div>
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterObservedDays">Observed Period (Days)</label><input id="txtNewsletterObservedDays" type="number" is="emby-input" min="1" max="90" /></div>
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterMaxItems">Max Highlight Cards per Section</label><input id="txtNewsletterMaxItems" type="number" is="emby-input" min="1" max="50" /></div>
                         <div class="checkboxContainer"><label><input id="chkNewsletterExcludeAnime" type="checkbox" is="emby-checkbox" /><span>Exclude Anime Content</span></label></div>
@@ -50,13 +50,13 @@
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterSeerrUrl">Public Seerr / Jellyseerr URL (optional — adds request link in footer)</label><input id="txtNewsletterSeerrUrl" type="url" is="emby-input" placeholder="https://watch.example.com" /></div>
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterEmailFooterText">Footer Text Template</label><input id="txtNewsletterEmailFooterText" type="text" is="emby-input" placeholder="Automated Media Newsletter" /></div>
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterCustomHtmlTemplate">Custom Full HTML Template (optional — leave empty for built-in modern layout)</label><textarea id="txtNewsletterCustomHtmlTemplate" is="emby-textarea" rows="4" class="emby-input" style="width:100%;font-family:monospace;"></textarea></div>
-                        <div class="fieldDescription" style="background:rgba(255,255,255,0.05);padding:10px;border-radius:6px;margin-top:8px;line-height:1.5;">
+                        <div class="fieldDescription" style="background:var(--faserf-surface-2);border:1px solid var(--faserf-border);padding:10px;border-radius:6px;margin-top:8px;line-height:1.5;">
                             <strong>Available Template Variables:</strong><br/>
                             <code>{{Title}}</code> (Email Title) · <code>{{Subtitle}}</code> · <code>{{PeriodStart}}</code> (dd.MM.yyyy) · <code>{{PeriodEnd}}</code> (dd.MM.yyyy) · <code>{{PeriodDays}}</code><br/>
                             <code>{{TotalMovies}}</code> · <code>{{MoviesJellyfin}}</code> · <code>{{MoviesEmby}}</code> · <code>{{TotalSeries}}</code> · <code>{{SeriesJellyfin}}</code> · <code>{{SeriesEmby}}</code><br/>
                             <code>{{ServerUrl}}</code> · <code>{{CtaLabel}}</code> · <code>{{FooterText}}</code> · <code>{{MovieHighlightsHtml}}</code> · <code>{{SeriesHighlightsHtml}}</code> · <code>{{RemainingMoviesCount}}</code> · <code>{{RemainingSeriesCount}}</code>
                         </div>
-                        <div style="margin-top:16px;padding:12px;border:1px solid rgba(255,255,255,0.15);border-radius:8px;background:rgba(0,0,0,0.2);">
+                        <div style="margin-top:16px;padding:12px;border:1px solid var(--faserf-border);border-radius:8px;background:var(--faserf-surface-2);">
                             <h3 style="margin-top:0;">Newsletter Preview &amp; Live Test</h3>
                             <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterTestRecipient">Test Recipient Email (optional — overrides configured recipients)</label><input id="txtNewsletterTestRecipient" type="email" is="emby-input" placeholder="you@example.com" /></div>
                             <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtNewsletterTestSinceDate">Force Changes Since Date (optional — overrides last-sent timestamp)</label><input id="txtNewsletterTestSinceDate" type="date" is="emby-input" /></div>
@@ -68,13 +68,13 @@
                             <div id="newsletterTestStatus" role="status" aria-live="polite" class="fieldDescription" style="margin-top:8px;"></div>
                             <div id="newsletterPreviewWrap" style="display:none;margin-top:12px;">
                                 <div id="newsletterPreviewMeta" class="fieldDescription" style="margin-bottom:6px;font-weight:bold;"></div>
-                                <iframe id="newsletterPreviewFrame" sandbox="allow-same-origin" style="width:100%;height:520px;border:1px solid rgba(255,255,255,0.2);border-radius:8px;background:var(--faserf-surface);"></iframe>
+                                <iframe id="newsletterPreviewFrame" sandbox="allow-same-origin" style="width:100%;height:520px;border:1px solid var(--faserf-border);border-radius:8px;background:var(--faserf-surface);"></iframe>
                             </div>
                         </div>
                     </div>
 
-                    <details style="margin-top: 24px; border-top: 1px solid rgba(255,255,255,0.12); padding-top: 12px;">
-                        <summary style="cursor: pointer; font-weight: 600; opacity: 0.78;">Optional Modules (Isolated Misc Library)</summary>
+                    <details style="margin-top: 24px; border-top: 1px solid var(--faserf-border); padding-top: 12px;">
+                        <summary style="cursor: pointer; font-weight: 600; color: var(--faserf-text-muted);">Optional Modules (Isolated Misc Library)</summary>
                         <div style="margin-top: 12px;">
                             <div class="checkboxContainer checkboxContainer-withDescription">
                                 <label class="emby-checkbox-label">

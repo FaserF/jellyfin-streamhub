@@ -1,5 +1,5 @@
                 <!-- Interactive On-Demand AI Recommendations Panel -->
-                <div class="verticalSection" style="margin-top: 32px; border-top: 1px solid rgba(255,255,255,0.15); padding-top: 20px;">
+                <div class="verticalSection" style="margin-top: 32px; border-top: 1px solid var(--faserf-border); padding-top: 20px;">
                     <h2>On-Demand AI Recommendations</h2>
                     <div class="selectContainer">
                         <label class="selectLabel" for="selectRecUser">Jellyfin User</label>
@@ -44,11 +44,11 @@
                         <button is="emby-button" type="button" id="btnGenerateRecommendations" class="raised button-submit">
                             <span>Generate Recommendations</span>
                         </button>
-                        <span id="recStatusText" role="status" aria-live="polite" style="margin-left: 12px; font-size: 0.9em; opacity: 0.85;"></span>
+                        <span id="recStatusText" role="status" aria-live="polite" style="margin-left: 12px; font-size: 0.9em; color: var(--faserf-text-muted);"></span>
                     </div>
                     <div id="recResultsGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 16px;"></div>
                     <!-- Category 3: Mediathek (ARD, ZDF, ORF, SRF, KiKA, ARTE, 3sat) -->
-                    <div class="verticalSection" style="margin-top: 24px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 16px;">
+                    <div class="verticalSection" style="margin-top: 24px; border-top: 1px solid var(--faserf-border); padding-top: 16px;">
                         <div class="checkboxContainer checkboxContainer-withDescription">
                             <label class="emby-checkbox-label">
                                 <input is="emby-checkbox" type="checkbox" id="chkEnableMediathek" />
@@ -136,7 +136,7 @@
                                     <span>Enable Multi-Source Instance Merging (Local Prio 1 + Stream Prio 2)</span>
                                 </label>
                             </div>
-                            <div style="margin-top: 14px; padding: 12px; background: rgba(255,255,255,0.04); border-radius: 6px;">
+                            <div style="margin-top: 14px; padding: 12px; background: var(--faserf-surface-2); border: 1px solid var(--faserf-border); border-radius: 6px;">
                                 <h3 style="margin-top: 0;">Smart Request / Add Mediathek Subscription</h3>
                                 <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end;">
                                     <div style="flex: 2; min-width: 180px;">
@@ -151,7 +151,7 @@
                                         <span>Request &amp; Subscribe</span>
                                     </button>
                                 </div>
-                                <div id="mediathekSubsSummary" style="margin-top: 10px; font-size: 0.88em; opacity: 0.85;"></div>
+                                <div id="mediathekSubsSummary" style="margin-top: 10px; font-size: 0.88em; color: var(--faserf-text-muted);"></div>
                             </div>
                             <p class="fieldDescription" style="margin-top: 10px;">
                                 Mediathek integration powered by <a is="emby-linkbutton" class="button-link" href="https://mediathekviewweb.de/" target="_blank" rel="noopener noreferrer">MediathekViewWeb</a> and <a is="emby-linkbutton" class="button-link" href="https://github.com/CatNoir2006/jellyfin-plugin-MediathekViewDL" target="_blank" rel="noopener noreferrer">CatNoir2006/jellyfin-plugin-MediathekViewDL</a>.
@@ -160,7 +160,7 @@
                     </div>
 
                     <!-- AI Semantic Search Section -->
-                    <div class="verticalSection" style="margin-top: 24px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 16px;">
+                    <div class="verticalSection" style="margin-top: 24px; border-top: 1px solid var(--faserf-border); padding-top: 16px;">
                         <div class="checkboxContainer checkboxContainer-withDescription">
                             <label class="emby-checkbox-label">
                                 <input is="emby-checkbox" type="checkbox" id="chkAiSearchEnabled" />

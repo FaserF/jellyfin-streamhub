@@ -25,7 +25,7 @@ public class NewsletterTests
             series,
             new DateTime(2026, 12, 4, 0, 0, 0, DateTimeKind.Utc),
             new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc),
-            "https://stream.fabiseitz.de",
+            "https://jellyfin.example.com",
             12,
             new Jellyfin.Plugin.StreamHub.Configuration.PluginConfiguration { NewsletterLanguage = "de" });
 

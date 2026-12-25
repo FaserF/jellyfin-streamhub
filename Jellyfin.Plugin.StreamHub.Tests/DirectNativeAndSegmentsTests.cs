@@ -17,11 +17,11 @@ public class DirectNativeAndSegmentsTests
     }
 
     [Theory]
-    [InlineData("https://stream.fabiseitz.de/AnimeKai/Stream/consumet/hianime/2928.mkv", true)]
-    [InlineData("https://stream.fabiseitz.de/StreamHub/Stream/consumet/hianime/123.mkv", true)]
+    [InlineData("https://jellyfin.example.com/AnimeKai/Stream/consumet/hianime/2928.mkv", true)]
+    [InlineData("https://jellyfin.example.com/StreamHub/Stream/consumet/hianime/123.mkv", true)]
     [InlineData("http://consumet-proxy:3000/anime/hianime/watch/abc", true)]
     [InlineData("http://consumet-proxy:3000/anime/hianime/stream/55105", true)]
-    [InlineData("https://stream.fabiseitz.de/StreamHub/DirectStream/anime?aniListId=1&ep=1", false)]
+    [InlineData("https://jellyfin.example.com/StreamHub/DirectStream/anime?aniListId=1&ep=1", false)]
     public void DirectStrmMigrationService_ShouldDetectAllConsumetUrlVariants(string url, bool expected)
     {
         DirectStrmMigrationService.IsConsumetStrmUrl(url).Should().Be(expected);

@@ -1,6 +1,24 @@
 (function (ns) {
     "use strict";
 
+    function escapeHtml(val) {
+        if (val === null || val === undefined) return "";
+        return String(val).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+    ns.escapeHtml = ns.escapeHtml || escapeHtml;
+    escapeHtml = ns.escapeHtml;
+
+    function safeHttpsUrl(val) {
+        if (val === null || val === undefined) return "";
+        var s = String(val).trim();
+        if (!s) return "";
+        if (/^https?:\/\//i.test(s)) return s;
+        if (s.charAt(0) === "/" && s.charAt(1) !== "/") return s;
+        return "";
+    }
+    ns.safeHttpsUrl = ns.safeHttpsUrl || safeHttpsUrl;
+    safeHttpsUrl = ns.safeHttpsUrl;
+
     function toast(message, variant) {
         var ui = window.FaserFJellyfinUI;
         if (ui && typeof ui.showToast === "function") {
@@ -26,8 +44,8 @@
         }
         listEl.innerHTML = subs.map(function (s, idx) {
             return "<div class='sh-sub-row'>" +
-                "<span><b>" + (s.Provider || "Eporner") + "</b> [" + (s.Type || "Keyword") + "]: " + (s.Query || "") + "</span>" +
-                "<button type='button' class='raised btnRemoveMiscSub sh-btn-xs' data-idx='" + idx + "'>Remove</button>" +
+                "<span><b>" + escapeHtml(s.Provider || "Eporner") + "</b> [" + escapeHtml(s.Type || "Keyword") + "]: " + escapeHtml(s.Query || "") + "</span>" +
+                "<button type='button' class='raised btnRemoveMiscSub sh-btn-xs' data-idx='" + escapeHtml(idx) + "'>Remove</button>" +
                 "</div>";
         }).join("");
         listEl.querySelectorAll(".btnRemoveMiscSub").forEach(function (btn) {
@@ -135,7 +153,7 @@
                 var data = typeof res === "string" ? JSON.parse(res) : res;
                 var st = data.Status || data.status || {};
                 var c = st.ConsumetProxyStatus || st.consumetProxyStatus || {};
-                page.querySelector("#vpnStatusBadge").innerHTML = "Started: <b>" + (data.Started || data.started) + "</b> | Proxy: <b>" + (st.ProxyReachable || st.proxyReachable) + "</b> | Exit IP: <code>" + (c.exitIp || "-") + "</code>";
+                page.querySelector("#vpnStatusBadge").innerHTML = "Started: <b>" + escapeHtml(data.Started || data.started) + "</b> | Proxy: <b>" + escapeHtml(st.ProxyReachable || st.proxyReachable) + "</b> | Exit IP: <code>" + escapeHtml(c.exitIp || "-") + "</code>";
             }).catch(function (err) {
                 Dashboard.hideLoadingMsg();
                 page.querySelector("#vpnStatusBadge").innerText = "Error: " + ((err && err.message) || JSON.stringify(err));
@@ -161,15 +179,17 @@
             var s = report.Summary || {};
             var gb = ((s.TotalReclaimableBytes || 0) / (1024 * 1024 * 1024)).toFixed(2);
             page.querySelector("#migrationSummary").innerHTML =
-                "Plan: <code>" + (latestPlanId || "-") + "</code> | Anime: <b>" + (s.TotalAnimeTitles || 0) + "</b> | Eligible: <b>" + (s.EligibleItems || 0) +
-                "</b> | Warnings: <b class='sh-warn-text'>" + (s.WarnedItems || 0) + "</b> | Not Found: <b>" + (s.NotFoundItems || 0) +
-                "</b> | Reclaimable: <b>" + gb + " GB</b>";
+                "Plan: <code>" + escapeHtml(latestPlanId || "-") + "</code> | Anime: <b>" + escapeHtml(s.TotalAnimeTitles || 0) + "</b> | Eligible: <b>" + escapeHtml(s.EligibleItems || 0) +
+                "</b> | Warnings: <b class='sh-warn-text'>" + escapeHtml(s.WarnedItems || 0) + "</b> | Not Found: <b>" + escapeHtml(s.NotFoundItems || 0) +
+                "</b> | Reclaimable: <b>" + escapeHtml(gb) + " GB</b>";
             var html = "<table class='sh-mig-table'><thead><tr><th>Title</th><th>Type</th><th>Eligible</th><th>Warn</th><th>GB</th><th>Override Warnings</th></tr></thead><tbody>";
             (report.Titles || []).forEach(function (t) {
                 var tGb = ((t.ReclaimableBytes || 0) / (1024 * 1024 * 1024)).toFixed(2);
-                var warnText = (t.Warnings && t.Warnings.length) ? "<div class='sh-warn-note'>" + t.Warnings.join("; ") + "</div>" : "";
-                var chk = (t.WarnedCount > 0) ? "<input type='checkbox' class='chkMigrationOverride' data-key='" + t.Key + "' aria-label='Force override warnings for " + t.Title + "' /> Force" : "-";
-                html += "<tr><td>" + t.Title + warnText + "</td><td>" + t.MediaType + "</td><td>" + t.EligibleCount + "</td><td>" + t.WarnedCount + "</td><td>" + tGb + "</td><td>" + chk + "</td></tr>";
+                var warnText = (t.Warnings && t.Warnings.length) ? "<div class='sh-warn-note'>" + escapeHtml(t.Warnings.join("; ")) + "</div>" : "";
+                var safeKey = escapeHtml(t.Key);
+                var safeTitle = escapeHtml(t.Title);
+                var chk = (t.WarnedCount > 0) ? "<input type='checkbox' class='chkMigrationOverride' data-key='" + safeKey + "' aria-label='Force override warnings for " + safeTitle + "' /> Force" : "-";
+                html += "<tr><td>" + safeTitle + warnText + "</td><td>" + escapeHtml(t.MediaType) + "</td><td>" + escapeHtml(t.EligibleCount) + "</td><td>" + escapeHtml(t.WarnedCount) + "</td><td>" + escapeHtml(tGb) + "</td><td>" + chk + "</td></tr>";
             });
             html += "</tbody></table>";
             page.querySelector("#migrationResults").innerHTML = html;
@@ -231,7 +251,7 @@
                 var id = lib.Id || lib.id;
                 var name = lib.Name || lib.name;
                 var checked = (lib.SelectedByDefault || lib.selectedByDefault) ? "checked" : "";
-                return "<label class='sh-rec-lib'><input type='checkbox' class='chkRecLib' value='" + id + "' " + checked + " /> " + name + "</label>";
+                return "<label class='sh-rec-lib'><input type='checkbox' class='chkRecLib' value='" + escapeHtml(id) + "' " + checked + " /> " + escapeHtml(name) + "</label>";
             }).join("");
         }
 
@@ -244,7 +264,8 @@
                 listEl.innerHTML = items.map(function (d) {
                     var title = d.Title || d.title || "";
                     var reason = d.Reason || d.reason || "already_seen";
-                    return "<span class='sh-dismiss-chip'>" + title + " (" + reason + ") <a href='#' class='btnUndoDismiss sh-dismiss-undo' aria-label='Undo dismiss " + title.replace(/'/g, "&#39;") + "' data-title='" + title.replace(/'/g, "&#39;") + "'>&times;</a></span>";
+                    var safeTitle = escapeHtml(title);
+                    return "<span class='sh-dismiss-chip'>" + safeTitle + " (" + escapeHtml(reason) + ") <button type='button' class='btnUndoDismiss sh-dismiss-undo' aria-label='Undo dismiss " + safeTitle + "' data-title='" + safeTitle + "'>&times;</button></span>";
                 }).join("");
                 Array.prototype.slice.call(listEl.querySelectorAll(".btnUndoDismiss")).forEach(function (btn) {
                     btn.addEventListener("click", function (ev) {
@@ -262,7 +283,7 @@
             recUsersCache = users || [];
             var sel = page.querySelector("#selectRecUser");
             sel.innerHTML = recUsersCache.map(function (u) {
-                return "<option value='" + (u.Id || u.id) + "'>" + (u.Name || u.name) + "</option>";
+                return "<option value='" + escapeHtml(u.Id || u.id) + "'>" + escapeHtml(u.Name || u.name) + "</option>";
             }).join("");
             if (recUsersCache.length > 0) {
                 var firstId = recUsersCache[0].Id || recUsersCache[0].id;
@@ -308,22 +329,23 @@
                     var eps = it.EpisodeCount || it.episodeCount;
                     var audio = it.AudioInfo || it.audioInfo || "";
                     var reason = it.Reason || it.reason || "";
-                    var poster = it.PosterUrl || it.posterUrl || "";
+                    var poster = safeHttpsUrl(it.PosterUrl || it.posterUrl || "");
                     var rating = it.Rating || it.rating;
                     var tmdbId = it.TmdbId || it.tmdbId || "";
                     var slug = it.Slug || it.slug || "";
                     var mediaType = it.MediaType || it.mediaType || "series";
-                    var imgHtml = poster ? "<img src='" + poster + "' alt='" + title.replace(/'/g, "&#39;") + "' class='sh-rec-poster' />" : "";
-                    return "<div class='recCard sh-rec-card' data-idx='" + idx + "'>" +
+                    var safeTitle = escapeHtml(title);
+                    var imgHtml = poster ? "<img src='" + escapeHtml(poster) + "' alt='" + safeTitle + "' class='sh-rec-poster' />" : "";
+                    return "<div class='recCard sh-rec-card' data-idx='" + escapeHtml(idx) + "'>" +
                         "<div class='sh-rec-card-head'>" + imgHtml +
-                        "<div class='sh-rec-body'><div class='sh-rec-title'>" + title + (year ? " (" + year + ")" : "") + "</div>" +
-                        "<div class='sh-rec-meta'>" + mediaType + (eps ? " &bull; " + eps + " eps" : "") + (rating ? " &bull; &#9733; " + Number(rating).toFixed(1) : "") + "</div>" +
-                        (audio ? "<div class='sh-rec-audio'>" + audio + "</div>" : "") +
+                        "<div class='sh-rec-body'><div class='sh-rec-title'>" + safeTitle + (year ? " (" + escapeHtml(year) + ")" : "") + "</div>" +
+                        "<div class='sh-rec-meta'>" + escapeHtml(mediaType) + (eps ? " &bull; " + escapeHtml(eps) + " eps" : "") + (rating ? " &bull; &#9733; " + escapeHtml(Number(rating).toFixed(1)) : "") + "</div>" +
+                        (audio ? "<div class='sh-rec-audio'>" + escapeHtml(audio) + "</div>" : "") +
                         "</div></div>" +
-                        "<div class='sh-rec-reason'>" + reason + "</div>" +
+                        "<div class='sh-rec-reason'>" + escapeHtml(reason) + "</div>" +
                         "<div class='sh-rec-actions'>" +
-                        "<button type='button' class='raised button-submit btnRecRequest sh-rec-btn' data-title='" + title.replace(/'/g, "&#39;") + "' data-slug='" + slug + "' data-tmdb='" + tmdbId + "' data-type='" + mediaType + "'>Request</button>" +
-                        "<button type='button' class='raised btnRecDismiss sh-rec-btn' data-title='" + title.replace(/'/g, "&#39;") + "'>Already Seen / Dismiss</button>" +
+                        "<button type='button' class='raised button-submit btnRecRequest sh-rec-btn' data-title='" + safeTitle + "' data-slug='" + escapeHtml(slug) + "' data-tmdb='" + escapeHtml(tmdbId) + "' data-type='" + escapeHtml(mediaType) + "'>Request</button>" +
+                        "<button type='button' class='raised btnRecDismiss sh-rec-btn' data-title='" + safeTitle + "'>Already Seen / Dismiss</button>" +
                         "</div></div>";
                 }).join("");
 

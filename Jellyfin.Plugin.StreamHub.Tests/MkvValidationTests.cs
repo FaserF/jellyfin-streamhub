@@ -257,20 +257,20 @@ public class MkvValidationTests
     public void ConvertConsumetMkvStrmUrlToHls_ConvertsCleanlyAndSkipsYtDub()
     {
         Assert.Equal(
-            "https://stream.fabiseitz.de/AnimeKai/ConsumetHls/hianime/26631/master.m3u8?category=dub",
+            "https://jellyfin.example.com/AnimeKai/ConsumetHls/hianime/26631/master.m3u8?category=dub",
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.ConvertConsumetMkvStrmUrlToHls(
-                "https://stream.fabiseitz.de/AnimeKai/Stream/consumet/hianime/26631.mkv",
+                "https://jellyfin.example.com/AnimeKai/Stream/consumet/hianime/26631.mkv",
                 "dub"));
 
         Assert.Equal(
-            "https://stream.fabiseitz.de/AnimeKai/ConsumetHls/hianime/26631/master.m3u8?category=sub",
+            "https://jellyfin.example.com/AnimeKai/ConsumetHls/hianime/26631/master.m3u8?category=sub",
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.ConvertConsumetMkvStrmUrlToHls(
-                "https://stream.fabiseitz.de/AnimeKai/Stream/consumet/hianime/26631.mkv?category=sub",
+                "https://jellyfin.example.com/AnimeKai/Stream/consumet/hianime/26631.mkv?category=sub",
                 "dub"));
 
         Assert.Null(
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.ConvertConsumetMkvStrmUrlToHls(
-                "https://stream.fabiseitz.de/AnimeKai/Stream/consumet/hianime/26631.mkv?category=sub&ytDub=abc123",
+                "https://jellyfin.example.com/AnimeKai/Stream/consumet/hianime/26631.mkv?category=sub&ytDub=abc123",
                 "dub"));
     }
 

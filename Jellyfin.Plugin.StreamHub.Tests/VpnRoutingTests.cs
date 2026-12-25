@@ -14,7 +14,7 @@ public class VpnRoutingTests
             EnableVpn = true,
             VpnMode = "KomodoOnDemand",
             VpnRouteScope = "UncertainOnly",
-            VpnProxyUrl = "http://172.17.0.1:18888"
+            VpnProxyUrl = "http://203.0.113.10:18888"
         };
 
         Assert.True(VpnRoutingService.IsLegallyUncertain(cfg, "sflix"));

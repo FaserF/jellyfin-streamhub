@@ -84,7 +84,7 @@ public class DirectArrIntegrationTests
     [Fact]
     public void DirectStrmMigrationService_ParsesConsumetUrlsAndEpisodeNumbers()
     {
-        DirectStrmMigrationService.IsConsumetStrmUrl("https://stream.fabiseitz.de/AnimeKai/Stream/consumet/hianime/123.mkv").Should().BeTrue();
+        DirectStrmMigrationService.IsConsumetStrmUrl("https://jellyfin.example.com/AnimeKai/Stream/consumet/hianime/123.mkv").Should().BeTrue();
         DirectStrmMigrationService.IsConsumetStrmUrl("https://pixeldrain.net/api/file/abc").Should().BeFalse();
         DirectStrmMigrationService.IsConsumetStrmUrl("http://127.0.0.1:8096/api/youtubePlugin/stream/xyz").Should().BeFalse();
 

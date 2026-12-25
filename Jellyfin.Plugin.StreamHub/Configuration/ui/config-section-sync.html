@@ -1,5 +1,5 @@
                     <!-- Sync Status & Manual Action -->
-                    <div class="verticalSection" style="margin-top: 28px; padding: 18px; background-color: rgba(0, 0, 0, 0.2); border-radius: 8px;">
+                    <div class="verticalSection" style="margin-top: 28px; padding: 18px; background-color: var(--faserf-surface-2); border: 1px solid var(--faserf-border); border-radius: 8px;">
                         <h2>Sync Status &amp; Manual Run</h2>
                         <div id="lblSyncStatus" style="line-height: 1.6; margin-bottom: 14px;">
                             <em>Loading multi-provider status...</em>
@@ -65,7 +65,7 @@
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtConsumetProxyApiKey">Consumet Proxy API Key (X-Proxy-Api-Key)</label><input id="txtConsumetProxyApiKey" type="password" is="emby-input" placeholder="Shared secret from Infisical" /></div>
                         <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtStreamSigningSecret">Stream HMAC Signing Secret</label><input id="txtStreamSigningSecret" type="password" is="emby-input" placeholder="HMAC-SHA256 secret for .strm URLs" /></div>
                     </div>
-                    <div class="verticalSection" style="margin-top: 24px; padding: 14px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px;">
+                    <div class="verticalSection" style="margin-top: 24px; padding: 14px; border: 1px solid var(--faserf-border); border-radius: 6px;">
                         <h2 class="sectionTitle">Universal VPN &amp; Privacy Routing (On-Demand)</h2>
                         <div class="checkboxContainer checkboxContainer-withDescription"><label class="emby-checkbox-label"><input id="chkEnableVpn" type="checkbox" is="emby-checkbox" /><span>Enable Universal VPN Routing for Uncertain Providers (sflix, flixhq, hianime, etc.)</span></label></div>
                         <div class="selectContainer">
@@ -77,7 +77,7 @@
                                 <option value="KomodoOnDemand">Komodo On-Demand Stack + HTTP Proxy (Recommended)</option>
                             </select>
                         </div>
-                        <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtVpnProxyUrl">VPN Proxy URL</label><input id="txtVpnProxyUrl" type="text" is="emby-input" placeholder="http://172.17.0.1:18888" /></div>
+                        <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="txtVpnProxyUrl">VPN Proxy URL</label><input id="txtVpnProxyUrl" type="text" is="emby-input" placeholder="http://your-proxy:port" /></div>
                         <div class="selectContainer">
                             <label class="selectLabel" for="selectVpnRouteScope">VPN Route Scope</label>
                             <select is="emby-select" id="selectVpnRouteScope" class="emby-select-withcolor emby-select">
@@ -105,7 +105,7 @@
                             <span id="vpnStatusBadge" role="status" aria-live="polite" style="margin-left: 10px; font-size: 0.9em;"></span>
                         </div>
                     </div>
-                    <div class="verticalSection" style="margin-top: 24px; padding: 14px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px;">
+                    <div class="verticalSection" style="margin-top: 24px; padding: 14px; border: 1px solid var(--faserf-border); border-radius: 6px;">
                         <h2 class="sectionTitle">Rclone / Cloud Pool &rarr; AnimeKai .strm Migration</h2>
                         <div class="fieldDescription" style="margin-bottom: 10px;">Scans your rclone mount for anime series &amp; movies, compares resolution &amp; audio languages against AnimeKai, flags higher-quality or German-dubbed releases with a warning, and replaces eligible files with verified .strm pointers after confirmation.</div>
                         <div class="inputContainer">
@@ -186,7 +186,7 @@
                     </div>
 
                     <!-- AI Recommendations (OmniRoute) -->
-                    <div class="verticalSection" style="margin-top: 24px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 16px;">
+                    <div class="verticalSection" style="margin-top: 24px; border-top: 1px solid var(--faserf-border); padding-top: 16px;">
                         <h2>AI &amp; Trending Recommendations (OmniRoute + Seerr)</h2>
                         <div class="fieldDescription" style="margin-bottom: 12px;">
                             Generates personalized anime &amp; media recommendations from any Jellyfin user's watch history, optionally powered by OmniRoute AI and current Trending/Top-Airing feeds, with 1-click or automatic Seerr/internal provisioning.
@@ -364,7 +364,7 @@
                     </div>
 
                     <!-- Direct Streaming Channels, Lossless Music & OpenSubsonic -->
-                    <div class="verticalSection" style="margin-top: 24px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 16px;">
+                    <div class="verticalSection" style="margin-top: 24px; border-top: 1px solid var(--faserf-border); padding-top: 16px;">
                         <h2 class="sectionTitle">Direct Streaming Channels, Lossless Music &amp; OpenSubsonic</h2>
                         <div class="checkboxContainer checkboxContainer-withDescription">
                             <label><input id="chkEnableStreamingChannels" type="checkbox" is="emby-checkbox" /><span>Enable Direct Streaming Channels (Anime, Movies &amp; TV, Music)</span></label>

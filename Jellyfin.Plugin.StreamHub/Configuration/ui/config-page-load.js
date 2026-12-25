@@ -2,6 +2,25 @@
     "use strict";
     var pluginId = "aaf63d7c-95e2-4cda-a6fc-7fbea2b90f8a";
 
+    function escapeHtml(val) {
+        if (val === null || val === undefined) return "";
+        return String(val)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
+    function safeHttpsUrl(val) {
+        if (val === null || val === undefined) return "";
+        var s = String(val).trim();
+        if (!s) return "";
+        if (/^https?:\/\//i.test(s)) return s;
+        if (s.charAt(0) === "/" && s.charAt(1) !== "/") return s;
+        return "";
+    }
+
             function toggleSection(chkId, sectionId) {
                 var chk = document.querySelector("#" + chkId);
                 var sec = document.querySelector("#" + sectionId);
@@ -214,7 +233,7 @@
                     page.querySelector("#chkEnableNewsletter").checked = config.EnableNewsletter === true;
                     page.querySelector("#selectNewsletterTransport").value = config.NewsletterEmailTransport || "auto";
                     page.querySelector("#txtNewsletterRecipients").value = config.NewsletterRecipients || "";
-                    page.querySelector("#txtNewsletterSenderEmail").value = config.NewsletterSenderEmail || "Jellyfin <hermes@fabiseitz.de>";
+                    page.querySelector("#txtNewsletterSenderEmail").value = config.NewsletterSenderEmail || "Jellyfin <noreply@example.com>";
                     page.querySelector("#txtNewsletterJellyfinUrl").value = config.NewsletterJellyfinUrl || "";
                     page.querySelector("#txtNewsletterObservedDays").value = config.NewsletterObservedDays || 7;
                     page.querySelector("#txtNewsletterMaxItems").value = config.NewsletterMaxDisplayedItems || 12;
@@ -328,20 +347,20 @@
                     var resolvedLibrary = status.resolvedTargetLibraryPath || status.ResolvedTargetLibraryPath || "/data/tv";
                     var symlinkActive = (status.isSymlinkActive || status.IsSymlinkActive) ? "Active (Offloaded to " + resolvedStorage + ")" : "Direct";
 
-                    statusEl.innerHTML = "<strong>Overall Status:</strong> " + syncStatus +
-                        "<br><strong>Active Providers:</strong> " + activeProviders +
-                        "<br><strong>Total Synced Episodes:</strong> " + totalEpisodes +
-                        "<br><strong>Physical Storage Root:</strong> " + resolvedStorage +
-                        "<br><strong>Target TV Library Root:</strong> " + resolvedLibrary +
-                        "<br><strong>Symlink Offloading:</strong> " + symlinkActive +
-                        "<br><strong>Last Sync:</strong> " + lastSync;
+                    statusEl.innerHTML = "<strong>Overall Status:</strong> " + escapeHtml(syncStatus) +
+                        "<br><strong>Active Providers:</strong> " + escapeHtml(activeProviders) +
+                        "<br><strong>Total Synced Episodes:</strong> " + escapeHtml(totalEpisodes) +
+                        "<br><strong>Physical Storage Root:</strong> " + escapeHtml(resolvedStorage) +
+                        "<br><strong>Target TV Library Root:</strong> " + escapeHtml(resolvedLibrary) +
+                        "<br><strong>Symlink Offloading:</strong> " + escapeHtml(symlinkActive) +
+                        "<br><strong>Last Sync:</strong> " + escapeHtml(lastSync);
                 }).catch(function() {
                     // Fallback to Rezero/Status
                     ApiClient.getJSON(ApiClient.getUrl("Rezero/Status")).then(function (status) {
                         var statusEl = page.querySelector("#lblSyncStatus");
-                        statusEl.innerHTML = "<strong>Status:</strong> " + (status.lastSyncStatus || "Ready") +
-                            "<br><strong>Total Synced:</strong> " + (status.totalSyncedEpisodes || 0) +
-                            "<br><strong>Physical Storage:</strong> " + (status.resolvedStoragePath || "Auto");
+                        statusEl.innerHTML = "<strong>Status:</strong> " + escapeHtml(status.lastSyncStatus || "Ready") +
+                            "<br><strong>Total Synced:</strong> " + escapeHtml(status.totalSyncedEpisodes || 0) +
+                            "<br><strong>Physical Storage:</strong> " + escapeHtml(status.resolvedStoragePath || "Auto");
                     }).catch(function() {});
                 });
             }
@@ -367,19 +386,20 @@
                         var list = groups[kind] || [];
                         if (!list.length) return;
                         html += '<div style="margin:10px 0 6px;font-weight:600;">' + labels[kind] + '</div>';
-                        html += '<table style="width:100%;border-collapse:collapse;font-size:0.9em;"><thead><tr style="text-align:left;opacity:0.75;"><th>Provider</th><th>VPN</th><th>Stream</th><th>Seerr Scan</th><th>Test</th></tr></thead><tbody>';
+                        html += '<table style="width:100%;border-collapse:collapse;font-size:0.9em;"><thead><tr style="text-align:left;color:var(--faserf-text-muted);"><th>Provider</th><th>VPN</th><th>Stream</th><th>Seerr Scan</th><th>Test</th></tr></thead><tbody>';
                         list.forEach(function (p) {
-                            var id = p.Id;
+                            var id = String(p.Id || "");
+                            var safeId = escapeHtml(id);
                             var isOn = enabledSet[id.toLowerCase()] || p.Enabled === true;
                             var isSeerrOn = seerrSet[id.toLowerCase()] || p.SeerrEnabled === true;
                             var vpnBadge = p.RequiresVpn ? '<span style="color:var(--faserf-warn);">VPN Required</span>' : '<span style="color:var(--faserf-ok);">Direct</span>';
-                            var seerrCell = p.SupportsSeerrScan ? '<input type="checkbox" class="chkDynProviderSeerr" data-id="' + id + '"' + (isSeerrOn ? ' checked' : '') + ' />' : '—';
-                            html += '<tr style="border-top:1px solid rgba(255,255,255,0.08);">' +
-                                '<td style="padding:6px 4px;"><strong>' + p.Name + '</strong><div style="opacity:0.7;font-size:0.85em;">' + (p.Description || '') + '</div></td>' +
+                            var seerrCell = p.SupportsSeerrScan ? '<input type="checkbox" class="chkDynProviderSeerr" data-id="' + safeId + '"' + (isSeerrOn ? ' checked' : '') + ' />' : '—';
+                            html += '<tr style="border-top:1px solid var(--faserf-border);">' +
+                                '<td style="padding:6px 4px;"><strong>' + escapeHtml(p.Name) + '</strong><div style="color:var(--faserf-text-muted);font-size:0.85em;">' + escapeHtml(p.Description || '') + '</div></td>' +
                                 '<td>' + vpnBadge + '</td>' +
-                                '<td><input type="checkbox" class="chkDynProviderStream" data-id="' + id + '"' + (isOn ? ' checked' : '') + ' /></td>' +
+                                '<td><input type="checkbox" class="chkDynProviderStream" data-id="' + safeId + '"' + (isOn ? ' checked' : '') + ' /></td>' +
                                 '<td>' + seerrCell + '</td>' +
-                                '<td><button type="button" is="emby-button" class="raised btnTestDynProvider" data-id="' + id + '" style="padding:4px 10px;">Test</button> <span class="dynTestOut" data-id="' + id + '" style="font-size:0.85em;"></span></td>' +
+                                '<td><button type="button" is="emby-button" class="raised btnTestDynProvider" data-id="' + safeId + '" style="padding:4px 10px;">Test</button> <span class="dynTestOut" data-id="' + safeId + '" style="font-size:0.85em;"></span></td>' +
                                 '</tr>';
                         });
                         html += '</tbody></table>';
@@ -391,7 +411,7 @@
                     container.querySelectorAll(".btnTestDynProvider").forEach(function (btn) {
                         btn.addEventListener("click", function () {
                             var id = btn.getAttribute("data-id");
-                            var out = container.querySelector('.dynTestOut[data-id="' + id + '"]');
+                            var out = btn.parentElement ? btn.parentElement.querySelector(".dynTestOut") : null;
                             if (out) out.innerText = "Testing...";
                             ApiClient.ajax({ type: "POST", url: ApiClient.getUrl("StreamHub/VideoSources/Test?source=" + encodeURIComponent(id)), dataType: "json" })
                                 .then(function (r) { if (out) out.innerText = r && r.Problem ? ("FAIL: " + r.Problem) : ("OK (" + (r && r.Seconds ? r.Seconds.toFixed(1) : "?") + "s)"); })
@@ -404,6 +424,8 @@
             }
 
     ns.pluginId = pluginId;
+    ns.escapeHtml = escapeHtml;
+    ns.safeHttpsUrl = safeHttpsUrl;
     ns.toggleSection = toggleSection;
     ns.updateRezeroModeVisibility = updateRezeroModeVisibility;
     ns.loadConfig = loadConfig;
