@@ -37,6 +37,21 @@ public partial class AiRecommendationService
             AddExclusionKeys(dismissedSet, d.Title);
         }
 
+        // Owned-only exclusions for Seerr discovery (new unowned items only).
+        // Local library picks are ALREADY owned by definition — only exclude watched/in-progress/dismissed titles!
+        var watchedOrDismissedLocalSet = new HashSet<string>(dismissedSet, StringComparer.OrdinalIgnoreCase);
+        foreach (var hit in profile.CompletedHits)
+        {
+            AddExclusionKeys(watchedOrDismissedLocalSet, StripBracketSuffix(hit));
+        }
+        if (excludeInProgress)
+        {
+            foreach (var ip in profile.InProgressTitles)
+            {
+                AddExclusionKeys(watchedOrDismissedLocalSet, StripBracketSuffix(ip));
+            }
+        }
+
         var presetDef = EveningPresetSelector.FindByKey(request.Preset) ?? EveningPresetSelector.GetPreset(EveningPresetId.All);
         var freshCatchUp = request.IncludeCatchUpNewEpisodes
             ? profile.CatchUpNewEpisodes
@@ -56,7 +71,7 @@ public partial class AiRecommendationService
         {
             var cached = cacheEntry.CachedEveningFeed;
             var filteredLocal = cached.LocalLibraryPicks
-                .Where(i => !IsTitleExcluded(i.Title, excludedSet))
+                .Where(i => !IsTitleExcluded(i.Title, watchedOrDismissedLocalSet))
                 .ToList();
             var filteredSeerr = cached.SeerrDiscoveryPicks
                 .Where(i => !IsTitleExcluded(i.Title, excludedSet))

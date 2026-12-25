@@ -37,10 +37,13 @@ public partial class UserTasteProfileService
 
             foreach (var lib in libraries)
             {
-                // Skip non-TV/excluded libraries early so we never scan irrelevant items.
+                // Exclude non-TV/excluded libraries early so we never scan irrelevant items.
                 if (lib.Name.Contains("YouTube", StringComparison.OrdinalIgnoreCase) ||
                     lib.Name.Contains("Bücher", StringComparison.OrdinalIgnoreCase) ||
                     lib.Name.Contains("Books", StringComparison.OrdinalIgnoreCase) ||
+                    lib.Name.Contains("Playlist", StringComparison.OrdinalIgnoreCase) ||
+                    lib.Name.Contains("Sammlungen", StringComparison.OrdinalIgnoreCase) ||
+                    lib.Name.Contains("Collection", StringComparison.OrdinalIgnoreCase) ||
                     lib.Name.Contains("Filme", StringComparison.OrdinalIgnoreCase) ||
                     lib.Name.Contains("Movies", StringComparison.OrdinalIgnoreCase))
                 {
@@ -246,6 +249,11 @@ public partial class UserTasteProfileService
         var weights = ProportionalLibraryWeighter.ComputeWeights(inputs);
         foreach (var w in weights)
         {
+            if (w.Mode == LibraryWeightMode.Excluded)
+            {
+                continue;
+            }
+
             profile.LibraryShares[w.Name] = Math.Round(w.EffectiveShare, 4);
             profile.LibraryModes[w.Name] = w.Mode;
             if (!string.IsNullOrWhiteSpace(w.LibraryId))

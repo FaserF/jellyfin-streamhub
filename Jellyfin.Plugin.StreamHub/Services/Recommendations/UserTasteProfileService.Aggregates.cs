@@ -194,10 +194,30 @@ public partial class UserTasteProfileService
 
         if (scoringHits.Count > 0)
         {
-            var animeCount = scoringHits.Count(h => h.IsAnime);
-            profile.AnimeAffinityRatio = Math.Round((double)animeCount / scoringHits.Count, 2);
-            var seriesCount = scoringHits.Count(h => string.Equals(h.MediaType, "tv", StringComparison.OrdinalIgnoreCase));
-            profile.SeriesAffinityRatio = Math.Round((double)seriesCount / scoringHits.Count, 2);
+            // Engagement-weighted ratios reflect real viewing depth instead of letting 1-play batch-synced movies dominate deeply watched/rewatched series.
+            var totalWeight = 0.0;
+            var animeWeight = 0.0;
+            var seriesWeight = 0.0;
+            foreach (var h in scoringHits)
+            {
+                var w = h.IsEmptyShell ? 0.3 : Math.Max(1.0, h.Score);
+                totalWeight += w;
+                if (h.IsAnime)
+                {
+                    animeWeight += w;
+                }
+
+                if (string.Equals(h.MediaType, "tv", StringComparison.OrdinalIgnoreCase))
+                {
+                    seriesWeight += w;
+                }
+            }
+
+            if (totalWeight > 0.0)
+            {
+                profile.AnimeAffinityRatio = Math.Round(animeWeight / totalWeight, 2);
+                profile.SeriesAffinityRatio = Math.Round(seriesWeight / totalWeight, 2);
+            }
         }
 
         var years = scoringHits.Where(h => h.Year.HasValue && h.Year.Value >= 1980).Select(h => h.Year!.Value).OrderBy(y => y).ToList();

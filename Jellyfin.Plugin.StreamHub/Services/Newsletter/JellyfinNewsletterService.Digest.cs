@@ -35,13 +35,32 @@ public sealed partial class JellyfinNewsletterService
         var (_, _, catchUp) = FilterByWatchState(Array.Empty<NewsletterEntry>(), Array.Empty<NewsletterEntry>(), watchState, pref.IncludeWatchedOrInProgress, isDe);
 
         WeeklyDigestResponse digest;
-        if (_recommendationService != null)
+        var cached = useCache ? _cacheStore?.GetUserEntry(userId) : null;
+        if (cached?.CachedEveningFeed != null)
+        {
+            var cFeed = cached.CachedEveningFeed;
+            digest = new WeeklyDigestResponse
+            {
+                UserId = userId,
+                Username = !string.IsNullOrWhiteSpace(cached.Username) ? cached.Username : (user?.Username ?? string.Empty),
+                Language = effectiveLang,
+                PeriodStartUtc = DateTimeOffset.UtcNow.AddDays(-Math.Max(1, config.NewsletterObservedDays)),
+                PeriodEndUtc = DateTimeOffset.UtcNow,
+                GeneratedAtUtc = cFeed.GeneratedAtUtc,
+                CacheHit = true,
+                ActivityTier = cached.ActivityTier,
+                NewEpisodesForYou = catchUp.Count > 0 ? catchUp.Take(12).ToList() : cFeed.CatchUpNewEpisodes.Take(12).ToList(),
+                NewInJellyfinForYou = cFeed.LocalLibraryPicks.Take(12).ToList(),
+                WeekendGemsAndSeerr = cFeed.SeerrDiscoveryPicks.Take(12).ToList(),
+                TasteSummary = cFeed.TasteSummary
+            };
+        }
+        else if (_recommendationService != null)
         {
             digest = await _recommendationService.BuildWeeklyDigestAsync(userId, config, effectiveLang, useCache, cancellationToken).ConfigureAwait(false);
         }
         else
         {
-            var cached = useCache ? _cacheStore?.GetUserEntry(userId) : null;
             if (cached?.CachedWeeklyDigest != null)
             {
                 digest = cached.CachedWeeklyDigest;
@@ -59,11 +78,11 @@ public sealed partial class JellyfinNewsletterService
                     PeriodStartUtc = DateTimeOffset.UtcNow.AddDays(-Math.Max(1, config.NewsletterObservedDays)),
                     PeriodEndUtc = DateTimeOffset.UtcNow,
                     GeneratedAtUtc = DateTimeOffset.UtcNow,
-                    CacheHit = cached?.CachedEveningFeed != null,
+                    CacheHit = false,
                     ActivityTier = cached?.ActivityTier ?? "Active",
                     NewEpisodesForYou = profile?.CatchUpNewEpisodes.Take(10).ToList() ?? new List<CatchUpEpisodeItem>(),
-                    NewInJellyfinForYou = cached?.CachedEveningFeed?.LocalLibraryPicks.Take(10).ToList() ?? new List<RecommendationItem>(),
-                    WeekendGemsAndSeerr = cached?.CachedEveningFeed?.SeerrDiscoveryPicks.Take(10).ToList() ?? new List<RecommendationItem>()
+                    NewInJellyfinForYou = new List<RecommendationItem>(),
+                    WeekendGemsAndSeerr = new List<RecommendationItem>()
                 };
                 _cacheStore?.SaveWeeklyDigest(userId, digest.Username, digest);
             }

@@ -403,8 +403,15 @@ public partial class UserTasteProfileService
                 if (!seenIds.Add(item.Id) ||
                     string.IsNullOrWhiteSpace(item.Name) ||
                     TasteProfileHelpers.IsJunkTitle(item.Name) ||
+                    (!string.IsNullOrWhiteSpace(item.Path) && item.Path.StartsWith("/config/data/data", StringComparison.OrdinalIgnoreCase)) ||
                     (!string.IsNullOrWhiteSpace(item.Path) && item.Path.Contains(miscPath, StringComparison.OrdinalIgnoreCase)) ||
                     HasExcludedTag(item.Tags, excludedTags))
+                {
+                    continue;
+                }
+
+                // Skip federated ghost BoxSet containers masquerading inside movie libraries.
+                if (item.GetBaseItemKind() is not (BaseItemKind.Movie or BaseItemKind.Series))
                 {
                     continue;
                 }

@@ -95,6 +95,25 @@ public sealed class SeerrDiscoveryScorer
                 var animeBonus = (isAnime && profile.AnimeAffinityRatio >= 0.35) ? 6.0 : 0.0;
                 // Penalize completely unseeded generic discover items with zero genre overlap.
                 var zeroMatchPenalty = string.IsNullOrWhiteSpace(seedTitle) && !isAnime && profile.GenreWeights.Count >= 3 && genreAffinity < 0.05 ? -20.0 : 0.0;
+                // Smooth era affinity penalty so 1960s/1980s titles do not beat user-era matches without strong seed affinity.
+                var eraPenalty = 0.0;
+                if (profile.MedianPreferredYear.HasValue && item.Year.HasValue && item.Year.Value > 1900)
+                {
+                    var p25 = profile.P25Year ?? (profile.MedianPreferredYear.Value - 6.0);
+                    if (item.Year.Value < p25 - 12.0)
+                    {
+                        eraPenalty = -18.0;
+                    }
+                    else if (item.Year.Value < p25 - 6.0)
+                    {
+                        eraPenalty = -9.0;
+                    }
+                    else if (item.Year.Value >= p25 - 2.0 && item.Year.Value <= (profile.P75Year ?? (profile.MedianPreferredYear.Value + 4.0)) + 2.0)
+                    {
+                        eraPenalty = 4.0;
+                    }
+                }
+
                 var dropPenalty = AiRecommendationService.ComputeEarlyDropPenalty(item.Title, genres, profile, enableEarlyDropPenalty);
 
                 entry = new ScoredDiscoveryCandidate
@@ -102,7 +121,7 @@ public sealed class SeerrDiscoveryScorer
                     Item = item,
                     GenreAffinity = genreAffinity,
                     IsAnime = isAnime,
-                    Score = (bayesian * 5.0) + voteLog + affinityBonus + animeBonus + baseBonus + unverifiedPenalty + zeroMatchPenalty + dropPenalty,
+                    Score = (bayesian * 5.0) + voteLog + affinityBonus + animeBonus + baseBonus + unverifiedPenalty + zeroMatchPenalty + eraPenalty + dropPenalty,
                     FromSeedRecommendation = isRec
                 };
                 byKey[key] = entry;
