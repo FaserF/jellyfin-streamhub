@@ -91,8 +91,7 @@ public sealed partial class AnimeGapFillService
 
         var baseUrl = config.ConsumetApiUrl.Trim().TrimEnd('/') + "/";
         var provider = string.IsNullOrWhiteSpace(config.ConsumetProvider) ? "hianime" : config.ConsumetProvider.Trim().ToLowerInvariant();
-        var excludedTokens = (config.ConsumetExcludedShows ?? string.Empty)
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var excludedTokens = ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
 
         var http = _httpClientFactory.CreateClient("Consumet");
         var addedFills = 0;
@@ -100,7 +99,10 @@ public sealed partial class AnimeGapFillService
         using var gate = new SemaphoreSlim(4, 4);
 
         var candidates = seriesList
-            .Where(s => IsAnimeCandidate(s) && !ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, s.Name ?? string.Empty))
+            .Where(s => IsAnimeCandidate(s) && !ConsumetLibraryHygieneHelper.IsExcludedMatch(
+                excludedTokens,
+                s.Name,
+                Path.GetFileName(s.Path?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))))
             .ToList();
 
         var tasks = candidates.Select(async series =>
@@ -118,6 +120,12 @@ public sealed partial class AnimeGapFillService
                 var info = await FindMatchingAnimeInfoAsync(http, baseUrl, provider, series, cancellationToken).ConfigureAwait(false);
                 if (info?.Episodes == null || info.Episodes.Count == 0)
                 {
+                    return;
+                }
+
+                if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, info.GetPrimaryTitle(), info.Id))
+                {
+                    _logger.LogInformation("Skipping gap-fill for excluded Consumet match {Title} ({Id}).", info.GetPrimaryTitle(), info.Id);
                     return;
                 }
 

@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Jellyfin Newsletter — Self-Service</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0b0e14;
+      --card: #141820;
+      --surface: #1b202b;
+      --border: #273042;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #00a4dc;
+      --accent-2: #aa5cc3;
+      --ok: #10b981;
+      --err: #ef4444;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f1f5f9;
+        --card: #ffffff;
+        --surface: #f8fafc;
+        --border: #cbd5e1;
+        --text: #0f172a;
+        --muted: #475569;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+    .wrap { max-width: 780px; margin: 0 auto; padding: 28px 16px 48px; }
+    .hero { background: linear-gradient(135deg, var(--accent-2), var(--accent)); border-radius: 14px; padding: 24px; color: #fff; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .hero h1 { margin: 0 0 4px; font-size: 22px; }
+    .hero p { margin: 0; font-size: 14px; opacity: 0.92; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px; margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+    label.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+    input[type="text"], input[type="password"], input[type="email"], select {
+      min-height: 42px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); font-size: 14px; width: 100%;
+    }
+    .toggle-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); margin-bottom: 16px; cursor: pointer; }
+    .toggle-row input { width: 18px; height: 18px; accent-color: var(--accent); }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+    button { min-height: 42px; padding: 10px 18px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-weight: 600; font-size: 14px; cursor: pointer; }
+    button.primary { background: linear-gradient(135deg, var(--accent-2), var(--accent)); border-color: transparent; color: #fff; }
+    button.ghost { background: rgba(255,255,255,0.16); border-color: rgba(255,255,255,0.35); color: #fff; min-height: 36px; padding: 6px 12px; font-size: 13px; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .status { margin-top: 12px; font-size: 13px; min-height: 20px; }
+    .status.ok { color: var(--ok); }
+    .status.err { color: var(--err); }
+    .warn { background: color-mix(in srgb, #f59e0b 16%, transparent); border: 1px solid #f59e0b; border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 14px; }
+    .hidden { display: none !important; }
+    iframe { width: 100%; height: 620px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+    .meta { font-size: 12px; color: var(--muted); margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="hero">
+      <div>
+        <h1>Jellyfin Newsletter</h1>
+        <p id="heroSub">Verwalte deine persönlichen Newsletter-Einstellungen</p>
+      </div>
+      <div id="userBadge" class="hidden" style="display:flex;align-items:center;gap:10px;">
+        <span id="lblUser" style="font-weight:600;font-size:14px;"></span>
+        <button id="btnLogout" type="button" class="ghost">Abmelden</button>
+      </div>
+    </header>
+
+    <section id="loginCard" class="card hidden">
+      <h2 style="margin:0 0 8px;font-size:18px;">Mit Jellyfin anmelden</h2>
+      <p style="margin:0 0 16px;font-size:13px;color:var(--muted);">Melde dich mit deinem Jellyfin-Konto an, um deine persönlichen Newsletter-Einstellungen zu bearbeiten.</p>
+      <form id="loginForm">
+        <div class="grid">
+          <label class="field">Benutzername<input id="txtUser" type="text" autocomplete="username" required /></label>
+          <label class="field">Passwort<input id="txtPass" type="password" autocomplete="current-password" /></label>
+        </div>
+        <div class="actions">
+          <button type="submit" class="primary" id="btnLogin">Anmelden</button>
+        </div>
+        <div id="loginStatus" class="status" role="status" aria-live="polite"></div>
+      </form>
+    </section>
+
+    <section id="prefsCard" class="card hidden">
+      <div id="excludedWarn" class="warn hidden">Dein Konto ist aktuell serverweit vom automatischen Newsletter ausgeschlossen.</div>
+      <label class="toggle-row">
+        <input id="chkEnabled" type="checkbox" />
+        <span><strong>Newsletter aktiviert</strong> — Neue Filme &amp; Serien per E-Mail erhalten</span>
+      </label>
+
+      <div class="grid">
+        <label class="field">
+          Anime-Inhalte
+          <select id="selIncludeAnime">
+            <option value="">Server-Standard</option>
+            <option value="true">Ja, Anime einschließen</option>
+            <option value="false">Nein, ohne Anime</option>
+          </select>
+        </label>
+        <label class="field">
+          Inhalte
+          <select id="selScope">
+            <option value="all">Filme &amp; Serien</option>
+            <option value="movies">Nur Filme</option>
+            <option value="series">Nur Serien</option>
+          </select>
+        </label>
+        <label class="field">
+          Häufigkeit
+          <select id="selFrequency">
+            <option value="weekly">Wöchentlich</option>
+            <option value="biweekly">Alle 2 Wochen</option>
+            <option value="monthly">Monatlich</option>
+          </select>
+        </label>
+        <label class="field">
+          Sprache
+          <select id="selLanguage">
+            <option value="">Server-Standard</option>
+            <option value="de">Deutsch</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+      </div>
+
+      <div style="margin-top:14px;">
+        <label class="field">
+          E-Mail-Adresse (optional — überschreibt Seerr-E-Mail)
+          <input id="txtEmail" type="email" placeholder="name@example.com" />
+        </label>
+      </div>
+
+      <div class="actions">
+        <button id="btnSave" type="button" class="primary">Speichern</button>
+        <button id="btnPreview" type="button">Live-Vorschau</button>
+        <button id="btnTest" type="button">Test-E-Mail senden</button>
+      </div>
+      <div id="prefsStatus" class="status" role="status" aria-live="polite"></div>
+      <div id="metaInfo" class="meta"></div>
+    </section>
+
+    <section id="previewCard" class="card hidden">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
+        <strong id="previewSubject" style="font-size:14px;"></strong>
+        <span id="previewCounts" class="meta" style="margin:0;"></span>
+      </div>
+      <iframe id="previewFrame" sandbox="allow-same-origin" title="Newsletter Preview"></iframe>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = "streamhub_newsletter_token";
+      const $ = (id) => document.getElementById(id);
+      let token = null;
+
+      function getDeviceId() {
+        let id = localStorage.getItem("streamhub_nl_device_id");
+        if (!id) {
+          id = "nl-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+          localStorage.setItem("streamhub_nl_device_id", id);
+        }
+        return id;
+      }
+
+      function readJellyfinToken() {
+        const sessionTok = sessionStorage.getItem(STORAGE_KEY);
+        if (sessionTok) return sessionTok;
+        try {
+          const raw = localStorage.getItem("jellyfin_credentials");
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          const servers = Array.isArray(parsed?.Servers) ? parsed.Servers : [];
+          const found = servers.find((s) => s && typeof s.AccessToken === "string" && s.AccessToken.length > 0);
+          return found ? found.AccessToken : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function authHeaders() {
+        const h = { "Content-Type": "application/json" };
+        if (token) h["X-Emby-Token"] = token;
+        return h;
+      }
+
+      function setStatus(el, msg, isErr) {
+        el.textContent = msg || "";
+        el.className = "status " + (msg ? (isErr ? "err" : "ok") : "");
+      }
+
+      function showLogin() {
+        $("loginCard").classList.remove("hidden");
+        $("prefsCard").classList.add("hidden");
+        $("previewCard").classList.add("hidden");
+        $("userBadge").classList.add("hidden");
+      }
+
+      function showPrefs(data) {
+        $("loginCard").classList.add("hidden");
+        $("prefsCard").classList.remove("hidden");
+        $("userBadge").classList.remove("hidden");
+        $("lblUser").textContent = data.username || "";
+        $("chkEnabled").checked = data.enabled !== false;
+        $("selIncludeAnime").value = data.includeAnime === true ? "true" : (data.includeAnime === false ? "false" : "");
+        $("selScope").value = data.contentScope || "all";
+        $("selFrequency").value = data.frequency || "weekly";
+        $("selLanguage").value = data.language || "";
+        $("txtEmail").value = data.emailOverride || "";
+        $("txtEmail").placeholder = data.resolvedEmail || "name@example.com";
+        $("excludedWarn").classList.toggle("hidden", !data.globallyExcluded);
+        const parts = [];
+        if (data.resolvedEmail) parts.push("Aktive E-Mail: " + data.resolvedEmail);
+        if (data.lastSentUtc) parts.push("Zuletzt gesendet: " + new Date(data.lastSentUtc).toLocaleString());
+        $("metaInfo").textContent = parts.join(" · ");
+      }
+
+      async function loadMe() {
+        token = readJellyfinToken();
+        if (!token) { showLogin(); return; }
+        try {
+          const resp = await fetch("/StreamHub/Newsletter/Me", { headers: authHeaders() });
+          if (resp.status === 401 || resp.status === 403) {
+            sessionStorage.removeItem(STORAGE_KEY);
+            token = null;
+            showLogin();
+            return;
+          }
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          showPrefs(await resp.json());
+        } catch (err) {
+          showLogin();
+          setStatus($("loginStatus"), "Verbindung fehlgeschlagen: " + err.message, true);
+        }
+      }
+
+      function currentDraft() {
+        const animeVal = $("selIncludeAnime").value;
+        return {
+          enabled: $("chkEnabled").checked,
+          includeAnime: animeVal === "" ? null : animeVal === "true",
+          contentScope: $("selScope").value,
+          frequency: $("selFrequency").value,
+          language: $("selLanguage").value || null,
+          emailOverride: $("txtEmail").value.trim() || null
+        };
+      }
+
+      $("loginForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        setStatus($("loginStatus"), "Anmeldung läuft...", false);
+        $("btnLogin").disabled = true;
+        try {
+          const resp = await fetch("/Users/AuthenticateByName", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": 'MediaBrowser Client="StreamHub Newsletter", Device="Web", DeviceId="' + getDeviceId() + '", Version="1.0.0"'
+            },
+            body: JSON.stringify({ Username: $("txtUser").value.trim(), Pw: $("txtPass").value })
+          });
+          if (!resp.ok) throw new Error("Anmeldung fehlgeschlagen (" + resp.status + ")");
+          const body = await resp.json();
+          if (!body.AccessToken) throw new Error("Kein Zugriffstoken erhalten.");
+          sessionStorage.setItem(STORAGE_KEY, body.AccessToken);
+          $("txtPass").value = "";
+          setStatus($("loginStatus"), "", false);
+          await loadMe();
+        } catch (err) {
+          setStatus($("loginStatus"), err.message, true);
+        } finally {
+          $("btnLogin").disabled = false;
+        }
+      });
+
+      $("btnLogout").addEventListener("click", () => {
+        sessionStorage.removeItem(STORAGE_KEY);
+        token = null;
+        showLogin();
+      });
+
+      $("btnSave").addEventListener("click", async () => {
+        setStatus($("prefsStatus"), "Speichern...", false);
+        $("btnSave").disabled = true;
+        try {
+          const resp = await fetch("/StreamHub/Newsletter/Me", {
+            method: "PUT",
+            headers: authHeaders(),
+            body: JSON.stringify(currentDraft())
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) throw new Error(data.message || data.Message || ("HTTP " + resp.status));
+          setStatus($("prefsStatus"), "Einstellungen gespeichert.", false);
+          await loadMe();
+        } catch (err) {
+          setStatus($("prefsStatus"), err.message, true);
+        } finally {
+          $("btnSave").disabled = false;
+        }
+      });
+
+      $("btnPreview").addEventListener("click", async () => {
+        setStatus($("prefsStatus"), "Vorschau wird erstellt...", false);
+        $("btnPreview").disabled = true;
+        try {
+          const d = currentDraft();
+          const resp = await fetch("/StreamHub/Newsletter/Me/Preview", {
+            method: "POST",
+            headers: authHeaders(),
+            body: JSON.stringify({
+              includeAnime: d.includeAnime,
+              contentScope: d.contentScope,
+              frequency: d.frequency,
+              language: d.language
+            })
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) throw new Error(data.message || data.Message || ("HTTP " + resp.status));
+          $("previewSubject").textContent = data.subject || "";
+          $("previewCounts").textContent = (data.movieCount || 0) + " Filme · " + (data.seriesCount || 0) + " Serien";
+          $("previewFrame").srcdoc = data.html || "";
+          $("previewCard").classList.remove("hidden");
+          setStatus($("prefsStatus"), "Vorschau aktualisiert.", false);
+        } catch (err) {
+          setStatus($("prefsStatus"), err.message, true);
+        } finally {
+          $("btnPreview").disabled = false;
+        }
+      });
+
+      $("btnTest").addEventListener("click", async () => {
+        setStatus($("prefsStatus"), "Test-E-Mail wird gesendet...", false);
+        $("btnTest").disabled = true;
+        try {
+          const resp = await fetch("/StreamHub/Newsletter/Me/Test", { method: "POST", headers: authHeaders() });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) throw new Error(data.message || data.Message || ("HTTP " + resp.status));
+          setStatus($("prefsStatus"), data.message || data.Message || "Test-E-Mail gesendet.", false);
+        } catch (err) {
+          setStatus($("prefsStatus"), err.message, true);
+        } finally {
+          $("btnTest").disabled = false;
+        }
+      });
+
+      loadMe();
+    })();
+  </script>
+</body>
+</html>

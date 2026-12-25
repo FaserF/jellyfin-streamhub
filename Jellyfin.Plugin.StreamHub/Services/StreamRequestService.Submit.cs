@@ -55,12 +55,30 @@ public partial class StreamRequestService
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
         var effectiveSlug = string.IsNullOrWhiteSpace(slug) ? SeerrBridgeService.ToSlug(title) : slug.Trim();
         var reqId = Guid.NewGuid().ToString("N")[..12];
+        var user = string.IsNullOrWhiteSpace(requestedBy) ? "Jellyfin User" : requestedBy;
+
+        var excludedTokens = Providers.Consumet.ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
+        if (Providers.Consumet.ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, title, effectiveSlug))
+        {
+            var rejected = new StreamRequestRecord(
+                reqId,
+                title,
+                effectiveSlug,
+                user,
+                "Rejected",
+                $"Rejected '{title}': matched ConsumetExcludedShows blocklist.",
+                DateTime.UtcNow,
+                0);
+            _requests[reqId] = rejected;
+            _logger.LogInformation("Rejected stream request {Id} ({Title}, slug={Slug}) for {User}: matched ConsumetExcludedShows.", reqId, title, effectiveSlug, user);
+            return rejected;
+        }
+
         var resolvedSlugs = new List<string> { effectiveSlug };
 
         var matchedProvider = await ResolveAndSubscribeProviderAsync(title, preferredProvider, tmdbId, mediaType, config, resolvedSlugs, cancellationToken).ConfigureAwait(false);
         effectiveSlug = resolvedSlugs[0];
 
-        var user = string.IsNullOrWhiteSpace(requestedBy) ? "Jellyfin User" : requestedBy;
         var initialRecord = new StreamRequestRecord(
             reqId,
             title,
@@ -410,8 +428,7 @@ public partial class StreamRequestService
                 return slugs;
             }
 
-            var excludedTokens = (config.ConsumetExcludedShows ?? string.Empty)
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var excludedTokens = Providers.Consumet.ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
 
             foreach (var item in results.EnumerateArray())
             {
@@ -423,8 +440,7 @@ public partial class StreamRequestService
                 }
 
                 if (Regex.IsMatch(id, @"-(?=[0-9a-f]*\d)[0-9a-f]{5}(?:-\d+)?$", RegexOptions.IgnoreCase) ||
-                    excludedTokens.Any(tok => id.Contains(tok, StringComparison.OrdinalIgnoreCase) ||
-                                              resTitle.Contains(tok, StringComparison.OrdinalIgnoreCase)))
+                    Providers.Consumet.ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, id, resTitle))
                 {
                     continue;
                 }

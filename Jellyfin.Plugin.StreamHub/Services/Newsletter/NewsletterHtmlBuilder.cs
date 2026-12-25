@@ -22,7 +22,10 @@ internal sealed record NewsletterEntry(
     string? SubtitleDetail = null,
     string? ExternalInfoUrl = null,
     IReadOnlyList<string>? Genres = null,
-    int? AiMatchPercent = null);
+    int? AiMatchPercent = null,
+    int NewEpisodeCount = 0,
+    string? EpisodeRange = null,
+    bool IsAnime = false);
 
 internal sealed record NewsletterRecommendation(
     string Title,
@@ -36,8 +39,28 @@ internal sealed record NewsletterRecommendation(
 
 internal static partial class NewsletterHtmlBuilder
 {
+    private const string DefaultEnTitle = "Media Highlights";
+    private const string DefaultEnSubtitle = "New additions from {{PeriodStart}} to {{PeriodEnd}}";
+    private const string DefaultEnCta = "Discover now";
+    private const string DefaultEnFooter = "Automated Media Newsletter";
+    private const string DefaultDeSubject = "{{Title}} ({{TotalMovies}} Filme, {{TotalSeries}} Serien) | {{PeriodEnd}}";
+    private const string DefaultEnSubject = "{{Title}} ({{TotalMovies}} Movies, {{TotalSeries}} Series) | {{PeriodEnd}}";
+
     private static readonly CultureInfo GermanCulture = CultureInfo.GetCultureInfo("de-DE");
     private static readonly Regex SequelSuffixRegex = new(@"\s*(?::\s*Part\s+\d+|Part\s+\d+|\s+\d{1,2}|\s+[IVX]{1,4})$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    internal static bool IsLocalJellyfinSource(string? source)
+    {
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return true;
+        }
+
+        var trimmed = source.Trim();
+        return string.Equals(trimmed, "Local", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "Jellyfin", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "AnimeKai", StringComparison.OrdinalIgnoreCase);
+    }
 
     internal static string BuildSubject(
         Configuration.PluginConfiguration config,
@@ -48,11 +71,35 @@ internal static partial class NewsletterHtmlBuilder
         int seriesJellyfin,
         int seriesEmby,
         DateTime periodStartUtc,
-        DateTime periodEndUtc)
+        DateTime periodEndUtc,
+        string? languageOverride = null)
     {
-        var title = string.IsNullOrWhiteSpace(config.NewsletterEmailTitle) ? "Media Highlights" : config.NewsletterEmailTitle;
-        var subjTmpl = string.IsNullOrWhiteSpace(config.NewsletterEmailSubject) ? "{{Title}} · {{PeriodEnd}}" : config.NewsletterEmailSubject;
-        var vars = BuildVarMap(title, string.Empty, periodStartUtc, periodEndUtc, totalMovies, totalSeries, moviesJellyfin, moviesEmby, seriesJellyfin, seriesEmby, config.NewsletterJellyfinUrl, config.NewsletterCtaLabel, config.NewsletterEmailFooterText, string.Empty, string.Empty, 0, 0);
+        var isDe = IsGerman(languageOverride ?? config.NewsletterLanguage);
+        var title = ResolveLocalizedTitle(config.NewsletterEmailTitle, isDe);
+        var subjTmpl = string.IsNullOrWhiteSpace(config.NewsletterEmailSubject)
+            ? (isDe ? DefaultDeSubject : DefaultEnSubject)
+            : (!isDe && string.Equals(config.NewsletterEmailSubject.Trim(), DefaultDeSubject, StringComparison.Ordinal)
+                ? DefaultEnSubject
+                : config.NewsletterEmailSubject);
+        var vars = BuildVarMap(
+            title,
+            string.Empty,
+            periodStartUtc,
+            periodEndUtc,
+            totalMovies,
+            totalSeries,
+            moviesJellyfin,
+            moviesEmby,
+            seriesJellyfin,
+            seriesEmby,
+            config.NewsletterJellyfinUrl,
+            ResolveLocalizedCta(config.NewsletterCtaLabel, isDe),
+            ResolveLocalizedFooter(config.NewsletterEmailFooterText, isDe),
+            string.Empty,
+            string.Empty,
+            0,
+            0,
+            isDe);
         return ApplyVariables(subjTmpl, vars, htmlEncodeValues: false);
     }
 
@@ -65,41 +112,48 @@ internal static partial class NewsletterHtmlBuilder
         int maxDisplayedItems,
         Configuration.PluginConfiguration? config = null,
         IReadOnlyList<NewsletterRecommendation>? recommendations = null,
-        string? recipientUsername = null)
+        string? recipientUsername = null,
+        string? languageOverride = null,
+        string? selfServiceUrl = null,
+        string? unsubscribeUrl = null)
     {
         var maxItems = maxDisplayedItems > 0 ? maxDisplayedItems : 12;
-        var movieJellyfinCount = movies.Count(m => string.Equals(m.Source, "Jellyfin", StringComparison.OrdinalIgnoreCase));
+        var isDe = IsGerman(languageOverride ?? config?.NewsletterLanguage);
+
+        var movieJellyfinCount = movies.Count(m => IsLocalJellyfinSource(m.Source));
         var movieEmbyCount = movies.Count(m => string.Equals(m.Source, "Emby", StringComparison.OrdinalIgnoreCase));
-        var seriesJellyfinCount = series.Count(s => string.Equals(s.Source, "Jellyfin", StringComparison.OrdinalIgnoreCase));
+        var seriesJellyfinCount = series.Count(s => IsLocalJellyfinSource(s.Source));
         var seriesEmbyCount = series.Count(s => string.Equals(s.Source, "Emby", StringComparison.OrdinalIgnoreCase));
 
-        var groupedMovies = GroupMovieFranchises(movies);
+        var groupedMovies = GroupMovieFranchises(movies, isDe);
         var sortMode = config?.NewsletterHighlightSortMode ?? "rating_newest";
         var sortByAiMatch = config?.NewsletterEnableAiPersonalization == true && config.NewsletterAiSortByMatch;
-        var movieHighlights = SelectHighlights(groupedMovies, maxItems, sortMode, sortByAiMatch);
-        var seriesHighlights = SelectHighlights(series, maxItems, sortMode, sortByAiMatch);
+        var orderedMovies = OrderHighlights(groupedMovies, maxItems, sortMode, sortByAiMatch);
+        var orderedSeries = OrderHighlights(series, maxItems, sortMode, sortByAiMatch);
 
-        var remainingMovies = Math.Max(0, groupedMovies.Count - movieHighlights.Count);
-        var remainingSeries = Math.Max(0, series.Count - seriesHighlights.Count);
+        var movieHighlights = orderedMovies.Take(maxItems).ToList();
+        var overflowMovies = orderedMovies.Skip(maxItems).ToList();
+        var seriesHighlights = orderedSeries.Take(maxItems).ToList();
+        var overflowSeries = orderedSeries.Skip(maxItems).ToList();
 
-        var titleText = !string.IsNullOrWhiteSpace(config?.NewsletterEmailTitle) ? config!.NewsletterEmailTitle : "Media Highlights";
-        var subtitleTmpl = !string.IsNullOrWhiteSpace(config?.NewsletterEmailSubtitle) ? config!.NewsletterEmailSubtitle : "New additions from {{PeriodStart}} to {{PeriodEnd}}";
-        var ctaText = !string.IsNullOrWhiteSpace(config?.NewsletterCtaLabel) ? config!.NewsletterCtaLabel : "Discover now";
-        var footerText = !string.IsNullOrWhiteSpace(config?.NewsletterEmailFooterText) ? config!.NewsletterEmailFooterText : "Automated Media Newsletter";
+        var titleText = ResolveLocalizedTitle(config?.NewsletterEmailTitle, isDe);
+        var subtitleTmpl = ResolveLocalizedSubtitle(config?.NewsletterEmailSubtitle, isDe);
+        var ctaText = ResolveLocalizedCta(config?.NewsletterCtaLabel, isDe);
+        var footerText = ResolveLocalizedFooter(config?.NewsletterEmailFooterText, isDe);
 
-        var isDe = string.Equals(config?.NewsletterLanguage, "de", StringComparison.OrdinalIgnoreCase);
         var hasMultipleSources = movies.Concat(series).Select(x => x.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1
             || movies.Concat(series).Any(x => !string.Equals(x.Source, "Local", StringComparison.OrdinalIgnoreCase));
+
         var moviesSectionSb = new StringBuilder();
         if (movieHighlights.Count > 0)
         {
-            AppendSection(moviesSectionSb, isDe ? "Film-Highlights" : "Movie Highlights", movieHighlights, remainingMovies, hasMultipleSources, isDe);
+            AppendSection(moviesSectionSb, isDe ? "Neue Filme" : "New Movies", movieHighlights, overflowMovies.Count, hasMultipleSources, isDe);
         }
 
         var seriesSectionSb = new StringBuilder();
         if (seriesHighlights.Count > 0)
         {
-            AppendSection(seriesSectionSb, isDe ? "Serien-Highlights" : "Series Highlights", seriesHighlights, remainingSeries, hasMultipleSources, isDe);
+            AppendSection(seriesSectionSb, isDe ? "Neue Serien & Folgen" : "New Series & Episodes", seriesHighlights, overflowSeries.Count, hasMultipleSources, isDe);
         }
 
         var vars = BuildVarMap(
@@ -118,8 +172,9 @@ internal static partial class NewsletterHtmlBuilder
             footerText,
             moviesSectionSb.ToString(),
             seriesSectionSb.ToString(),
-            remainingMovies,
-            remainingSeries);
+            overflowMovies.Count,
+            overflowSeries.Count,
+            isDe);
 
         if (!string.IsNullOrWhiteSpace(config?.NewsletterCustomHtmlTemplate))
         {
@@ -132,18 +187,20 @@ internal static partial class NewsletterHtmlBuilder
             var prefix = isDe ? $"Für {recipientUsername.Trim()}" : $"For {recipientUsername.Trim()}";
             resolvedSubtitle = $"{prefix} · {resolvedSubtitle}";
         }
+
         var resolvedFooter = ApplyVariables(footerText, vars, htmlEncodeValues: false);
+        var htmlLang = isDe ? "de" : "en";
 
         var sb = new StringBuilder();
-        sb.Append("""
+        sb.Append($$"""
 <!doctype html>
-<html lang="de" dir="ltr">
+<html lang="{{htmlLang}}" dir="ltr">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
 <meta name="supported-color-schemes" content="light dark" />
-<title>Media Highlights</title>
+<title>{{WebUtility.HtmlEncode(titleText)}}</title>
 <style>
   :root { color-scheme: light dark; supported-color-schemes: light dark; }
   .jf-bg { background-color: #f1f5f9 !important; color: #0f172a !important; }
@@ -153,6 +210,7 @@ internal static partial class NewsletterHtmlBuilder
   .jf-title { color: #0f172a !important; }
   .jf-text { color: #334155 !important; }
   .jf-muted { color: #64748b !important; }
+  .jf-link { color: #0284c7 !important; }
   @media (prefers-color-scheme: dark) {
     .jf-bg { background-color: #0b0e14 !important; color: #e5e7eb !important; }
     .jf-card { background-color: #141820 !important; border-color: #252b38 !important; }
@@ -161,6 +219,7 @@ internal static partial class NewsletterHtmlBuilder
     .jf-title { color: #ffffff !important; }
     .jf-text { color: #cbd5e1 !important; }
     .jf-muted { color: #94a3b8 !important; }
+    .jf-link { color: #38bdf8 !important; }
   }
 </style>
 </head>
@@ -168,12 +227,9 @@ internal static partial class NewsletterHtmlBuilder
 <table role="presentation" class="jf-bg" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f1f5f9;padding:24px 12px;">
 <tr><td align="center">
 <table role="presentation" class="jf-card" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background-color:#ffffff;border-radius:14px;border:1px solid #e2e8f0;overflow:hidden;">
-""");
-
-        sb.Append($"""
 <tr><td style="padding:28px 24px 20px;text-align:center;background:linear-gradient(135deg,#aa5cc3,#00a4dc);">
-  <h1 style="margin:0 0 8px;font-size:24px;color:#ffffff;">{WebUtility.HtmlEncode(titleText)}</h1>
-  <p style="margin:0;font-size:14px;color:#f1f5f9;">{WebUtility.HtmlEncode(resolvedSubtitle)}</p>
+  <h1 style="margin:0 0 8px;font-size:24px;letter-spacing:-0.02em;color:#ffffff;">{{WebUtility.HtmlEncode(titleText)}}</h1>
+  <p style="margin:0;font-size:14px;color:#f1f5f9;">{{WebUtility.HtmlEncode(resolvedSubtitle)}}</p>
 </td></tr>
 """);
 
@@ -194,6 +250,7 @@ internal static partial class NewsletterHtmlBuilder
             : string.Empty;
         var movieCountLabel = isDe ? "neue Filme" : "new movies";
         var seriesCountLabel = isDe ? "neue Serien" : "new series";
+
         sb.Append($"""
 <tr><td style="padding:18px 24px 8px;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
@@ -217,40 +274,69 @@ internal static partial class NewsletterHtmlBuilder
 
         sb.Append(moviesSectionSb);
         sb.Append(seriesSectionSb);
+        if (overflowMovies.Count > 0 || overflowSeries.Count > 0)
+        {
+            AppendMoreAdditionsSection(sb, overflowMovies, overflowSeries, isDe);
+        }
+
         if (recommendations is { Count: > 0 })
         {
             AppendRecommendationsSection(sb, recommendations, isDe);
         }
 
-        var safeUrl = !string.IsNullOrWhiteSpace(jellyfinUrl) ? WebUtility.HtmlEncode(jellyfinUrl.TrimEnd('/')) : "#";
-        var seerrRaw = !string.IsNullOrWhiteSpace(config?.NewsletterSeerrUrl)
-            ? config!.NewsletterSeerrUrl.Trim()
-            : (!string.IsNullOrWhiteSpace(config?.SeerrUrl) && config!.SeerrUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-                ? config.SeerrUrl.Trim()
-                : string.Empty);
-        var seerrPrompt = isDe ? "Fehlt dir ein Film oder eine Serie?" : "Missing a movie or series?";
-        var seerrLinkLabel = isDe ? "Jetzt über Seerr beantragen →" : "Request it on Seerr →";
-        var seerrHtml = !string.IsNullOrWhiteSpace(seerrRaw)
-            ? $"<p class=\"jf-text\" style=\"margin:16px 0 0;font-size:13px;color:#334155;\">{seerrPrompt} <a href=\"{WebUtility.HtmlEncode(seerrRaw.TrimEnd('/'))}\" style=\"color:#00a4dc;font-weight:bold;text-decoration:none;\">{seerrLinkLabel}</a></p>"
-            : string.Empty;
-        var footerLine = !string.IsNullOrWhiteSpace(resolvedFooter)
-            ? $"<p class=\"jf-muted\" style=\"margin:14px 0 0;font-size:11px;color:#64748b;\">{WebUtility.HtmlEncode(resolvedFooter)}</p>"
-            : string.Empty;
-
-        sb.Append($"""
-<tr><td class="jf-item" style="padding:22px 24px;text-align:center;border-top:1px solid #e2e8f0;background-color:#f8fafc;">
-  <a href="{safeUrl}" style="display:inline-block;padding:12px 26px;background:linear-gradient(135deg,#aa5cc3,#00a4dc);color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px;">{WebUtility.HtmlEncode(ctaText)}</a>
-  {seerrHtml}
-  {footerLine}
-</td></tr>
-</table>
-</td></tr>
-</table>
-</body>
-</html>
-""");
-
+        AppendFooter(sb, jellyfinUrl, ctaText, resolvedFooter, config, selfServiceUrl, unsubscribeUrl, isDe);
         return sb.ToString();
+    }
+
+    private static bool IsGerman(string? lang) =>
+        string.Equals(lang?.Trim(), "de", StringComparison.OrdinalIgnoreCase);
+
+    private static string ResolveLocalizedTitle(string? configured, bool isDe)
+    {
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return isDe ? "Medien-Highlights" : DefaultEnTitle;
+        }
+
+        return isDe && string.Equals(configured.Trim(), DefaultEnTitle, StringComparison.OrdinalIgnoreCase)
+            ? "Medien-Highlights"
+            : configured.Trim();
+    }
+
+    private static string ResolveLocalizedSubtitle(string? configured, bool isDe)
+    {
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return isDe ? "Neuzugänge vom {{PeriodStart}} bis {{PeriodEnd}}" : DefaultEnSubtitle;
+        }
+
+        return isDe && string.Equals(configured.Trim(), DefaultEnSubtitle, StringComparison.OrdinalIgnoreCase)
+            ? "Neuzugänge vom {{PeriodStart}} bis {{PeriodEnd}}"
+            : configured.Trim();
+    }
+
+    private static string ResolveLocalizedCta(string? configured, bool isDe)
+    {
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return isDe ? "Jetzt ansehen" : "Watch now";
+        }
+
+        return isDe && string.Equals(configured.Trim(), DefaultEnCta, StringComparison.OrdinalIgnoreCase)
+            ? "Jetzt ansehen"
+            : configured.Trim();
+    }
+
+    private static string ResolveLocalizedFooter(string? configured, bool isDe)
+    {
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return isDe ? "Automatischer Medien-Newsletter" : DefaultEnFooter;
+        }
+
+        return isDe && string.Equals(configured.Trim(), DefaultEnFooter, StringComparison.OrdinalIgnoreCase)
+            ? "Automatischer Medien-Newsletter"
+            : configured.Trim();
     }
 
     private static Dictionary<string, string> BuildVarMap(
@@ -270,15 +356,23 @@ internal static partial class NewsletterHtmlBuilder
         string movieHighlightsHtml,
         string seriesHighlightsHtml,
         int remainingMovies,
-        int remainingSeries)
+        int remainingSeries,
+        bool isDe)
     {
         var days = Math.Max(1, (int)Math.Round((periodEndUtc - periodStartUtc).TotalDays));
+        var startStr = isDe
+            ? periodStartUtc.ToLocalTime().ToString("dd.MM.yyyy", GermanCulture)
+            : periodStartUtc.ToLocalTime().ToString("MMM dd, yyyy", CultureInfo.InvariantCulture);
+        var endStr = isDe
+            ? periodEndUtc.ToLocalTime().ToString("dd.MM.yyyy", GermanCulture)
+            : periodEndUtc.ToLocalTime().ToString("MMM dd, yyyy", CultureInfo.InvariantCulture);
+
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["Title"] = title,
             ["Subtitle"] = subtitle,
-            ["PeriodStart"] = periodStartUtc.ToLocalTime().ToString("dd.MM.yyyy", GermanCulture),
-            ["PeriodEnd"] = periodEndUtc.ToLocalTime().ToString("dd.MM.yyyy", GermanCulture),
+            ["PeriodStart"] = startStr,
+            ["PeriodEnd"] = endStr,
             ["PeriodDays"] = days.ToString(CultureInfo.InvariantCulture),
             ["TotalMovies"] = totalMovies.ToString(CultureInfo.InvariantCulture),
             ["TotalSeries"] = totalSeries.ToString(CultureInfo.InvariantCulture),
@@ -287,13 +381,13 @@ internal static partial class NewsletterHtmlBuilder
             ["SeriesJellyfin"] = seriesJellyfin.ToString(CultureInfo.InvariantCulture),
             ["SeriesEmby"] = seriesEmby.ToString(CultureInfo.InvariantCulture),
             ["ServerUrl"] = string.IsNullOrWhiteSpace(serverUrl) ? "#" : serverUrl.TrimEnd('/'),
-            ["CtaLabel"] = string.IsNullOrWhiteSpace(ctaLabel) ? "Discover now" : ctaLabel,
-            ["FooterText"] = string.IsNullOrWhiteSpace(footerText) ? "Automated Media Newsletter" : footerText,
+            ["CtaLabel"] = string.IsNullOrWhiteSpace(ctaLabel) ? (isDe ? "Jetzt ansehen" : "Watch now") : ctaLabel,
+            ["FooterText"] = string.IsNullOrWhiteSpace(footerText) ? (isDe ? "Automatischer Medien-Newsletter" : DefaultEnFooter) : footerText,
             ["MovieHighlightsHtml"] = movieHighlightsHtml,
             ["SeriesHighlightsHtml"] = seriesHighlightsHtml,
             ["RemainingMoviesCount"] = remainingMovies.ToString(CultureInfo.InvariantCulture),
             ["RemainingSeriesCount"] = remainingSeries.ToString(CultureInfo.InvariantCulture),
-            ["DateFormat"] = "TT.MM.JJJJ"
+            ["DateFormat"] = isDe ? "TT.MM.JJJJ" : "MMM dd, yyyy"
         };
     }
 
@@ -314,5 +408,4 @@ internal static partial class NewsletterHtmlBuilder
 
         return result;
     }
-
 }

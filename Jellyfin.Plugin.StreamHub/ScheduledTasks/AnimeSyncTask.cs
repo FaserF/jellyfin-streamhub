@@ -71,24 +71,30 @@ public class AnimeSyncTask : IScheduledTask
                 !string.IsNullOrWhiteSpace(config.TvStoragePath) ? config.TvStoragePath.Trim() : "/data/streams/tv",
                 "/data/streams/dexter/tv"
             };
+            var movieStrmRoots = new[]
+            {
+                !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? System.IO.Path.Combine(config.DedicatedStoragePath.Trim(), "movies") : "/data/animekai/movies",
+                !string.IsNullOrWhiteSpace(config.MoviesStoragePath) ? config.MoviesStoragePath.Trim() : "/data/streams/movies",
+                "/data/streams/dexter/movies"
+            };
+            var localMovieRoots = new[] { "/data/merged/movies", "/data/movies" };
             PruneDynamicAnimeStrmTask.PruneStrmsCoveredByLocalVideos(strmRoots, localTvRoots, _logger);
             PruneDynamicAnimeStrmTask.PruneStrmsCoveredByLocalVideos(
-                new[]
-                {
-                    !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? System.IO.Path.Combine(config.DedicatedStoragePath.Trim(), "movies") : "/data/animekai/movies",
-                    !string.IsNullOrWhiteSpace(config.MoviesStoragePath) ? config.MoviesStoragePath.Trim() : "/data/streams/movies",
-                    "/data/streams/dexter/movies"
-                },
-                new[] { "/data/merged/movies", "/data/movies" },
+                movieStrmRoots,
+                localMovieRoots,
                 _logger);
             LocalDuplicateQuarantineHelper.Run(
                 localTvRoots,
-                new[] { "/data/merged/movies", "/data/movies" },
+                localMovieRoots,
                 "/data/.quarantine/duplicates",
                 _logger);
             PruneDynamicAnimeStrmTask.RewriteHairpinLoopbackStrms(
                 localTvRoots.Concat(strmRoots).Concat(new[] { "/data/emby/profiles" }),
                 config.PublicServerUrl,
+                _logger);
+            Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.PruneExcludedShows(
+                localTvRoots.Concat(strmRoots).Concat(movieStrmRoots).Concat(localMovieRoots),
+                config.ConsumetExcludedShows,
                 _logger);
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.CollapseMediathekStreamDuplicates(localTvRoots, _logger);
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localTvRoots, _logger);

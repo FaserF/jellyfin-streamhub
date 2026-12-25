@@ -24,11 +24,17 @@ namespace Jellyfin.Plugin.StreamHub.Services.Newsletter;
 
 public sealed partial class JellyfinNewsletterService
 {
+    private static readonly JsonSerializerOptions GraphJsonOptions = new()
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
+
     private async Task SendEmailAsync(
         PluginConfiguration config,
         IReadOnlyList<string> recipients,
         string subject,
         string htmlBody,
+        string? unsubscribeUrl,
         CancellationToken cancellationToken)
     {
         var mode = (config.NewsletterEmailTransport ?? "auto").Trim().ToLowerInvariant();
@@ -39,18 +45,18 @@ public sealed partial class JellyfinNewsletterService
 
         if (mode == "graph")
         {
-            await SendGraphAsync(config, recipients, subject, htmlBody, cancellationToken).ConfigureAwait(false);
+            await SendGraphAsync(config, recipients, subject, htmlBody, unsubscribeUrl, cancellationToken).ConfigureAwait(false);
             return;
         }
 
         try
         {
-            await SendSmtpAsync(config, recipients, subject, htmlBody, cancellationToken).ConfigureAwait(false);
+            await SendSmtpAsync(config, recipients, subject, htmlBody, unsubscribeUrl, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (mode == "auto" && hasGraph && ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "SMTP delivery failed; falling back to Microsoft Graph Mail.Send.");
-            await SendGraphAsync(config, recipients, subject, htmlBody, cancellationToken).ConfigureAwait(false);
+            await SendGraphAsync(config, recipients, subject, htmlBody, unsubscribeUrl, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -59,6 +65,7 @@ public sealed partial class JellyfinNewsletterService
         IReadOnlyList<string> recipients,
         string subject,
         string htmlBody,
+        string? unsubscribeUrl,
         CancellationToken cancellationToken)
     {
         var client = _httpClientFactory.CreateClient();
@@ -76,19 +83,27 @@ public sealed partial class JellyfinNewsletterService
         var accessToken = tokenDoc.RootElement.GetProperty("access_token").GetString();
 
         var mailUrl = $"https://graph.microsoft.com/v1.0/users/{Uri.EscapeDataString(config.NewsletterGraphSenderUpn.Trim())}/sendMail";
+        var headers = !string.IsNullOrWhiteSpace(unsubscribeUrl)
+            ? new[]
+            {
+                new { name = "List-Unsubscribe", value = $"<{unsubscribeUrl}>" },
+                new { name = "List-Unsubscribe-Post", value = "List-Unsubscribe=One-Click" }
+            }
+            : null;
         var payload = new
         {
             message = new
             {
                 subject,
                 body = new { contentType = "HTML", content = htmlBody },
-                toRecipients = recipients.Select(r => new { emailAddress = new { address = r } }).ToArray()
+                toRecipients = recipients.Select(r => new { emailAddress = new { address = r } }).ToArray(),
+                internetMessageHeaders = headers
             },
             saveToSentItems = false
         };
         using var mailReq = new HttpRequestMessage(HttpMethod.Post, mailUrl)
         {
-            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
+            Content = new StringContent(JsonSerializer.Serialize(payload, GraphJsonOptions), Encoding.UTF8, "application/json")
         };
         mailReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         using var mailResp = await client.SendAsync(mailReq, cancellationToken).ConfigureAwait(false);
@@ -100,6 +115,7 @@ public sealed partial class JellyfinNewsletterService
         IReadOnlyList<string> recipients,
         string subject,
         string htmlBody,
+        string? unsubscribeUrl,
         CancellationToken cancellationToken)
     {
         using var message = new MailMessage
@@ -112,6 +128,12 @@ public sealed partial class JellyfinNewsletterService
             HeadersEncoding = Encoding.UTF8,
             IsBodyHtml = true
         };
+        if (!string.IsNullOrWhiteSpace(unsubscribeUrl))
+        {
+            message.Headers.Add("List-Unsubscribe", $"<{unsubscribeUrl}>");
+            message.Headers.Add("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
+        }
+
         foreach (var r in recipients)
         {
             message.To.Add(r);
@@ -388,5 +410,5 @@ public sealed partial class JellyfinNewsletterService
     }
 
     private static List<string> SplitCsv(string? csv) =>
-        (csv ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        (csv ?? string.Empty).Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
 }

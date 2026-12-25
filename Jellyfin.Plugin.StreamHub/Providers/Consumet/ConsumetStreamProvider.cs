@@ -68,8 +68,11 @@ public partial class ConsumetStreamProvider : IAnimeStreamProvider
     public async Task<ProviderSyncResult> SyncEpisodesAsync(SyncContext context, IProgress<double>? progress, CancellationToken cancellationToken)
     {
         var config = context.Configuration;
+        var excludedTokens = ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
         var subscribedShows = (config.ConsumetSubscribedShows ?? string.Empty)
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(s => !ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, s))
+            .ToArray();
         var subscribedSet = new HashSet<string>(subscribedShows, StringComparer.OrdinalIgnoreCase);
 
         var baseUrl = EnsureTrailingSlash(config.ConsumetApiUrl);
@@ -89,9 +92,11 @@ public partial class ConsumetStreamProvider : IAnimeStreamProvider
             ? await ConsumetTrendingHelper.FetchTrendingSlugsAsync(_httpClient, baseUrl, provider, config.ConsumetTrendingFeed, config.ConsumetTrendingLimit, _logger, cancellationToken).ConfigureAwait(false)
             : new List<string>();
         var trendingSet = new HashSet<string>(trendingSlugs, StringComparer.OrdinalIgnoreCase);
-        var shows = isTargetedRequest
-            ? requestedSlugs.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
-            : subscribedShows.Concat(trendingSlugs).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var shows = (isTargetedRequest
+            ? requestedSlugs.Distinct(StringComparer.OrdinalIgnoreCase)
+            : subscribedShows.Concat(trendingSlugs).Distinct(StringComparer.OrdinalIgnoreCase))
+            .Where(s => !ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, s))
+            .ToArray();
         if (shows.Length == 0)
         {
             return new ProviderSyncResult(ProviderId, DisplayName, true, 0, "Consumet enabled, but no subscribed or trending shows configured.");
@@ -140,11 +145,10 @@ public partial class ConsumetStreamProvider : IAnimeStreamProvider
 
         await Task.WhenAll(tasks).ConfigureAwait(false);
 
-        var globalExcluded = (config.ConsumetExcludedShows ?? string.Empty)
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var globalExcluded = ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
         var hygieneTvRoots = new[] { AnimeStorageLinker.ResolveTvStorageRoot(targetBaseDir), targetBaseDir, "/data/tv" };
         var hygieneMovieRoots = new[] { AnimeStorageLinker.ResolveMoviesStorageRoot(context.StorageRoot), "/data/movies" };
-        ConsumetLibraryHygieneHelper.PruneExcludedFolders(hygieneTvRoots.Concat(hygieneMovieRoots), globalExcluded, _logger);
+        ConsumetLibraryHygieneHelper.PruneExcludedFolders(hygieneTvRoots.Concat(hygieneMovieRoots), globalExcluded, _logger, skipStaticFanEdits: true);
         ConsumetLibraryHygieneHelper.PruneOversizedSeries(hygieneTvRoots, config.ConsumetMaxSyncEpisodes, _logger);
         ConsumetLibraryHygieneHelper.DeduplicateSeasonAndMovieStrms(hygieneTvRoots, hygieneMovieRoots, config.EnableMultiVersionFiles, _logger);
 

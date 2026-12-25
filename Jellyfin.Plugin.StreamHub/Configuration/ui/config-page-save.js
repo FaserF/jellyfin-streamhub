@@ -236,6 +236,9 @@
                         if (page.querySelector("#txtNewsletterExcludedSources")) config.NewsletterExcludedSources = page.querySelector("#txtNewsletterExcludedSources").value.trim();
                         config.NewsletterExcludedPaths = page.querySelector("#txtNewsletterExcludedPaths").value.trim();
                         config.NewsletterExcludedGenres = page.querySelector("#txtNewsletterExcludedGenres").value.trim();
+                        if (page.querySelector("#txtNewsletterExcludedUsers")) config.NewsletterExcludedUsers = page.querySelector("#txtNewsletterExcludedUsers").value.trim();
+                        if (page.querySelector("#txtNewsletterAnimeOptOutUsers")) config.NewsletterAnimeOptOutUsers = page.querySelector("#txtNewsletterAnimeOptOutUsers").value.trim();
+                        if (page.querySelector("#txtNewsletterMinReleaseYear")) config.NewsletterMinReleaseYear = parseInt(page.querySelector("#txtNewsletterMinReleaseYear").value, 10) || 0;
                         config.NewsletterSmtpHost = page.querySelector("#txtNewsletterSmtpHost").value.trim() || "mail-relay";
                         config.NewsletterSmtpPort = parseInt(page.querySelector("#txtNewsletterSmtpPort").value, 10) || 1025;
                         config.NewsletterSmtpUseSsl = page.querySelector("#chkNewsletterSmtpSsl").checked;

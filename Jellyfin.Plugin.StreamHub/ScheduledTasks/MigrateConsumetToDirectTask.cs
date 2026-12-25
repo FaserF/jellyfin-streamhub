@@ -44,8 +44,7 @@ public sealed class MigrateConsumetToDirectTask : IScheduledTask
         progress.Report(5);
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
         var tvRoots = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config);
-        var excludedTokens = (config.ConsumetExcludedShows ?? string.Empty)
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var excludedTokens = Providers.Consumet.ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
 
         var dataDir = Plugin.Instance?.DataFolderPath ?? Path.GetTempPath();
         var (protectedTmdb, protectedTvdb) = config.AllowDeleteRequestedMedia

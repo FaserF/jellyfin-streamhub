@@ -181,7 +181,7 @@ internal static class DirectArrHelper
             return set;
         }
 
-        foreach (var raw in excludedCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var raw in Providers.Consumet.ConsumetLibraryHygieneHelper.ParseExcludedTokens(excludedCsv))
         {
             set.Add(raw);
             var norm = NormalizeForMatch(raw);
@@ -307,8 +307,7 @@ internal static class DirectArrHelper
     {
         var anime = await aniList.GetAsync(aniListId, cancellationToken).ConfigureAwait(false);
         var title = string.IsNullOrWhiteSpace(anime.Title) ? fallbackTitle : anime.Title;
-        var excludedTokens = (config.ConsumetExcludedShows ?? string.Empty)
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var excludedTokens = Providers.Consumet.ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
         if (Providers.Consumet.ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, title, fallbackTitle, aniListId.ToString(CultureInfo.InvariantCulture)))
         {
             logger.LogInformation("Skipping excluded DirectAnime fulfillment for {Title} (AniList {AniListId}).", title, aniListId);

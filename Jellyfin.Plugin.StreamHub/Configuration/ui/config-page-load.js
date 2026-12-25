@@ -248,6 +248,9 @@
                     if (page.querySelector("#txtNewsletterExcludedSources")) page.querySelector("#txtNewsletterExcludedSources").value = config.NewsletterExcludedSources || "";
                     page.querySelector("#txtNewsletterExcludedPaths").value = config.NewsletterExcludedPaths || "";
                     page.querySelector("#txtNewsletterExcludedGenres").value = config.NewsletterExcludedGenres || "Anime";
+                    if (page.querySelector("#txtNewsletterExcludedUsers")) page.querySelector("#txtNewsletterExcludedUsers").value = config.NewsletterExcludedUsers || "";
+                    if (page.querySelector("#txtNewsletterAnimeOptOutUsers")) page.querySelector("#txtNewsletterAnimeOptOutUsers").value = config.NewsletterAnimeOptOutUsers || "";
+                    if (page.querySelector("#txtNewsletterMinReleaseYear")) page.querySelector("#txtNewsletterMinReleaseYear").value = config.NewsletterMinReleaseYear || 0;
                     page.querySelector("#txtNewsletterSmtpHost").value = config.NewsletterSmtpHost || "mail-relay";
                     page.querySelector("#txtNewsletterSmtpPort").value = config.NewsletterSmtpPort || 1025;
                     page.querySelector("#chkNewsletterSmtpSsl").checked = config.NewsletterSmtpUseSsl === true;

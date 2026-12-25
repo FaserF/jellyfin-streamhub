@@ -2,17 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Net;
 using System.Net.Http;
-using System.Net.Http.Headers;
-using System.Net.Mail;
-using System.Text;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.StreamHub.Configuration;
-using Jellyfin.Plugin.StreamHub.Providers;
 using Jellyfin.Plugin.StreamHub.Services.Recommendations;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -23,8 +18,8 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.StreamHub.Services.Newsletter;
 
 /// <summary>
-/// Built-in Jellyfin newsletter service replacing the external jellyfin-newsletter container.
-/// Supports Emby vs Jellyfin source tagging, YouTube/Anime filtering, franchise grouping, and German formatting.
+/// Built-in Jellyfin newsletter service with true episode aggregation, per-user preferences,
+/// AI personalization, signed unsubscribe links, and full DE/EN localization.
 /// </summary>
 public sealed partial class JellyfinNewsletterService
 {
@@ -33,10 +28,8 @@ public sealed partial class JellyfinNewsletterService
     private readonly ILogger<JellyfinNewsletterService> _logger;
     private readonly NewsletterAiPersonalizer _aiPersonalizer;
     private readonly IUserManager? _userManager;
+    private readonly NewsletterUserPreferencesStore _preferencesStore;
 
-    /// <summary>
-    /// Initializes a new instance of the <see cref="JellyfinNewsletterService"/> class.
-    /// </summary>
     public JellyfinNewsletterService(
         ILibraryManager libraryManager,
         IHttpClientFactory httpClientFactory,
@@ -44,12 +37,14 @@ public sealed partial class JellyfinNewsletterService
         IUserManager? userManager = null,
         IUserDataManager? userDataManager = null,
         UserTasteProfileService? tasteService = null,
-        OmniRouteChatClient? chatClient = null)
+        OmniRouteChatClient? chatClient = null,
+        NewsletterUserPreferencesStore? preferencesStore = null)
     {
         _libraryManager = libraryManager;
         _httpClientFactory = httpClientFactory;
         _logger = logger;
         _userManager = userManager;
+        _preferencesStore = preferencesStore ?? new NewsletterUserPreferencesStore();
         _aiPersonalizer = new NewsletterAiPersonalizer(
             libraryManager,
             userManager,
@@ -60,9 +55,6 @@ public sealed partial class JellyfinNewsletterService
             logger);
     }
 
-    /// <summary>
-    /// Collects newly added movies/series and builds the newsletter preview without sending.
-    /// </summary>
     public async Task<(string Subject, string Html, int MovieCount, int SeriesCount, DateTime PeriodStartUtc, DateTime PeriodEndUtc)> PreviewNewsletterAsync(
         PluginConfiguration config,
         int? observedDaysOverride = null,
@@ -71,13 +63,22 @@ public sealed partial class JellyfinNewsletterService
     {
         cancellationToken.ThrowIfCancellationRequested();
         var tmdbCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        var (cutoffUtc, nowUtc, movies, series, subject, html, jfUrl) = await PrepareNewsletterAsync(config, observedDaysOverride, sinceUtcOverride, tmdbCache, cancellationToken).ConfigureAwait(false);
-        if (config.NewsletterEnableAiPersonalization && (movies.Count > 0 || series.Count > 0))
+        var (cutoffUtc, nowUtc, allMovies, allSeries, jfUrl) = CollectMedia(config, observedDaysOverride, sinceUtcOverride, includeAnimeForPerUser: true);
+        var movies = config.NewsletterExcludeAnime ? allMovies.Where(m => !m.IsAnime).ToList() : allMovies;
+        var series = config.NewsletterExcludeAnime ? allSeries.Where(s => !s.IsAnime).ToList() : allSeries;
+
+        List<NewsletterRecommendation>? recs = null;
+        string? previewUsername = null;
+        string? unsubUrl = null;
+        var selfServiceUrl = BuildSelfServiceUrl(jfUrl);
+
+        var previewUser = _userManager?.GetUsers().FirstOrDefault();
+        if (previewUser != null)
         {
-            var previewUser = _userManager?.GetUsers().FirstOrDefault();
-            if (previewUser != null)
+            unsubUrl = BuildUnsubscribeUrl(jfUrl, previewUser.Id, config);
+            if (config.NewsletterEnableAiPersonalization && (movies.Count > 0 || series.Count > 0))
             {
-                var (pMovies, pSeries, recs) = await _aiPersonalizer.PersonalizeAsync(
+                (movies, series, recs) = await _aiPersonalizer.PersonalizeAsync(
                     previewUser,
                     movies,
                     series,
@@ -85,17 +86,143 @@ public sealed partial class JellyfinNewsletterService
                     jfUrl,
                     (item, isMovie, ct) => ResolvePosterUrlAsync(item, isMovie, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, ct),
                     cancellationToken).ConfigureAwait(false);
-                var (finalMovies, finalSeries) = await EnrichDisplayedPostersAsync(pMovies, pSeries, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
-                html = NewsletterHtmlBuilder.BuildHtml(finalMovies, finalSeries, cutoffUtc, nowUtc, jfUrl, config.NewsletterMaxDisplayedItems, config, recs, previewUser.Username);
+                previewUsername = previewUser.Username;
             }
         }
 
-        return (subject, html, movies.Count, series.Count, cutoffUtc, nowUtc);
+        var (finalMovies, finalSeries) = await EnrichDisplayedPostersAsync(movies, series, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
+        var html = NewsletterHtmlBuilder.BuildHtml(
+            finalMovies,
+            finalSeries,
+            cutoffUtc,
+            nowUtc,
+            jfUrl,
+            config.NewsletterMaxDisplayedItems,
+            config,
+            recs,
+            previewUsername,
+            config.NewsletterLanguage,
+            selfServiceUrl,
+            unsubUrl);
+        var subject = BuildSubjectForItems(config, finalMovies, finalSeries, cutoffUtc, nowUtc, config.NewsletterLanguage);
+        return (subject, html, finalMovies.Count, finalSeries.Count, cutoffUtc, nowUtc);
     }
 
-    /// <summary>
-    /// Collects newly added movies/series and sends the newsletter email via SMTP or Microsoft Graph.
-    /// </summary>
+    public async Task<(string Subject, string Html, int MovieCount, int SeriesCount, DateTime PeriodStartUtc, DateTime PeriodEndUtc)> PreviewForUserAsync(
+        PluginConfiguration config,
+        Guid userId,
+        NewsletterUserPreference effectiveOverride,
+        int? daysOverride = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var user = _userManager?.GetUserById(userId);
+        var username = user?.Username ?? effectiveOverride.Username;
+        var days = daysOverride is > 0
+            ? daysOverride.Value
+            : ResolveObservedDaysForFrequency(effectiveOverride.Frequency, config.NewsletterObservedDays);
+
+        var tmdbCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var (cutoffUtc, nowUtc, allMovies, allSeries, jfUrl) = CollectMedia(config, days, null, includeAnimeForPerUser: true);
+        var effectiveEmail = effectiveOverride.EmailOverride;
+        var includeAnime = ResolveEffectiveIncludeAnime(username, effectiveEmail, effectiveOverride, config);
+        var (movies, series) = FilterForUser(allMovies, allSeries, includeAnime, effectiveOverride.ContentScope);
+
+        List<NewsletterRecommendation>? recs = null;
+        if (config.NewsletterEnableAiPersonalization && user != null && (movies.Count > 0 || series.Count > 0))
+        {
+            (movies, series, recs) = await _aiPersonalizer.PersonalizeAsync(
+                user,
+                movies,
+                series,
+                config,
+                jfUrl,
+                (item, isMovie, ct) => ResolvePosterUrlAsync(item, isMovie, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, ct),
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        var (finalMovies, finalSeries) = await EnrichDisplayedPostersAsync(movies, series, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
+        var lang = !string.IsNullOrWhiteSpace(effectiveOverride.Language) ? effectiveOverride.Language : config.NewsletterLanguage;
+        var selfServiceUrl = BuildSelfServiceUrl(jfUrl);
+        var unsubUrl = BuildUnsubscribeUrl(jfUrl, userId, config);
+        var html = NewsletterHtmlBuilder.BuildHtml(
+            finalMovies,
+            finalSeries,
+            cutoffUtc,
+            nowUtc,
+            jfUrl,
+            config.NewsletterMaxDisplayedItems,
+            config,
+            recs,
+            username,
+            lang,
+            selfServiceUrl,
+            unsubUrl);
+        var subject = BuildSubjectForItems(config, finalMovies, finalSeries, cutoffUtc, nowUtc, lang);
+        return (subject, html, finalMovies.Count, finalSeries.Count, cutoffUtc, nowUtc);
+    }
+
+    public async Task<(bool Sent, int MovieCount, int SeriesCount, string Message)> SendTestForUserAsync(
+        PluginConfiguration config,
+        Guid userId,
+        CancellationToken cancellationToken = default)
+    {
+        var user = _userManager?.GetUserById(userId);
+        if (user == null)
+        {
+            return (false, 0, 0, "Authenticated Jellyfin user not found.");
+        }
+
+        var pref = await _preferencesStore.GetOrDefaultAsync(userId, user.Username, cancellationToken).ConfigureAwait(false);
+        var targetEmail = await ResolveUserEmailAsync(config, userId, user.Username, pref, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(targetEmail))
+        {
+            return (false, 0, 0, "No email address found for your account. Please enter and save your email address first.");
+        }
+
+        var (subject, html, movieCount, seriesCount, _, _) = await PreviewForUserAsync(config, userId, pref, null, cancellationToken).ConfigureAwait(false);
+        if (movieCount == 0 && seriesCount == 0)
+        {
+            return (false, 0, 0, "No matching new movies or series found for your preferences in this period.");
+        }
+
+        var jfUrl = ResolveJellyfinUrl(config);
+        var unsubUrl = BuildUnsubscribeUrl(jfUrl, userId, config);
+        await SendEmailAsync(config, new[] { targetEmail }, $"[Test] {subject}", html, unsubUrl, cancellationToken).ConfigureAwait(false);
+        return (true, movieCount, seriesCount, $"Test newsletter sent to {targetEmail} ({movieCount} movies, {seriesCount} series).");
+    }
+
+    public async Task<string?> ResolveUserEmailAsync(
+        PluginConfiguration config,
+        Guid userId,
+        string? username,
+        NewsletterUserPreference? pref,
+        CancellationToken cancellationToken = default)
+    {
+        if (!string.IsNullOrWhiteSpace(pref?.EmailOverride))
+        {
+            return pref.EmailOverride.Trim();
+        }
+
+        var seerrMap = await _aiPersonalizer.FetchSeerrUserMapAsync(config, cancellationToken).ConfigureAwait(false);
+        foreach (var entry in seerrMap.Values)
+        {
+            if (Guid.TryParse(entry.JellyfinUserId, out var seerrJfId) && seerrJfId == userId)
+            {
+                return entry.Email;
+            }
+
+            if (!string.IsNullOrWhiteSpace(username) &&
+                !string.IsNullOrWhiteSpace(entry.JellyfinUsername) &&
+                string.Equals(entry.JellyfinUsername, username, StringComparison.OrdinalIgnoreCase))
+            {
+                return entry.Email;
+            }
+        }
+
+        return null;
+    }
+
     public async Task<(bool Sent, int MovieCount, int SeriesCount, string Message)> SendNewsletterAsync(
         PluginConfiguration config,
         string? recipientOverride = null,
@@ -104,25 +231,20 @@ public sealed partial class JellyfinNewsletterService
         CancellationToken cancellationToken = default,
         DateTime? sinceUtcOverride = null)
     {
+        var isOverride = !string.IsNullOrWhiteSpace(recipientOverride);
         _logger.LogInformation("Newsletter run started (recipientOverride={Recipient}, daysOverride={Days}, sinceOverride={Since:O}).",
             recipientOverride ?? "(configured)", observedDaysOverride, sinceUtcOverride);
+
         var tmdbCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        var (cutoffUtc, nowUtc, movies, series, subject, html, jfUrl) = await PrepareNewsletterAsync(config, observedDaysOverride, sinceUtcOverride, tmdbCache, cancellationToken).ConfigureAwait(false);
-        if (movies.Count == 0 && series.Count == 0)
+        var (cutoffUtc, nowUtc, allMovies, allSeries, jfUrl) = CollectMedia(config, observedDaysOverride, sinceUtcOverride, includeAnimeForPerUser: true);
+        if (allMovies.Count == 0 && allSeries.Count == 0)
         {
             return (false, 0, 0, "No new non-excluded movies or series found in the observed period.");
         }
 
-        Dictionary<string, SeerrRecipientInfo>? seerrMap = null;
-        if (config.NewsletterEnableAiPersonalization || config.NewsletterAutoFetchSeerrRecipients)
-        {
-            seerrMap = await _aiPersonalizer.FetchSeerrUserMapAsync(config, cancellationToken).ConfigureAwait(false);
-        }
-
-        var recipients = !string.IsNullOrWhiteSpace(recipientOverride)
-            ? SplitCsv(recipientOverride)
-            : SplitCsv(config.NewsletterRecipients);
-        if (string.IsNullOrWhiteSpace(recipientOverride) && config.NewsletterAutoFetchSeerrRecipients && seerrMap != null)
+        var seerrMap = await _aiPersonalizer.FetchSeerrUserMapAsync(config, cancellationToken).ConfigureAwait(false);
+        var recipients = isOverride ? SplitCsv(recipientOverride) : SplitCsv(config.NewsletterRecipients);
+        if (!isOverride && config.NewsletterAutoFetchSeerrRecipients)
         {
             var merged = new HashSet<string>(recipients, StringComparer.OrdinalIgnoreCase);
             foreach (var email in seerrMap.Keys)
@@ -133,311 +255,181 @@ public sealed partial class JellyfinNewsletterService
             recipients = merged.ToList();
         }
 
-        if (recipients.Count == 0)
+        var allPrefs = await _preferencesStore.GetAllAsync(cancellationToken).ConfigureAwait(false);
+        var prefsById = allPrefs.ToDictionary(p => p.UserId);
+        if (!isOverride)
         {
-            return (false, movies.Count, series.Count, "No newsletter recipients configured.");
-        }
-
-        if (config.NewsletterEnableAiPersonalization)
-        {
-            var effectiveMap = seerrMap ?? new Dictionary<string, SeerrRecipientInfo>(StringComparer.OrdinalIgnoreCase);
-            foreach (var recipient in recipients)
+            var existingSet = new HashSet<string>(recipients, StringComparer.OrdinalIgnoreCase);
+            foreach (var pref in allPrefs.Where(p => p.Enabled && !string.IsNullOrWhiteSpace(p.EmailOverride)))
             {
-                var jfUser = _aiPersonalizer.ResolveJellyfinUser(recipient, effectiveMap);
-                var recipientHtml = html;
-                if (jfUser != null)
+                if (existingSet.Add(pref.EmailOverride!))
                 {
-                    var (pMovies, pSeries, recs) = await _aiPersonalizer.PersonalizeAsync(
-                        jfUser,
-                        movies,
-                        series,
-                        config,
-                        jfUrl,
-                        (item, isMovie, ct) => ResolvePosterUrlAsync(item, isMovie, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, ct),
-                        cancellationToken).ConfigureAwait(false);
-                    var (finalMovies, finalSeries) = await EnrichDisplayedPostersAsync(pMovies, pSeries, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
-                    recipientHtml = NewsletterHtmlBuilder.BuildHtml(finalMovies, finalSeries, cutoffUtc, nowUtc, jfUrl, config.NewsletterMaxDisplayedItems, config, recs, jfUser.Username);
+                    recipients.Add(pref.EmailOverride!);
                 }
-
-                await SendEmailAsync(config, new[] { recipient }, subject, recipientHtml, cancellationToken).ConfigureAwait(false);
             }
         }
-        else
+
+        if (recipients.Count == 0)
         {
-            await SendEmailAsync(config, recipients, subject, html, cancellationToken).ConfigureAwait(false);
+            return (false, allMovies.Count, allSeries.Count, "No newsletter recipients configured.");
         }
 
-        if (updateLastSent && string.IsNullOrWhiteSpace(recipientOverride) && Plugin.Instance != null)
+        var selfServiceUrl = BuildSelfServiceUrl(jfUrl);
+        var sentRecipients = new List<string>();
+        var deliveredAddresses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int skippedExcluded = 0, skippedDisabled = 0, skippedFrequency = 0, skippedEmpty = 0;
+
+        foreach (var rawRecipient in recipients)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var jfUser = _aiPersonalizer.ResolveJellyfinUser(rawRecipient, seerrMap);
+            NewsletterUserPreference? pref = null;
+            if (jfUser != null)
+            {
+                prefsById.TryGetValue(jfUser.Id, out pref);
+            }
+            else
+            {
+                pref = allPrefs.FirstOrDefault(p => string.Equals(p.EmailOverride, rawRecipient, StringComparison.OrdinalIgnoreCase));
+                if (pref != null)
+                {
+                    jfUser = _userManager?.GetUserById(pref.UserId);
+                }
+            }
+
+            var effectiveEmail = !string.IsNullOrWhiteSpace(pref?.EmailOverride) ? pref.EmailOverride.Trim() : rawRecipient.Trim();
+            if (!deliveredAddresses.Add(effectiveEmail))
+            {
+                continue;
+            }
+
+            if (!isOverride)
+            {
+                if (IsUserInList(config.NewsletterExcludedUsers, jfUser?.Username, rawRecipient, effectiveEmail))
+                {
+                    skippedExcluded++;
+                    continue;
+                }
+
+                if (pref is { Enabled: false })
+                {
+                    skippedDisabled++;
+                    continue;
+                }
+
+                if (updateLastSent && IsWithinFrequencyCooldown(pref?.Frequency, pref?.LastSentUtc, nowUtc))
+                {
+                    skippedFrequency++;
+                    continue;
+                }
+            }
+
+            var includeAnime = ResolveEffectiveIncludeAnime(jfUser?.Username, effectiveEmail, pref, config);
+            var (userMovies, userSeries) = FilterForUser(allMovies, allSeries, includeAnime, pref?.ContentScope);
+            if (userMovies.Count == 0 && userSeries.Count == 0)
+            {
+                skippedEmpty++;
+                continue;
+            }
+
+            List<NewsletterRecommendation>? recs = null;
+            if (config.NewsletterEnableAiPersonalization && jfUser != null)
+            {
+                (userMovies, userSeries, recs) = await _aiPersonalizer.PersonalizeAsync(
+                    jfUser,
+                    userMovies,
+                    userSeries,
+                    config,
+                    jfUrl,
+                    (item, isMovie, ct) => ResolvePosterUrlAsync(item, isMovie, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, ct),
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            var (finalMovies, finalSeries) = await EnrichDisplayedPostersAsync(userMovies, userSeries, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
+            var lang = !string.IsNullOrWhiteSpace(pref?.Language) ? pref.Language : config.NewsletterLanguage;
+            var unsubUrl = jfUser != null ? BuildUnsubscribeUrl(jfUrl, jfUser.Id, config) : null;
+            var recipientHtml = NewsletterHtmlBuilder.BuildHtml(
+                finalMovies,
+                finalSeries,
+                cutoffUtc,
+                nowUtc,
+                jfUrl,
+                config.NewsletterMaxDisplayedItems,
+                config,
+                recs,
+                jfUser?.Username,
+                lang,
+                selfServiceUrl,
+                unsubUrl);
+            var subject = BuildSubjectForItems(config, finalMovies, finalSeries, cutoffUtc, nowUtc, lang);
+
+            await SendEmailAsync(config, new[] { effectiveEmail }, subject, recipientHtml, unsubUrl, cancellationToken).ConfigureAwait(false);
+            sentRecipients.Add(effectiveEmail);
+
+            if (updateLastSent && !isOverride && jfUser != null)
+            {
+                await _preferencesStore.MarkSentAsync(jfUser.Id, jfUser.Username, nowUtc, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        if (sentRecipients.Count > 0 && updateLastSent && !isOverride && Plugin.Instance != null)
         {
             Plugin.Instance.Configuration.NewsletterLastSentUtc = nowUtc;
             Plugin.Instance.SaveConfiguration();
         }
 
-        _logger.LogInformation("Newsletter sent to {Count} recipient(s): {Movies} movies, {Series} series (AI personalized={Ai}).",
-            recipients.Count, movies.Count, series.Count, config.NewsletterEnableAiPersonalization);
-        return (true, movies.Count, series.Count, $"Newsletter sent to {string.Join(", ", recipients)} ({movies.Count} movies, {series.Count} series).");
+        var summary = $"Newsletter sent to {sentRecipients.Count} recipient(s) ({allMovies.Count} movies, {allSeries.Count} series; skipped: {skippedExcluded} excluded, {skippedDisabled} unsubscribed, {skippedFrequency} frequency, {skippedEmpty} empty).";
+        _logger.LogInformation("{Summary}", summary);
+        return (sentRecipients.Count > 0, allMovies.Count, allSeries.Count, summary);
     }
 
-    private async Task<(DateTime CutoffUtc, DateTime NowUtc, List<NewsletterEntry> Movies, List<NewsletterEntry> Series, string Subject, string Html, string? JellyfinUrl)> PrepareNewsletterAsync(
-        PluginConfiguration config,
-        int? observedDaysOverride,
-        DateTime? sinceUtcOverride,
-        Dictionary<string, string?> tmdbCache,
-        CancellationToken cancellationToken)
-    {
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        var nowUtc = DateTime.UtcNow;
-        var days = observedDaysOverride is > 0 ? observedDaysOverride.Value : Math.Max(1, config.NewsletterObservedDays);
-        var cutoffUtc = sinceUtcOverride.HasValue
-            ? sinceUtcOverride.Value.ToUniversalTime()
-            : observedDaysOverride is > 0
-                ? nowUtc.AddDays(-days)
-                : (config.NewsletterLastSentUtc ?? nowUtc.AddDays(-days));
-
-        var excludedLibraries = SplitCsv(config.NewsletterExcludedLibraries);
-        var excludedPaths = SplitCsv(config.NewsletterExcludedPaths);
-        var excludedGenres = SplitCsv(config.NewsletterExcludedGenres);
-        var jfUrl = !string.IsNullOrWhiteSpace(config.NewsletterJellyfinUrl)
+    private static string? ResolveJellyfinUrl(PluginConfiguration config) =>
+        !string.IsNullOrWhiteSpace(config.NewsletterJellyfinUrl)
             ? config.NewsletterJellyfinUrl.TrimEnd('/')
             : config.PublicServerUrl?.TrimEnd('/');
 
-        var (folderMap, locationPrefixes) = BuildCollectionFolderMap();
-        var movies = CollectMoviesLocal(cutoffUtc, config, folderMap, locationPrefixes, excludedLibraries, excludedPaths, excludedGenres, jfUrl);
-        var series = CollectSeriesLocal(cutoffUtc, config, folderMap, locationPrefixes, excludedLibraries, excludedPaths, excludedGenres, jfUrl);
-        _logger.LogInformation("Newsletter collected {Movies} movies and {Series} series since {Cutoff:O} in {ElapsedMs}ms.",
-            movies.Count, series.Count, cutoffUtc, sw.ElapsedMilliseconds);
+    private static string? BuildSelfServiceUrl(string? jfUrl) =>
+        string.IsNullOrWhiteSpace(jfUrl) ? null : $"{jfUrl.TrimEnd('/')}/StreamHub/Newsletter/SelfService";
 
-        var (enrichedMovies, enrichedSeries) = await EnrichDisplayedPostersAsync(movies, series, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
-        var html = NewsletterHtmlBuilder.BuildHtml(enrichedMovies, enrichedSeries, cutoffUtc, nowUtc, jfUrl, config.NewsletterMaxDisplayedItems, config);
-        var mJf = movies.Count(m => string.Equals(m.Source, "Jellyfin", StringComparison.OrdinalIgnoreCase));
+    private string? BuildUnsubscribeUrl(string? jfUrl, Guid userId, PluginConfiguration config)
+    {
+        if (string.IsNullOrWhiteSpace(jfUrl) || userId == Guid.Empty) return null;
+        var token = _preferencesStore.CreateUnsubscribeToken(userId, config);
+        return $"{jfUrl.TrimEnd('/')}/StreamHub/Newsletter/Unsubscribe?token={Uri.EscapeDataString(token)}";
+    }
+
+    private static string BuildSubjectForItems(
+        PluginConfiguration config,
+        IReadOnlyList<NewsletterEntry> movies,
+        IReadOnlyList<NewsletterEntry> series,
+        DateTime cutoffUtc,
+        DateTime nowUtc,
+        string? language)
+    {
+        var mJf = movies.Count(m => NewsletterHtmlBuilder.IsLocalJellyfinSource(m.Source));
         var mEm = movies.Count(m => string.Equals(m.Source, "Emby", StringComparison.OrdinalIgnoreCase));
-        var sJf = series.Count(s => string.Equals(s.Source, "Jellyfin", StringComparison.OrdinalIgnoreCase));
+        var sJf = series.Count(s => NewsletterHtmlBuilder.IsLocalJellyfinSource(s.Source));
         var sEm = series.Count(s => string.Equals(s.Source, "Emby", StringComparison.OrdinalIgnoreCase));
-        var subject = NewsletterHtmlBuilder.BuildSubject(config, movies.Count, series.Count, mJf, mEm, sJf, sEm, cutoffUtc, nowUtc);
-        return (cutoffUtc, nowUtc, movies, series, subject, html, jfUrl);
+        return NewsletterHtmlBuilder.BuildSubject(config, movies.Count, series.Count, mJf, mEm, sJf, sEm, cutoffUtc, nowUtc, language);
     }
 
-    private List<NewsletterEntry> CollectMoviesLocal(
-        DateTime cutoffUtc,
-        PluginConfiguration config,
-        IReadOnlyDictionary<Guid, string> folderMap,
-        IReadOnlyList<(string Prefix, string Name)> locationPrefixes,
-        IReadOnlyList<string> excludedLibraries,
-        IReadOnlyList<string> excludedPaths,
-        IReadOnlyList<string> excludedGenres,
-        string? jfUrl)
+    private static (List<NewsletterEntry> Movies, List<NewsletterEntry> Series) FilterForUser(
+        List<NewsletterEntry> allMovies,
+        List<NewsletterEntry> allSeries,
+        bool includeAnime,
+        string? contentScope)
     {
-        var items = _libraryManager.GetItemList(new InternalItemsQuery
-        {
-            IncludeItemTypes = new[] { BaseItemKind.Movie },
-            Recursive = true,
-            IsVirtualItem = false,
-            MinDateCreated = cutoffUtc,
-            DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
-        }).OfType<Movie>();
-
-        var result = new List<NewsletterEntry>();
-        foreach (var movie in items)
-        {
-            var added = movie.DateCreated.ToUniversalTime();
-            if (added < cutoffUtc)
-            {
-                continue;
-            }
-
-            var folderName = ResolveFolderName(movie, folderMap, locationPrefixes);
-            var sourceLabel = ResolveSourceLabel(movie, folderName);
-            if (IsExcluded(movie, folderName, sourceLabel, config, excludedLibraries, excludedPaths, excludedGenres))
-            {
-                continue;
-            }
-
-            var posterUrl = ResolveLocalPosterUrl(movie, jfUrl);
-            result.Add(new NewsletterEntry(
-                movie.Id.ToString("N"),
-                movie.Name ?? "Unbekannter Film",
-                sourceLabel,
-                movie.ProductionYear,
-                movie.CommunityRating,
-                added,
-                movie.Overview ?? string.Empty,
-                posterUrl,
-                BuildItemUrl(jfUrl, movie.Id),
-                movie.CollectionName,
-                null,
-                BuildExternalInfoUrl(movie, isMovie: true),
-                movie.Genres));
-        }
-
-        return result;
+        var scope = (contentScope ?? "all").Trim().ToLowerInvariant();
+        var movies = scope == "series" ? new List<NewsletterEntry>() : allMovies.Where(m => includeAnime || !m.IsAnime).ToList();
+        var series = scope == "movies" ? new List<NewsletterEntry>() : allSeries.Where(s => includeAnime || !s.IsAnime).ToList();
+        return (movies, series);
     }
 
-    internal static string? BuildExternalInfoUrl(BaseItem item, bool isMovie)
-    {
-        if (item.ProviderIds != null)
+    private static int ResolveObservedDaysForFrequency(string? frequency, int defaultDays) =>
+        (frequency ?? "weekly").Trim().ToLowerInvariant() switch
         {
-            if (item.ProviderIds.TryGetValue("Imdb", out var imdbId) && !string.IsNullOrWhiteSpace(imdbId))
-            {
-                var cleanImdb = imdbId.Trim();
-                if (!cleanImdb.StartsWith("tt", StringComparison.OrdinalIgnoreCase))
-                {
-                    cleanImdb = "tt" + cleanImdb;
-                }
-
-                return $"https://www.imdb.com/title/{Uri.EscapeDataString(cleanImdb)}/";
-            }
-
-            if (item.ProviderIds.TryGetValue("Tmdb", out var tmdbId) && !string.IsNullOrWhiteSpace(tmdbId))
-            {
-                return $"https://www.themoviedb.org/{(isMovie ? "movie" : "tv")}/{Uri.EscapeDataString(tmdbId.Trim())}";
-            }
-
-            if (!isMovie && item.ProviderIds.TryGetValue("Tvdb", out var tvdbId) && !string.IsNullOrWhiteSpace(tvdbId))
-            {
-                return $"https://thetvdb.com/dereferrer/series/{Uri.EscapeDataString(tvdbId.Trim())}";
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(item.Name))
-        {
-            return $"https://www.themoviedb.org/search?query={Uri.EscapeDataString(item.Name.Trim())}";
-        }
-
-        return null;
-    }
-
-    private List<NewsletterEntry> CollectSeriesLocal(
-        DateTime cutoffUtc,
-        PluginConfiguration config,
-        IReadOnlyDictionary<Guid, string> folderMap,
-        IReadOnlyList<(string Prefix, string Name)> locationPrefixes,
-        IReadOnlyList<string> excludedLibraries,
-        IReadOnlyList<string> excludedPaths,
-        IReadOnlyList<string> excludedGenres,
-        string? jfUrl)
-    {
-        var recentSeries = _libraryManager.GetItemList(new InternalItemsQuery
-        {
-            IncludeItemTypes = new[] { BaseItemKind.Series },
-            Recursive = true,
-            IsVirtualItem = false,
-            MinDateLastSaved = cutoffUtc,
-            DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
-        }).OfType<Series>();
-
-        var seriesMap = new Dictionary<Guid, (Series Show, DateTime AddedUtc)>();
-        foreach (var show in recentSeries)
-        {
-            var created = show.DateCreated.ToUniversalTime();
-            var saved = show.DateLastSaved.ToUniversalTime();
-            var effectiveAdded = created >= cutoffUtc ? created : saved;
-            seriesMap[show.Id] = (show, effectiveAdded);
-        }
-
-        var result = new List<NewsletterEntry>();
-        foreach (var (show, added) in seriesMap.Values)
-        {
-            if (added < cutoffUtc)
-            {
-                continue;
-            }
-
-            var folderName = ResolveFolderName(show, folderMap, locationPrefixes);
-            var sourceLabel = ResolveSourceLabel(show, folderName);
-            if (IsExcluded(show, folderName, sourceLabel, config, excludedLibraries, excludedPaths, excludedGenres))
-            {
-                continue;
-            }
-
-            var posterUrl = ResolveLocalPosterUrl(show, jfUrl);
-            result.Add(new NewsletterEntry(
-                show.Id.ToString("N"),
-                show.Name ?? "Unbekannte Serie",
-                sourceLabel,
-                show.ProductionYear,
-                show.CommunityRating,
-                added,
-                show.Overview ?? string.Empty,
-                posterUrl,
-                BuildItemUrl(jfUrl, show.Id),
-                null,
-                null,
-                BuildExternalInfoUrl(show, isMovie: false),
-                show.Genres));
-        }
-
-        return result;
-    }
-
-    private (Dictionary<Guid, string> FolderMap, List<(string Prefix, string Name)> LocationPrefixes) BuildCollectionFolderMap()
-    {
-        var map = new Dictionary<Guid, string>();
-        var prefixes = new List<(string Prefix, string Name)>();
-        foreach (var vf in _libraryManager.GetVirtualFolders())
-        {
-            if (string.IsNullOrWhiteSpace(vf.Name))
-            {
-                continue;
-            }
-
-            if (vf.Locations != null)
-            {
-                foreach (var loc in vf.Locations)
-                {
-                    if (!string.IsNullOrWhiteSpace(loc))
-                    {
-                        var norm = loc.Replace('\\', '/').TrimEnd('/') + "/";
-                        prefixes.Add((norm, vf.Name));
-                    }
-                }
-            }
-
-            if (Guid.TryParse(vf.ItemId, out var vfId))
-            {
-                map[vfId] = vf.Name;
-                if (_libraryManager.GetItemById(vfId) is CollectionFolder cf)
-                {
-                    foreach (var pid in cf.PhysicalFolderIds)
-                    {
-                        map[pid] = vf.Name;
-                    }
-                }
-            }
-        }
-
-        prefixes.Sort((a, b) => b.Prefix.Length.CompareTo(a.Prefix.Length));
-        return (map, prefixes);
-    }
-
-    private static string ResolveFolderName(
-        BaseItem item,
-        IReadOnlyDictionary<Guid, string> folderMap,
-        IReadOnlyList<(string Prefix, string Name)> locationPrefixes)
-    {
-        if (folderMap.TryGetValue(item.ParentId, out var pName))
-        {
-            return pName;
-        }
-
-        if (!string.IsNullOrWhiteSpace(item.Path))
-        {
-            var normPath = item.Path.Replace('\\', '/');
-            foreach (var (prefix, name) in locationPrefixes)
-            {
-                if (normPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    return name;
-                }
-            }
-        }
-
-        var top = item.GetTopParent();
-        if (top != null && folderMap.TryGetValue(top.Id, out var topName))
-        {
-            return topName;
-        }
-
-        return string.Empty;
-    }
-
+            "monthly" => 30,
+            "biweekly" => 14,
+            _ => Math.Max(1, defaultDays)
+        };
 }

@@ -50,7 +50,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="FaserF.Jellyfin.Common" Version="8.4.0" />
+    <PackageReference Include="FaserF.Jellyfin.Common" Version="11.1.0" />
     <PackageReference Include="FuzzySharp" Version="2.0.2" />
     <PackageReference Include="Polly" Version="8.9.1" />
     <!-- Pin EF Core & Npgsql to Jellyfin host ABI (10.0.14); newer EF Core bumps break Jellyfin PluginLoadContext -->
@@ -71,6 +71,8 @@
     <EmbeddedResource Include="Configuration\ui\*" />
     <None Remove="Web\animeRequestPage.html" />
     <EmbeddedResource Include="Web\animeRequestPage.html" />
+    <None Remove="Web\newsletterSelfService.html" />
+    <EmbeddedResource Include="Web\newsletterSelfService.html" />
     <None Remove="Features\AiSearch\Web\*.js" />
     <EmbeddedResource Include="Features\AiSearch\Web\*.js" />
     <None Remove="thumb.png" />

@@ -12,6 +12,33 @@ internal static partial class ConsumetLibraryHygieneHelper
 {
     private static readonly Regex SeasonEpisodeRx = new(@"S0*(?<s>\d+)E0*(?<e>\d+)(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    private static readonly string[] StaticFanEditMarkers =
+    [
+        "one pace",
+        "naruto kai",
+        "bleach kai",
+        "perfect run",
+        "fan-edit",
+        "fan edit"
+    ];
+
+    internal static string[] ParseExcludedTokens(string? excludedRaw)
+    {
+        if (string.IsNullOrWhiteSpace(excludedRaw))
+        {
+            return Array.Empty<string>();
+        }
+
+        var useStructuredDelimiters =
+            excludedRaw.Contains(';', StringComparison.Ordinal) ||
+            excludedRaw.Contains('\n', StringComparison.Ordinal) ||
+            excludedRaw.Contains('\r', StringComparison.Ordinal);
+
+        return useStructuredDelimiters
+            ? excludedRaw.Split(new[] { ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : excludedRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
     internal static string NormalizeToken(string? value) =>
         string.IsNullOrWhiteSpace(value)
             ? string.Empty
@@ -21,6 +48,9 @@ internal static partial class ConsumetLibraryHygieneHelper
         string.IsNullOrWhiteSpace(value)
             ? string.Empty
             : Regex.Replace(value.ToLowerInvariant(), @"[^a-z0-9]+", " ").Trim();
+
+    internal static bool IsExcludedMatch(string? excludedRaw, params string?[] candidates) =>
+        IsExcludedMatch(ParseExcludedTokens(excludedRaw), candidates);
 
     internal static bool IsExcludedMatch(IReadOnlyList<string> excludedTokens, params string?[] candidates)
     {
@@ -38,6 +68,11 @@ internal static partial class ConsumetLibraryHygieneHelper
 
             var normTok = NormalizeToken(rawTok);
             var wordTok = NormalizeWords(rawTok);
+            if (string.IsNullOrEmpty(normTok))
+            {
+                continue;
+            }
+
             foreach (var cand in candidates)
             {
                 if (string.IsNullOrWhiteSpace(cand))
@@ -45,11 +80,24 @@ internal static partial class ConsumetLibraryHygieneHelper
                     continue;
                 }
 
-                // Short single-word tokens (e.g. "nana", "1313") must match on word boundaries so "nana" never excludes "Banana Fish".
-                if (normTok.Length <= 5 && !wordTok.Contains(' ', StringComparison.Ordinal))
+                var normCand = NormalizeToken(cand);
+                if (string.IsNullOrEmpty(normCand))
                 {
+                    continue;
+                }
+
+                // Short tokens <= 4 normalized chars (e.g. "MM!", "GTO", "50m2", "nana") require
+                // exact normalized title or whole-word match so they never false-positive on unrelated words.
+                if (normTok.Length <= 4)
+                {
+                    if (string.Equals(normCand, normTok, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+
                     var paddedCand = $" {NormalizeWords(cand)} ";
-                    if (!string.IsNullOrEmpty(wordTok) && paddedCand.Contains($" {wordTok} ", StringComparison.Ordinal))
+                    if ((!string.IsNullOrEmpty(wordTok) && paddedCand.Contains($" {wordTok} ", StringComparison.Ordinal)) ||
+                        paddedCand.Contains($" {normTok} ", StringComparison.Ordinal))
                     {
                         return true;
                     }
@@ -62,7 +110,7 @@ internal static partial class ConsumetLibraryHygieneHelper
                     return true;
                 }
 
-                if (normTok.Length >= 3 && NormalizeToken(cand).Contains(normTok, StringComparison.Ordinal))
+                if (normCand.Contains(normTok, StringComparison.Ordinal))
                 {
                     return true;
                 }
@@ -72,13 +120,55 @@ internal static partial class ConsumetLibraryHygieneHelper
         return false;
     }
 
+    internal static int PruneExcludedShows(IEnumerable<string> roots, string? excludedCsv, ILogger logger)
+    {
+        var excludedTokens = ParseExcludedTokens(excludedCsv);
+        return PruneExcludedFolders(roots, excludedTokens, logger, skipStaticFanEdits: true);
+    }
+
+    private static bool IsProtectedStaticFanEdit(string? folderName, IReadOnlyList<string> excludedTokens)
+    {
+        if (string.IsNullOrWhiteSpace(folderName))
+        {
+            return false;
+        }
+
+        var wordFolder = NormalizeWords(folderName);
+        var matchedMarker = StaticFanEditMarkers.FirstOrDefault(m =>
+            wordFolder.Contains(NormalizeWords(m), StringComparison.Ordinal));
+        if (matchedMarker == null)
+        {
+            return false;
+        }
+
+        var normFolder = NormalizeToken(folderName);
+        var normMarker = NormalizeToken(matchedMarker);
+        foreach (var tok in excludedTokens)
+        {
+            var normTok = NormalizeToken(tok);
+            if (string.IsNullOrEmpty(normTok))
+            {
+                continue;
+            }
+
+            if (string.Equals(normTok, normFolder, StringComparison.Ordinal) ||
+                normTok.Contains(normMarker, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     internal static int PruneExcludedFolders(
         IEnumerable<string> roots,
         IReadOnlyList<string> excludedTokens,
         ILogger logger,
         Func<string, bool>? isProtected = null,
         Action<string, string, CanonicalTvRootHelper.SeriesIds?>? onDelete = null,
-        bool dryRun = false)
+        bool dryRun = false,
+        bool skipStaticFanEdits = false)
     {
         if (excludedTokens.Count == 0)
         {
@@ -95,6 +185,12 @@ internal static partial class ConsumetLibraryHygieneHelper
                     var name = Path.GetFileName(dir);
                     if (!IsExcludedMatch(excludedTokens, name))
                     {
+                        continue;
+                    }
+
+                    if (skipStaticFanEdits && IsProtectedStaticFanEdit(name, excludedTokens))
+                    {
+                        logger.LogInformation("Skipping static fan-edit folder {Dir} (not explicitly matched in ConsumetExcludedShows).", dir);
                         continue;
                     }
 

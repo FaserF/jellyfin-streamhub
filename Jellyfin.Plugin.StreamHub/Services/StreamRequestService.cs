@@ -177,6 +177,7 @@ public partial class StreamRequestService
     public async Task<int> SyncPendingRequestsAndRescueSeerrAsync(CancellationToken cancellationToken = default)
     {
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
+        var excludedTokens = Providers.Consumet.ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
         var fulfilled = 0;
 
         var pending = _requests.Values
@@ -189,6 +190,17 @@ public partial class StreamRequestService
             if (cancellationToken.IsCancellationRequested)
             {
                 break;
+            }
+
+            if (Providers.Consumet.ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, rec.Title, rec.Slug))
+            {
+                _requests[rec.RequestId] = rec with
+                {
+                    Status = "Rejected",
+                    Message = $"Rejected '{rec.Title}': matched ConsumetExcludedShows blocklist."
+                };
+                _logger.LogInformation("Rejected pending stream request {Id} ({Title}, slug={Slug}): matched ConsumetExcludedShows.", rec.RequestId, rec.Title, rec.Slug);
+                continue;
             }
 
             try
@@ -303,6 +315,7 @@ public partial class StreamRequestService
             return 0;
         }
 
+        var excludedTokens = Providers.Consumet.ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
         var client = _httpClientFactory.CreateClient();
         client.Timeout = TimeSpan.FromSeconds(15);
         var seenTmdb = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -382,6 +395,11 @@ public partial class StreamRequestService
                         var title = (dDoc.RootElement.TryGetProperty("name", out var nEl) ? nEl.GetString() : null)
                                  ?? (dDoc.RootElement.TryGetProperty("title", out var tEl) ? tEl.GetString() : null);
                         if (string.IsNullOrWhiteSpace(title)) continue;
+                        if (Providers.Consumet.ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, title, SeerrBridgeService.ToSlug(title)))
+                        {
+                            _logger.LogInformation("Skipping excluded Seerr rescue request '{Title}' (tmdb={TmdbId}).", title, tmdbId);
+                            continue;
+                        }
 
                         var isGermanOrigin = dDoc.RootElement.TryGetProperty("originCountry", out var oc) && oc.ValueKind == JsonValueKind.Array &&
                                              oc.EnumerateArray().Any(c => string.Equals(c.GetString(), "DE", StringComparison.OrdinalIgnoreCase));

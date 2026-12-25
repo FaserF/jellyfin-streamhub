@@ -58,8 +58,7 @@ public partial class ConsumetStreamProvider
                 }
 
                 // Permanent blocklist filter (always enforced, even if previously subscribed)
-                var excludedTokens = (config.ConsumetExcludedShows ?? string.Empty)
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                var excludedTokens = ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
                 if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, showSlug))
                 {
                     _logger.LogInformation("Skipping excluded show slug {Slug} (matched ConsumetExcludedShows).", showSlug);

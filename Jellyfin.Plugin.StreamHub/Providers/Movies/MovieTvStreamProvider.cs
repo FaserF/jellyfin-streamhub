@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FaserF.Jellyfin.Common.IO;
 using Jellyfin.Plugin.StreamHub.Configuration;
+using Jellyfin.Plugin.StreamHub.Providers.Consumet;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Dto;
@@ -56,6 +57,8 @@ public class MovieTvStreamProvider : IAnimeStreamProvider
     {
         var config = context.Configuration;
         var syncedCount = 0;
+        var excludedTokens = ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
+        var minYear = config.ConsumetMinYear;
 
         if (config.EnableMoviesProvider && config.EnableTrendingMovies)
         {
@@ -65,7 +68,12 @@ public class MovieTvStreamProvider : IAnimeStreamProvider
             foreach (var item in trendingMovies.Take(Math.Max(1, config.TrendingMoviesLimit)))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                syncedCount += await ProvisionMovieAsync(config, moviesRoot, item, cancellationToken).ConfigureAwait(false);
+                if (ShouldSkipTrendingItem(item, excludedTokens, minYear))
+                {
+                    continue;
+                }
+
+                syncedCount += await ProvisionMovieAsync(config, moviesRoot, item, excludedTokens, minYear, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -77,12 +85,34 @@ public class MovieTvStreamProvider : IAnimeStreamProvider
             foreach (var item in trendingTv.Take(Math.Max(1, config.TrendingTvLimit)))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                syncedCount += await ProvisionTvShowAsync(config, tvRoot, item, cancellationToken).ConfigureAwait(false);
+                if (ShouldSkipTrendingItem(item, excludedTokens, minYear))
+                {
+                    continue;
+                }
+
+                syncedCount += await ProvisionTvShowAsync(config, tvRoot, item, excludedTokens, minYear, cancellationToken).ConfigureAwait(false);
             }
         }
 
         progress?.Report(100.0);
         return new ProviderSyncResult(ProviderId, DisplayName, true, syncedCount, $"Synced {syncedCount} Movie/TV streams.");
+    }
+
+    private bool ShouldSkipTrendingItem(MovieSearchResult item, IReadOnlyList<string> excludedTokens, int minYear)
+    {
+        if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, item.Title, item.Id))
+        {
+            _logger.LogInformation("Skipping excluded trending Movie/TV item {Title} ({Id}).", item.Title, item.Id);
+            return true;
+        }
+
+        if (minYear > 0 && int.TryParse(ExtractYear(item.ReleaseDate), out var yr) && yr < minYear)
+        {
+            _logger.LogInformation("Skipping trending Movie/TV item {Title} ({Year}) below ConsumetMinYear {MinYear}.", item.Title, yr, minYear);
+            return true;
+        }
+
+        return false;
     }
 
     /// <inheritdoc />
@@ -92,7 +122,7 @@ public class MovieTvStreamProvider : IAnimeStreamProvider
         return Task.FromResult(Enumerable.Empty<MediaSourceInfo>());
     }
 
-    private async Task<int> ProvisionMovieAsync(PluginConfiguration config, string moviesRoot, MovieSearchResult item, CancellationToken cancellationToken)
+    private async Task<int> ProvisionMovieAsync(PluginConfiguration config, string moviesRoot, MovieSearchResult item, IReadOnlyList<string> excludedTokens, int minYear, CancellationToken cancellationToken)
     {
         var info = await _client.GetMediaInfoAsync(config, item.Id, item.Provider, cancellationToken).ConfigureAwait(false);
         var ep = info?.Episodes?.FirstOrDefault();
@@ -102,6 +132,18 @@ public class MovieTvStreamProvider : IAnimeStreamProvider
         }
 
         var year = ExtractYear(info.ReleaseDate ?? item.ReleaseDate);
+        if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, info.Title, item.Title, info.Id, item.Id))
+        {
+            _logger.LogInformation("Skipping excluded Movie {Title} ({Id}).", info.Title, info.Id);
+            return 0;
+        }
+
+        if (minYear > 0 && int.TryParse(year, out var parsedYear) && parsedYear < minYear)
+        {
+            _logger.LogInformation("Skipping Movie {Title} ({Year}) below ConsumetMinYear {MinYear}.", info.Title, parsedYear, minYear);
+            return 0;
+        }
+
         var folderName = SanitizeFileName(string.IsNullOrEmpty(year) ? info.Title : $"{info.Title} ({year})");
         var movieDir = Path.Combine(moviesRoot, folderName);
         Directory.CreateDirectory(movieDir);
@@ -123,11 +165,24 @@ public class MovieTvStreamProvider : IAnimeStreamProvider
         return 0;
     }
 
-    private async Task<int> ProvisionTvShowAsync(PluginConfiguration config, string tvRoot, MovieSearchResult item, CancellationToken cancellationToken)
+    private async Task<int> ProvisionTvShowAsync(PluginConfiguration config, string tvRoot, MovieSearchResult item, IReadOnlyList<string> excludedTokens, int minYear, CancellationToken cancellationToken)
     {
         var info = await _client.GetMediaInfoAsync(config, item.Id, item.Provider, cancellationToken).ConfigureAwait(false);
         if (info == null || info.Episodes.Count == 0)
         {
+            return 0;
+        }
+
+        var year = ExtractYear(info.ReleaseDate ?? item.ReleaseDate);
+        if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, info.Title, item.Title, info.Id, item.Id))
+        {
+            _logger.LogInformation("Skipping excluded TV show {Title} ({Id}).", info.Title, info.Id);
+            return 0;
+        }
+
+        if (minYear > 0 && int.TryParse(year, out var parsedYear) && parsedYear < minYear)
+        {
+            _logger.LogInformation("Skipping TV show {Title} ({Year}) below ConsumetMinYear {MinYear}.", info.Title, parsedYear, minYear);
             return 0;
         }
 

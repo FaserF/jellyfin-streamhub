@@ -182,6 +182,39 @@ internal static partial class ConsumetMetadataEnricher
         CancellationToken cancellationToken)
         => FetchAsync(httpClient, searchTitle, logger, cancellationToken, expectMovie: false, targetSeason: 1, nfoHints: null);
 
+    private static readonly (Regex Pattern, string Replacement)[] KnownSlugTitleFixes =
+    [
+        (new Regex(@"\bfatestay\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "Fate/stay"),
+        (new Regex(@"\bsteinsgate\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "Steins;Gate"),
+        (new Regex(@"\brezero\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "Re:Zero"),
+        (new Regex(@"\bdgrayman\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "D.Gray-man")
+    ];
+
+    internal static string NormalizeSlugOrTitleForLookup(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
+        var normalized = raw.Trim();
+        if (!normalized.Contains(' ', StringComparison.Ordinal) &&
+            normalized.Contains('-', StringComparison.Ordinal) &&
+            string.Equals(normalized, normalized.ToLowerInvariant(), StringComparison.Ordinal))
+        {
+            normalized = Regex.Replace(normalized, @"-(?=[0-9a-f]*\d)[0-9a-f]{5}(?:-\d+)?$", string.Empty, RegexOptions.IgnoreCase);
+            normalized = Regex.Replace(normalized, @"-(?!(?:19|20)\d{2}$)\d{3,}$", string.Empty);
+            normalized = normalized.Replace('-', ' ');
+        }
+
+        foreach (var (pattern, replacement) in KnownSlugTitleFixes)
+        {
+            normalized = pattern.Replace(normalized, replacement);
+        }
+
+        return Regex.Replace(normalized, @"\s+", " ").Trim();
+    }
+
     internal static async Task<EnrichedSeriesMeta?> FetchAsync(
         HttpClient httpClient,
         string searchTitle,
@@ -196,7 +229,8 @@ internal static partial class ConsumetMetadataEnricher
             return null;
         }
 
-        var (cleanTitle, preferredYear) = ConsumetEpisodeFallbackEnricher.SplitYearFromTitle(searchTitle);
+        var normalizedSearch = NormalizeSlugOrTitleForLookup(searchTitle);
+        var (cleanTitle, preferredYear) = ConsumetEpisodeFallbackEnricher.SplitYearFromTitle(normalizedSearch);
         if (targetSeason <= 1)
         {
             preferredYear ??= nfoHints?.Year;

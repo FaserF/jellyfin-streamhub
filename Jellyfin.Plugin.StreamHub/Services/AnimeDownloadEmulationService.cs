@@ -319,6 +319,17 @@ public class AnimeDownloadEmulationService
                 return;
             }
 
+            var excludedTokens = ConsumetLibraryHygieneHelper.ParseExcludedTokens(Plugin.Instance?.Configuration.ConsumetExcludedShows ?? config.ConsumetExcludedShows);
+            if (excludedTokens.Length > 0 &&
+                (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, payload.ShowSlug) ||
+                 ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, job.Name)))
+            {
+                _logger.LogInformation("Blocked *Arr grab for excluded show '{Title}' ({Slug}).", job.Name, payload.ShowSlug);
+                job.Status = "Failed";
+                job.CompletedUtc = DateTime.UtcNow;
+                return;
+            }
+
             // Default "Strm" mode: subscribe show in Consumet and sync directly into /data/animekai/
             lock (SubscribedShowsLock)
             {

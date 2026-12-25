@@ -4,13 +4,12 @@ using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace Jellyfin.Plugin.StreamHub.Services.Newsletter;
 
 internal static partial class NewsletterHtmlBuilder
 {
-    internal static IReadOnlyList<NewsletterEntry> GroupMovieFranchises(IReadOnlyList<NewsletterEntry> movies)
+    internal static IReadOnlyList<NewsletterEntry> GroupMovieFranchises(IReadOnlyList<NewsletterEntry> movies, bool isDe = true)
     {
         if (movies.Count <= 12)
         {
@@ -52,30 +51,46 @@ internal static partial class NewsletterHtmlBuilder
                 ? (years.Min() == years.Max() ? years.Min().ToString(CultureInfo.InvariantCulture) : $"{years.Min()}–{years.Max()}")
                 : null;
             var best = ordered.OrderByDescending(x => x.Rating ?? 0).ThenByDescending(x => x.ProductionYear ?? 0).First();
-            var sources = ordered.Select(x => x.Source).Distinct(StringComparer.OrdinalIgnoreCase);
-            var combinedSource = string.Join("/", sources);
-            var summaryTitles = string.Join(", ", ordered.Take(4).Select(x => x.Title)) + (ordered.Count > 4 ? $" (+{ordered.Count - 4} weitere)" : string.Empty);
+            var combinedSource = string.Join("/", ordered.Select(x => x.Source).Distinct(StringComparer.OrdinalIgnoreCase));
+            var moreSuffix = ordered.Count > 4
+                ? (isDe ? $" (+{ordered.Count - 4} weitere)" : $" (+{ordered.Count - 4} more)")
+                : string.Empty;
+            var summaryTitles = string.Join(", ", ordered.Take(4).Select(x => x.Title)) + moreSuffix;
+            var title = isDe
+                ? $"{key}-Reihe ({ordered.Count} Filme)"
+                : $"{key} Collection ({ordered.Count} Movies)";
+            var overview = isDe
+                ? $"Zusammenfassung ({yearRange ?? "div. Jahre"}): {summaryTitles}"
+                : $"Summary ({yearRange ?? "various years"}): {summaryTitles}";
+
             result.Add(new NewsletterEntry(
                 best.Id,
-                $"{key}-Reihe ({ordered.Count} Filme)",
+                title,
                 combinedSource,
                 years.Count > 0 ? years.Max() : best.ProductionYear,
                 ordered.Max(x => x.Rating),
                 ordered.Max(x => x.AddedUtc),
-                $"Zusammenfassung ({yearRange ?? "div. Jahre"}): {summaryTitles}",
+                overview,
                 best.PosterUrl,
                 best.MediaUrl,
                 key,
                 yearRange,
                 best.ExternalInfoUrl,
                 best.Genres,
-                ordered.Max(x => x.AiMatchPercent)));
+                ordered.Max(x => x.AiMatchPercent),
+                0,
+                null,
+                ordered.All(x => x.IsAnime)));
         }
 
         return result;
     }
 
-    internal static IReadOnlyList<NewsletterEntry> SelectHighlights(IReadOnlyList<NewsletterEntry> items, int maxItems, string sortMode = "rating_newest", bool sortByAiMatch = false)
+    internal static IReadOnlyList<NewsletterEntry> OrderHighlights(
+        IReadOnlyList<NewsletterEntry> items,
+        int maxItems,
+        string sortMode = "rating_newest",
+        bool sortByAiMatch = false)
     {
         if (sortByAiMatch && items.Any(x => x.AiMatchPercent.HasValue))
         {
@@ -83,7 +98,6 @@ internal static partial class NewsletterHtmlBuilder
                 .OrderByDescending(x => x.AiMatchPercent ?? -1)
                 .ThenByDescending(x => x.Rating ?? 0)
                 .ThenByDescending(x => x.AddedUtc)
-                .Take(maxItems)
                 .ToList();
         }
 
@@ -96,7 +110,29 @@ internal static partial class NewsletterHtmlBuilder
                 ? items.OrderByDescending(x => x.AddedUtc).ThenByDescending(x => x.Rating ?? 0)
                 : items.OrderByDescending(x => x.Rating ?? 0).ThenByDescending(x => x.ProductionYear ?? 0).ThenByDescending(x => x.AddedUtc)
         };
-        return ordered.Take(maxItems).ToList();
+        return ordered.ToList();
+    }
+
+    internal static IReadOnlyList<NewsletterEntry> SelectHighlights(
+        IReadOnlyList<NewsletterEntry> items,
+        int maxItems,
+        string sortMode = "rating_newest",
+        bool sortByAiMatch = false) =>
+        OrderHighlights(items, maxItems, sortMode, sortByAiMatch).Take(maxItems).ToList();
+
+    internal static string FormatEpisodeBadge(int newEpisodeCount, string? episodeRange, bool isDe)
+    {
+        if (newEpisodeCount <= 0)
+        {
+            return string.Empty;
+        }
+
+        var unit = isDe
+            ? (newEpisodeCount == 1 ? "neue Folge" : "neue Folgen")
+            : (newEpisodeCount == 1 ? "new episode" : "new episodes");
+        return !string.IsNullOrWhiteSpace(episodeRange)
+            ? $"{episodeRange} · {newEpisodeCount} {unit}"
+            : $"+{newEpisodeCount} {unit}";
     }
 
     private static string FormatSourceBreakdown(IReadOnlyList<NewsletterEntry> items)
@@ -125,16 +161,25 @@ internal static partial class NewsletterHtmlBuilder
         return "#00a4dc";
     }
 
-    private static void AppendSection(StringBuilder sb, string heading, IReadOnlyList<NewsletterEntry> items, int remainingCount, bool showSourceBadge, bool isDe)
+    private static void AppendSection(
+        StringBuilder sb,
+        string heading,
+        IReadOnlyList<NewsletterEntry> items,
+        int remainingCount,
+        bool showSourceBadge,
+        bool isDe)
     {
         sb.Append($"""
 <tr><td style="padding:20px 24px 8px;">
   <h2 class="jf-heading" style="margin:0 0 12px;font-size:18px;color:#0f172a;border-bottom:1px solid #e2e8f0;padding-bottom:8px;">{WebUtility.HtmlEncode(heading)}</h2>
 """);
+        var ratingCulture = isDe ? GermanCulture : CultureInfo.InvariantCulture;
         foreach (var item in items)
         {
-            var yearLabel = item.SubtitleDetail ?? (item.ProductionYear is > 1900 ? item.ProductionYear.Value.ToString(CultureInfo.InvariantCulture) : "k. A.");
-            var addedDe = item.AddedUtc.ToLocalTime().ToString("dd.MM.yyyy", GermanCulture);
+            var yearLabel = item.SubtitleDetail ?? (item.ProductionYear is > 1900 ? item.ProductionYear.Value.ToString(CultureInfo.InvariantCulture) : (isDe ? "k. A." : "N/A"));
+            var addedStr = isDe
+                ? item.AddedUtc.ToLocalTime().ToString("dd.MM.yyyy", GermanCulture)
+                : item.AddedUtc.ToLocalTime().ToString("MMM dd, yyyy", CultureInfo.InvariantCulture);
             var badgeBg = ResolveSourceBadgeColor(item.Source);
             var extUrl = !string.IsNullOrWhiteSpace(item.ExternalInfoUrl) ? WebUtility.HtmlEncode(item.ExternalInfoUrl) : null;
             var yearBadgeInner = $"<span style=\"background:#334155;color:#e2e8f0;padding:2px 7px;border-radius:4px;font-size:11px;\">{WebUtility.HtmlEncode(yearLabel)}</span>";
@@ -144,19 +189,25 @@ internal static partial class NewsletterHtmlBuilder
             var ratingHtml = string.Empty;
             if (item.Rating is > 0)
             {
-                var ratingBadgeInner = $"<span style=\"background:#334155;color:#fbbf24;padding:2px 6px;border-radius:4px;font-size:11px;margin-left:6px;\">★ {item.Rating.Value.ToString("0.0", GermanCulture)}</span>";
+                var ratingBadgeInner = $"<span style=\"background:#334155;color:#fbbf24;padding:2px 6px;border-radius:4px;font-size:11px;margin-left:6px;\">★ {item.Rating.Value.ToString("0.0", ratingCulture)}</span>";
                 ratingHtml = extUrl != null
                     ? $"<a href=\"{extUrl}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"text-decoration:none;\">{ratingBadgeInner}</a>"
                     : ratingBadgeInner;
             }
+
+            var episodeBadgeText = FormatEpisodeBadge(item.NewEpisodeCount, item.EpisodeRange, isDe);
+            var episodeHtml = !string.IsNullOrWhiteSpace(episodeBadgeText)
+                ? $"<span style=\"background:#0284c7;color:#ffffff;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:bold;margin-left:6px;\">{WebUtility.HtmlEncode(episodeBadgeText)}</span>"
+                : string.Empty;
+
             var aiMatchHtml = string.Empty;
             if (item.AiMatchPercent.HasValue)
             {
                 var pct = Math.Clamp(item.AiMatchPercent.Value, 0, 100);
                 var matchBg = pct >= 85 ? "#059669" : pct >= 65 ? "#0284c7" : pct >= 45 ? "#d97706" : "#475569";
-                var matchText = isDe ? $"{pct}% Match" : $"{pct}% Match";
-                aiMatchHtml = $"<span style=\"background:{matchBg};color:#ffffff;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:bold;margin-left:6px;\">🎯 {matchText}</span>";
+                aiMatchHtml = $"<span style=\"background:{matchBg};color:#ffffff;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:bold;margin-left:6px;\">🎯 {pct}% Match</span>";
             }
+
             var overview = string.IsNullOrWhiteSpace(item.Overview)
                 ? (isDe ? "Keine Beschreibung verfügbar." : "No description available.")
                 : (item.Overview.Length > 200 ? item.Overview[..197] + "..." : item.Overview);
@@ -170,16 +221,14 @@ internal static partial class NewsletterHtmlBuilder
     <tr>
       {posterCell}
       <td valign="top" style="padding:12px 14px;">
-        <div style="margin-bottom:6px;">
-          {(showSourceBadge ? $"<span style=\"background:{badgeBg};color:#ffffff;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:bold;margin-right:6px;\">{WebUtility.HtmlEncode(item.Source)}</span>" : string.Empty)}{yearHtml}
-          {ratingHtml}
-          {aiMatchHtml}
+        <div style="margin-bottom:6px;line-height:1.8;">
+          {(showSourceBadge ? $"<span style=\"background:{badgeBg};color:#ffffff;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:bold;margin-right:6px;\">{WebUtility.HtmlEncode(item.Source)}</span>" : string.Empty)}{yearHtml}{ratingHtml}{episodeHtml}{aiMatchHtml}
         </div>
         <div style="font-size:16px;font-weight:bold;margin-bottom:4px;">
           <a href="{link}" class="jf-title" style="color:#0f172a;text-decoration:none;">{WebUtility.HtmlEncode(item.Title)}</a>
         </div>
-        <div class="jf-muted" style="font-size:12px;color:#64748b;margin-bottom:6px;">{(isDe ? "Hinzugefügt am" : "Added on")} {WebUtility.HtmlEncode(addedDe)}</div>
-        <div class="jf-text" style="font-size:13px;color:#334155;line-height:1.4;">{WebUtility.HtmlEncode(overview)}</div>
+        <div class="jf-muted" style="font-size:12px;color:#64748b;margin-bottom:6px;">{(isDe ? "Hinzugefügt am" : "Added on")} {WebUtility.HtmlEncode(addedStr)}</div>
+        <div class="jf-text" style="font-size:13px;color:#334155;line-height:1.45;">{WebUtility.HtmlEncode(overview)}</div>
       </td>
     </tr>
   </table>
@@ -189,12 +238,43 @@ internal static partial class NewsletterHtmlBuilder
         if (remainingCount > 0)
         {
             var moreText = isDe
-                ? $"… sowie {remainingCount} weitere Neuheiten."
-                : $"… and {remainingCount} more additions.";
-            sb.Append($"<p class=\"jf-muted\" style=\"margin:4px 0 12px;font-size:13px;color:#64748b;text-align:center;\">{moreText}</p>");
+                ? $"… sowie {remainingCount} weitere Neuheiten unten aufgeführt."
+                : $"… plus {remainingCount} more additions listed below.";
+            sb.Append($"<p class=\"jf-muted\" style=\"margin:4px 0 12px;font-size:12px;color:#64748b;text-align:center;\">{moreText}</p>");
         }
 
         sb.Append("</td></tr>");
+    }
+
+    private static void AppendMoreAdditionsSection(
+        StringBuilder sb,
+        IReadOnlyList<NewsletterEntry> overflowMovies,
+        IReadOnlyList<NewsletterEntry> overflowSeries,
+        bool isDe)
+    {
+        var heading = isDe ? "Weitere Neuzugänge" : "More Additions";
+        sb.Append($"""
+<tr><td style="padding:16px 24px 8px;">
+  <h2 class="jf-heading" style="margin:0 0 10px;font-size:16px;color:#0f172a;border-bottom:1px solid #e2e8f0;padding-bottom:6px;">{heading}</h2>
+  <div class="jf-item" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 14px;">
+    <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.65;">
+""");
+        var allOverflow = overflowMovies.Select(m => (Entry: m, Kind: isDe ? "Film" : "Movie"))
+            .Concat(overflowSeries.Select(s => (Entry: s, Kind: isDe ? "Serie" : "Series")))
+            .Take(40);
+        foreach (var (entry, kind) in allOverflow)
+        {
+            var yearSuffix = entry.ProductionYear is > 1900 ? $" ({entry.ProductionYear.Value})" : string.Empty;
+            var epBadge = FormatEpisodeBadge(entry.NewEpisodeCount, entry.EpisodeRange, isDe);
+            var epSuffix = !string.IsNullOrWhiteSpace(epBadge) ? $" · {epBadge}" : string.Empty;
+            var label = $"{WebUtility.HtmlEncode(entry.Title)}{WebUtility.HtmlEncode(yearSuffix)}";
+            var titleHtml = !string.IsNullOrWhiteSpace(entry.MediaUrl)
+                ? $"<a href=\"{WebUtility.HtmlEncode(entry.MediaUrl)}\" class=\"jf-title\" style=\"color:#0f172a;text-decoration:none;font-weight:600;\">{label}</a>"
+                : $"<span class=\"jf-title\" style=\"color:#0f172a;font-weight:600;\">{label}</span>";
+            sb.Append($"<li class=\"jf-text\" style=\"color:#334155;\">{titleHtml} <span class=\"jf-muted\" style=\"color:#64748b;font-size:12px;\">[{WebUtility.HtmlEncode(kind)}{WebUtility.HtmlEncode(epSuffix)}]</span></li>");
+        }
+
+        sb.Append("</ul></div></td></tr>");
     }
 
     private static void AppendRecommendationsSection(StringBuilder sb, IReadOnlyList<NewsletterRecommendation> recommendations, bool isDe)
@@ -202,6 +282,7 @@ internal static partial class NewsletterHtmlBuilder
         var heading = isDe
             ? "🎯 Empfehlungen für dich — Was du als Nächstes schauen solltest"
             : "🎯 Recommended for you — What to watch next";
+        var ratingCulture = isDe ? GermanCulture : CultureInfo.InvariantCulture;
         sb.Append($"""
 <tr><td style="padding:20px 24px 8px;">
   <h2 class="jf-heading" style="margin:0 0 12px;font-size:18px;color:#0f172a;border-bottom:1px solid #e2e8f0;padding-bottom:8px;">{WebUtility.HtmlEncode(heading)}</h2>
@@ -210,7 +291,7 @@ internal static partial class NewsletterHtmlBuilder
         {
             var link = !string.IsNullOrWhiteSpace(rec.MediaUrl) ? WebUtility.HtmlEncode(rec.MediaUrl) : "#";
             var extUrl = !string.IsNullOrWhiteSpace(rec.ExternalInfoUrl) ? WebUtility.HtmlEncode(rec.ExternalInfoUrl) : null;
-            var yearLabel = rec.Year is > 1900 ? rec.Year.Value.ToString(CultureInfo.InvariantCulture) : "k. A.";
+            var yearLabel = rec.Year is > 1900 ? rec.Year.Value.ToString(CultureInfo.InvariantCulture) : (isDe ? "k. A." : "N/A");
             var yearBadgeInner = $"<span style=\"background:#334155;color:#e2e8f0;padding:2px 7px;border-radius:4px;font-size:11px;\">{WebUtility.HtmlEncode(yearLabel)}</span>";
             var yearHtml = extUrl != null
                 ? $"<a href=\"{extUrl}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"text-decoration:none;\">{yearBadgeInner}</a>"
@@ -218,11 +299,12 @@ internal static partial class NewsletterHtmlBuilder
             var ratingHtml = string.Empty;
             if (rec.Rating is > 0)
             {
-                var ratingInner = $"<span style=\"background:#334155;color:#fbbf24;padding:2px 6px;border-radius:4px;font-size:11px;margin-left:6px;\">★ {rec.Rating.Value.ToString("0.0", GermanCulture)}</span>";
+                var ratingInner = $"<span style=\"background:#334155;color:#fbbf24;padding:2px 6px;border-radius:4px;font-size:11px;margin-left:6px;\">★ {rec.Rating.Value.ToString("0.0", ratingCulture)}</span>";
                 ratingHtml = extUrl != null
                     ? $"<a href=\"{extUrl}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"text-decoration:none;\">{ratingInner}</a>"
                     : ratingInner;
             }
+
             var typeLabel = string.Equals(rec.MediaType, "Series", StringComparison.OrdinalIgnoreCase)
                 ? (isDe ? "Serie" : "Series")
                 : (isDe ? "Film" : "Movie");
@@ -236,18 +318,74 @@ internal static partial class NewsletterHtmlBuilder
     <tr>
       {posterCell}
       <td valign="top" style="padding:12px 14px;">
-        <div style="margin-bottom:6px;">
-          {typeBadge}{yearHtml}{ratingHtml}
-        </div>
+        <div style="margin-bottom:6px;">{typeBadge}{yearHtml}{ratingHtml}</div>
         <div style="font-size:16px;font-weight:bold;margin-bottom:6px;">
           <a href="{link}" class="jf-title" style="color:#0f172a;text-decoration:none;">{WebUtility.HtmlEncode(rec.Title)}</a>
         </div>
-        <div class="jf-text" style="font-size:13px;color:#334155;line-height:1.4;">{WebUtility.HtmlEncode(rec.Reason)}</div>
+        <div class="jf-text" style="font-size:13px;color:#334155;line-height:1.45;">{WebUtility.HtmlEncode(rec.Reason)}</div>
       </td>
     </tr>
   </table>
 """);
         }
+
         sb.Append("</td></tr>");
+    }
+
+    private static void AppendFooter(
+        StringBuilder sb,
+        string? jellyfinUrl,
+        string ctaText,
+        string resolvedFooter,
+        Configuration.PluginConfiguration? config,
+        string? selfServiceUrl,
+        string? unsubscribeUrl,
+        bool isDe)
+    {
+        var safeUrl = !string.IsNullOrWhiteSpace(jellyfinUrl) ? WebUtility.HtmlEncode(jellyfinUrl.TrimEnd('/')) : "#";
+        var seerrRaw = !string.IsNullOrWhiteSpace(config?.NewsletterSeerrUrl)
+            ? config!.NewsletterSeerrUrl.Trim()
+            : (!string.IsNullOrWhiteSpace(config?.SeerrUrl) && config!.SeerrUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                ? config.SeerrUrl.Trim()
+                : string.Empty);
+        var seerrPrompt = isDe ? "Fehlt dir ein Film oder eine Serie?" : "Missing a movie or series?";
+        var seerrLinkLabel = isDe ? "Jetzt über Seerr beantragen →" : "Request it on Seerr →";
+        var seerrHtml = !string.IsNullOrWhiteSpace(seerrRaw)
+            ? $"<p class=\"jf-text\" style=\"margin:16px 0 0;font-size:13px;color:#334155;\">{seerrPrompt} <a href=\"{WebUtility.HtmlEncode(seerrRaw.TrimEnd('/'))}\" class=\"jf-link\" style=\"color:#0284c7;font-weight:bold;text-decoration:none;\">{seerrLinkLabel}</a></p>"
+            : string.Empty;
+
+        var actionLinks = new List<string>();
+        if (!string.IsNullOrWhiteSpace(selfServiceUrl))
+        {
+            var prefsLabel = isDe ? "Einstellungen verwalten" : "Manage preferences";
+            actionLinks.Add($"<a href=\"{WebUtility.HtmlEncode(selfServiceUrl)}\" class=\"jf-link\" style=\"color:#0284c7;text-decoration:none;\">{prefsLabel}</a>");
+        }
+
+        if (!string.IsNullOrWhiteSpace(unsubscribeUrl))
+        {
+            var unsubLabel = isDe ? "Newsletter abbestellen" : "Unsubscribe";
+            actionLinks.Add($"<a href=\"{WebUtility.HtmlEncode(unsubscribeUrl)}\" class=\"jf-muted\" style=\"color:#64748b;text-decoration:underline;\">{unsubLabel}</a>");
+        }
+
+        var actionsHtml = actionLinks.Count > 0
+            ? $"<p class=\"jf-muted\" style=\"margin:14px 0 0;font-size:12px;color:#64748b;\">{string.Join(" &nbsp;·&nbsp; ", actionLinks)}</p>"
+            : string.Empty;
+        var footerLine = !string.IsNullOrWhiteSpace(resolvedFooter)
+            ? $"<p class=\"jf-muted\" style=\"margin:10px 0 0;font-size:11px;color:#64748b;\">{WebUtility.HtmlEncode(resolvedFooter)}</p>"
+            : string.Empty;
+
+        sb.Append($"""
+<tr><td class="jf-item" style="padding:22px 24px;text-align:center;border-top:1px solid #e2e8f0;background-color:#f8fafc;">
+  <a href="{safeUrl}" style="display:inline-block;padding:12px 26px;background:linear-gradient(135deg,#aa5cc3,#00a4dc);color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;font-size:14px;">{WebUtility.HtmlEncode(ctaText)}</a>
+  {seerrHtml}
+  {actionsHtml}
+  {footerLine}
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
+""");
     }
 }

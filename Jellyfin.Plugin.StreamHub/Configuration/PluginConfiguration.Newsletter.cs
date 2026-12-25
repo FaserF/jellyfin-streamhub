@@ -207,4 +207,19 @@ public partial class PluginConfiguration
     /// Gets or sets a value indicating whether to automatically include Seerr / Jellyseerr user email addresses as newsletter recipients.
     /// </summary>
     public bool NewsletterAutoFetchSeerrRecipients { get; set; }
+
+    /// <summary>
+    /// Gets or sets comma- or semicolon-separated usernames or emails globally excluded from receiving the newsletter.
+    /// </summary>
+    public string NewsletterExcludedUsers { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets comma- or semicolon-separated usernames or emails who receive the newsletter without anime content.
+    /// </summary>
+    public string NewsletterAnimeOptOutUsers { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets the minimum release year for items included in the newsletter (0 = no minimum year).
+    /// </summary>
+    public int NewsletterMinReleaseYear { get; set; }
 }

@@ -57,7 +57,7 @@ public partial class AiRecommendationService
 
         if (!string.IsNullOrWhiteSpace(config.ConsumetExcludedShows))
         {
-            foreach (var excludedToken in config.ConsumetExcludedShows.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var excludedToken in Providers.Consumet.ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows))
             {
                 var readable = Regex.Replace(excludedToken, @"-(?=[0-9a-f]*\d)[0-9a-f]{5}(?:-\d+)?$|-\d+$", string.Empty, RegexOptions.IgnoreCase)
                     .Replace('-', ' ')
