@@ -78,54 +78,88 @@ public sealed partial class JellyfinNewsletterService
             }
         }
 
-        // Scan episodes across all libraries (ignoring Season 0 specials and future/TBA placeholders).
-        var episodes = _libraryManager.GetItemList(new InternalItemsQuery(user)
-        {
-            IncludeItemTypes = new[] { BaseItemKind.Episode },
-            Recursive = true,
-            DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
-        }).OfType<Episode>().Where(e =>
-            e.SeriesId != Guid.Empty
-            && (e.ParentIndexNumber ?? -1) > 0
-            && (e.IndexNumber ?? 0) > 0
-            && !Recommendations.UserTasteProfileService.IsFutureOrPlaceholderEpisode(e, nowUtc));
-
+        // Scan episodes strictly per started series (paginated Limit=250) so EF Core never materializes 40k+ episodes at once.
         var lastPlayedBySeries = new Dictionary<Guid, DateTime>();
         var rawUnplayedBySeries = new Dictionary<Guid, List<Episode>>();
-        foreach (var ep in episodes)
+        const int epPageSize = 250;
+        var candidateSeriesIds = startedSeriesIds.Count > 0 ? startedSeriesIds : seriesLookup.Keys.ToHashSet();
+        foreach (var seriesId in candidateSeriesIds)
         {
-            var ud = _userDataManager.GetUserData(user, ep);
-            var playedOrPartial = ud != null && (ud.Played || ud.PlayCount > 0 || ud.PlaybackPositionTicks > 0 || ud.LastPlayedDate.HasValue);
-            if (playedOrPartial)
+            if (!seriesLookup.ContainsKey(seriesId))
             {
-                startedSeriesIds.Add(ep.SeriesId);
-                if (ud?.LastPlayedDate != null)
-                {
-                    var lp = ud.LastPlayedDate.Value.ToUniversalTime();
-                    if (!lastPlayedBySeries.TryGetValue(ep.SeriesId, out var prev) || lp > prev)
-                    {
-                        lastPlayedBySeries[ep.SeriesId] = lp;
-                    }
-                }
-
-                if (seriesLookup.TryGetValue(ep.SeriesId, out var ser))
-                {
-                    var tk = RecommendationGenreHelpers.NormalizeTitleKey(ser.Name);
-                    var tid = TryParseTmdbId(ser);
-                    if (tk.Length > 0) watchedTitles.Add(tk);
-                    if (tid.HasValue) watchedTmdbs.Add(tid.Value);
-                }
-
                 continue;
             }
 
-            if (!rawUnplayedBySeries.TryGetValue(ep.SeriesId, out var list))
+            var offset = 0;
+            while (true)
             {
-                list = new List<Episode>();
-                rawUnplayedBySeries[ep.SeriesId] = list;
-            }
+                var page = _libraryManager.GetItemList(new InternalItemsQuery(user)
+                {
+                    AncestorIds = new[] { seriesId },
+                    IncludeItemTypes = new[] { BaseItemKind.Episode },
+                    Recursive = true,
+                    StartIndex = offset,
+                    Limit = epPageSize,
+                    EnableTotalRecordCount = false,
+                    DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
+                });
+                if (page.Count == 0)
+                {
+                    break;
+                }
 
-            list.Add(ep);
+                foreach (var raw in page)
+                {
+                    if (raw is not Episode ep ||
+                        ep.SeriesId == Guid.Empty ||
+                        (ep.ParentIndexNumber ?? -1) <= 0 ||
+                        (ep.IndexNumber ?? 0) <= 0 ||
+                        Recommendations.UserTasteProfileService.IsFutureOrPlaceholderEpisode(ep, nowUtc))
+                    {
+                        continue;
+                    }
+
+                    var ud = _userDataManager.GetUserData(user, ep);
+                    var playedOrPartial = ud != null && (ud.Played || ud.PlayCount > 0 || ud.PlaybackPositionTicks > 0 || ud.LastPlayedDate.HasValue);
+                    if (playedOrPartial)
+                    {
+                        startedSeriesIds.Add(ep.SeriesId);
+                        if (ud?.LastPlayedDate != null)
+                        {
+                            var lp = ud.LastPlayedDate.Value.ToUniversalTime();
+                            if (!lastPlayedBySeries.TryGetValue(ep.SeriesId, out var prev) || lp > prev)
+                            {
+                                lastPlayedBySeries[ep.SeriesId] = lp;
+                            }
+                        }
+
+                        if (seriesLookup.TryGetValue(ep.SeriesId, out var ser))
+                        {
+                            var tk = RecommendationGenreHelpers.NormalizeTitleKey(ser.Name);
+                            var tid = TryParseTmdbId(ser);
+                            if (tk.Length > 0) watchedTitles.Add(tk);
+                            if (tid.HasValue) watchedTmdbs.Add(tid.Value);
+                        }
+
+                        continue;
+                    }
+
+                    if (!rawUnplayedBySeries.TryGetValue(ep.SeriesId, out var list))
+                    {
+                        list = new List<Episode>();
+                        rawUnplayedBySeries[ep.SeriesId] = list;
+                    }
+
+                    list.Add(ep);
+                }
+
+                if (page.Count < epPageSize)
+                {
+                    break;
+                }
+
+                offset += page.Count;
+            }
         }
 
         // Anti-.strm re-sync filter: episode is recent only if PremiereDate is in window OR DateCreated arrived AFTER series' lastPlayedDate.

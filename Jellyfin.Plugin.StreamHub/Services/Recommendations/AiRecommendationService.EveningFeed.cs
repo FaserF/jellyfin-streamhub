@@ -27,18 +27,61 @@ public partial class AiRecommendationService
             _cacheStore?.RecordFeatureAccess(request.UserId, request.Surface);
         }
 
-        var profile = _tasteService.BuildProfile(request.UserId, request.LibraryIds, config, request.LibraryNames, request.ExcludedTags);
+        var presetDef = EveningPresetSelector.FindByKey(request.Preset) ?? EveningPresetSelector.GetPreset(EveningPresetId.All);
+        var hasMood = !string.IsNullOrWhiteSpace(request.MoodPrompt);
+        var cacheEntry = _cacheStore?.GetUserEntry(request.UserId);
+        var canUseWarmCache = request.UseCache
+                              && !hasMood
+                              && cacheEntry?.CachedEveningFeed != null
+                              && (!request.ForceRefresh || (_cacheStore != null && !_cacheStore.CanForceRefresh(request.UserId)));
+
         var dismissed = _dismissalStore.GetDismissed(request.UserId);
-        var excludeInProgress = request.ExcludeInProgress ?? config.RecommendationExcludeInProgress;
-        var excludedSet = BuildExclusionSet(profile, dismissed, config, excludeInProgress);
         var dismissedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var d in dismissed)
         {
             AddExclusionKeys(dismissedSet, d.Title);
         }
 
-        // Owned-only exclusions for Seerr discovery (new unowned items only).
-        // Local library picks are ALREADY owned by definition — only exclude watched/in-progress/dismissed titles!
+        // Fast warm-cache path: skip expensive full BuildProfile EF scan when serving cached Evening Feed.
+        if (canUseWarmCache && cacheEntry?.CachedEveningFeed != null)
+        {
+            var cached = cacheEntry.CachedEveningFeed;
+            var fastCatchUp = request.IncludeCatchUpNewEpisodes
+                ? (_tasteService.BuildCatchUpNewEpisodes(request.UserId, config, forceRefresh: request.ForceRefresh) is { Count: > 0 } live ? live : cached.CatchUpNewEpisodes)
+                    .Where(c => !IsTitleExcluded(c.SeriesTitle, dismissedSet))
+                    .ToList()
+                : new List<CatchUpEpisodeItem>();
+            var filteredLocal = cached.LocalLibraryPicks
+                .Where(i => !IsTitleExcluded(i.Title, dismissedSet))
+                .ToList();
+            var filteredSeerr = cached.SeerrDiscoveryPicks
+                .Where(i => !IsTitleExcluded(i.Title, dismissedSet))
+                .ToList();
+            var fastFeed = new EveningFeedResponse
+            {
+                UserId = request.UserId,
+                Username = !string.IsNullOrWhiteSpace(cacheEntry.Username) ? cacheEntry.Username : cached.Username,
+                ActivePreset = presetDef.Key,
+                AnalyzedLibraries = cached.AnalyzedLibraries,
+                CatchUpNewEpisodes = fastCatchUp,
+                LocalLibraryPicks = filteredLocal,
+                SeerrDiscoveryPicks = filteredSeerr,
+                TasteSummary = cached.TasteSummary,
+                WeeklyDigest = cached.WeeklyDigest,
+                ActivityTier = cacheEntry.ActivityTier,
+                CacheHit = true,
+                GeneratedAtUtc = cached.GeneratedAtUtc,
+                NextEligibleRefreshUtc = cacheEntry.NextEligibleRefreshUtc,
+                ModelUsed = $"{cached.ModelUsed} (cache)"
+            };
+            ApplyPresetsToFeed(fastFeed, presetDef, count);
+            return fastFeed;
+        }
+
+        var profile = _tasteService.BuildProfile(request.UserId, request.LibraryIds, config, request.LibraryNames, request.ExcludedTags);
+        var excludeInProgress = request.ExcludeInProgress ?? config.RecommendationExcludeInProgress;
+        var excludedSet = BuildExclusionSet(profile, dismissed, config, excludeInProgress);
+
         var watchedOrDismissedLocalSet = new HashSet<string>(dismissedSet, StringComparer.OrdinalIgnoreCase);
         foreach (var hit in profile.CompletedHits)
         {
@@ -52,50 +95,13 @@ public partial class AiRecommendationService
             }
         }
 
-        var presetDef = EveningPresetSelector.FindByKey(request.Preset) ?? EveningPresetSelector.GetPreset(EveningPresetId.All);
         var freshCatchUp = request.IncludeCatchUpNewEpisodes
             ? profile.CatchUpNewEpisodes
                 .Where(c => !IsTitleExcluded(c.SeriesTitle, dismissedSet))
                 .ToList()
             : new List<CatchUpEpisodeItem>();
 
-        var hasMood = !string.IsNullOrWhiteSpace(request.MoodPrompt);
-        var cacheEntry = _cacheStore?.GetUserEntry(request.UserId);
-        var canUseWarmCache = request.UseCache
-                              && !hasMood
-                              && cacheEntry?.CachedEveningFeed != null
-                              && (!request.ForceRefresh || (_cacheStore != null && !_cacheStore.CanForceRefresh(request.UserId)));
-
         EveningFeedResponse baseFeed;
-        if (canUseWarmCache && cacheEntry?.CachedEveningFeed != null)
-        {
-            var cached = cacheEntry.CachedEveningFeed;
-            var filteredLocal = cached.LocalLibraryPicks
-                .Where(i => !IsTitleExcluded(i.Title, watchedOrDismissedLocalSet))
-                .ToList();
-            var filteredSeerr = cached.SeerrDiscoveryPicks
-                .Where(i => !IsTitleExcluded(i.Title, excludedSet))
-                .ToList();
-
-            baseFeed = new EveningFeedResponse
-            {
-                UserId = profile.UserId,
-                Username = profile.Username,
-                ActivePreset = presetDef.Key,
-                AnalyzedLibraries = cached.AnalyzedLibraries.Count > 0 ? cached.AnalyzedLibraries : profile.AnalyzedLibraries,
-                CatchUpNewEpisodes = freshCatchUp,
-                LocalLibraryPicks = filteredLocal,
-                SeerrDiscoveryPicks = filteredSeerr,
-                TasteSummary = BuildTasteSummary(profile),
-                WeeklyDigest = cached.WeeklyDigest,
-                ActivityTier = cacheEntry.ActivityTier,
-                CacheHit = true,
-                GeneratedAtUtc = cached.GeneratedAtUtc,
-                NextEligibleRefreshUtc = cacheEntry.NextEligibleRefreshUtc,
-                ModelUsed = $"{cached.ModelUsed} (cache)"
-            };
-        }
-        else
         {
             var localResp = await GenerateAsync(
                 BuildChildRequest(request, count, localOnly: true, source: "local"),
@@ -147,6 +153,13 @@ public partial class AiRecommendationService
             }
         }
 
+        ApplyPresetsToFeed(baseFeed, presetDef, count);
+        baseFeed.WeeklyDigest ??= BuildWeeklyDigestFromFeed(profile, baseFeed, request.Language ?? config.NewsletterLanguage);
+        return baseFeed;
+    }
+
+    private static void ApplyPresetsToFeed(EveningFeedResponse baseFeed, EveningPreset presetDef, int count)
+    {
         // Compute preset match counts & filter returned pick buckets with 0-token EveningPresetSelector.
         var allRanked = BuildRankedListForPresets(baseFeed.LocalLibraryPicks, baseFeed.SeerrDiscoveryPicks, baseFeed.CatchUpNewEpisodes);
         baseFeed.EveningPresets = EveningPresetSelector.Presets
@@ -176,9 +189,6 @@ public partial class AiRecommendationService
                     .ToList();
             }
         }
-
-        baseFeed.WeeklyDigest ??= BuildWeeklyDigestFromFeed(profile, baseFeed, request.Language ?? config.NewsletterLanguage);
-        return baseFeed;
     }
 
     /// <summary>

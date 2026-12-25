@@ -107,11 +107,12 @@ public sealed partial class JellyfinNewsletterService
         string? jfUrl,
         bool skipAnimeExclusion)
     {
-        const int pageSize = 250;
+        const int pageSize = 1000;
+        const int maxEpisodesToScan = 4000;
         var nowUtc = DateTime.UtcNow;
         var episodesBySeries = new Dictionary<Guid, List<(DateTime AddedUtc, int? Season, int? Ep)>>();
         var epOffset = 0;
-        while (true)
+        while (epOffset < maxEpisodesToScan)
         {
             var page = _libraryManager.GetItemList(new InternalItemsQuery
             {
@@ -119,6 +120,7 @@ public sealed partial class JellyfinNewsletterService
                 Recursive = true,
                 IsVirtualItem = false,
                 MinDateCreated = cutoffUtc,
+                OrderBy = new[] { (Jellyfin.Data.Enums.ItemSortBy.DateCreated, Jellyfin.Database.Implementations.Enums.SortOrder.Descending) },
                 StartIndex = epOffset,
                 Limit = pageSize,
                 EnableTotalRecordCount = false,
@@ -158,6 +160,7 @@ public sealed partial class JellyfinNewsletterService
         }
 
         var seriesMap = new Dictionary<Guid, (Series Show, DateTime AddedUtc, int NewEpCount, string? EpRange)>();
+        const int showPageSize = 500;
         var showOffset = 0;
         while (true)
         {
@@ -167,8 +170,9 @@ public sealed partial class JellyfinNewsletterService
                 Recursive = true,
                 IsVirtualItem = false,
                 MinDateCreated = cutoffUtc,
+                OrderBy = new[] { (Jellyfin.Data.Enums.ItemSortBy.DateCreated, Jellyfin.Database.Implementations.Enums.SortOrder.Descending) },
                 StartIndex = showOffset,
-                Limit = pageSize,
+                Limit = showPageSize,
                 EnableTotalRecordCount = false,
                 DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
             });
@@ -182,7 +186,7 @@ public sealed partial class JellyfinNewsletterService
                 }
             }
 
-            if (showPage.Count < pageSize) break;
+            if (showPage.Count < showPageSize) break;
             showOffset += showPage.Count;
         }
 

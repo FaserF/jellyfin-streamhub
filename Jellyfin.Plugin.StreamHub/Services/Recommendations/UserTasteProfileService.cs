@@ -32,7 +32,8 @@ public partial class UserTasteProfileService
         IReadOnlyList<string> Genres,
         int? EpisodeCount = null,
         int MaxPlayCount = 1,
-        int RewatchEpisodeCount = 0);
+        int RewatchEpisodeCount = 0,
+        int PlayedEpisodes = 0);
 
     private sealed record EpisodeMeta(
         Guid EpisodeId,
@@ -447,8 +448,9 @@ public partial class UserTasteProfileService
                 int? episodeCount = isSeries && seriesEpisodeCounts != null && seriesEpisodeCounts.TryGetValue(item.Id, out var ec) && ec > 0
                     ? ec
                     : null;
-                // Keep 0-episode federated empty shells OUT of local recommendation candidates.
-                if (isSeries && (episodeCount is null or <= 0))
+                // Keep 0-episode federated empty shells and broken 1-episode series stubs OUT of local recommendation candidates.
+                if (isSeries && (episodeCount is null or <= 0 ||
+                    (episodeCount == 1 && !tags.Any(t => t.Contains("ova", StringComparison.OrdinalIgnoreCase) || t.Contains("miniseries", StringComparison.OrdinalIgnoreCase)))))
                 {
                     continue;
                 }

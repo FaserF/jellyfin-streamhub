@@ -88,7 +88,8 @@ public partial class UserTasteProfileService
                 IsEmptyShell: false,
                 userData.LastPlayedDate,
                 year,
-                genres));
+                genres,
+                MaxPlayCount: Math.Max(1, userData.PlayCount)));
         }
         else if (userData.PlaybackPositionTicks > 0)
         {
@@ -138,7 +139,7 @@ public partial class UserTasteProfileService
             var rewatchBonus = FaserF.Jellyfin.Common.Recommendations.WatchDepthAnalyzer.ComputeSeriesRewatchBonus(maxPlay, rewatchEps);
             var score = (seriesFav ? 100 : 0) + (seriesPlayed ? 35 : 0) + depthBonus + rewatchBonus + (completionRatio * 25.0) + recencyBoost + (isPrimaryLib ? 5 : 0);
             var displayLabel = totalEp > 0 && playedEp > 0 ? $"{label} [{playedEp}/{totalEp} Ep.]" : label;
-            hits.Add(new EngagedEntry(score, displayLabel, tmdbId, itemMediaType, cleanName, isAnime, IsEmptyShell: false, lastEpPlayed, year, genres, totalEp > 0 ? totalEp : null, maxPlay, rewatchEps));
+            hits.Add(new EngagedEntry(score, displayLabel, tmdbId, itemMediaType, cleanName, isAnime, IsEmptyShell: false, lastEpPlayed, year, genres, totalEp > 0 ? totalEp : null, maxPlay, rewatchEps, playedEp));
 
             if (playedEp > 0 && totalEp > playedEp && isRecent)
             {
@@ -194,20 +195,38 @@ public partial class UserTasteProfileService
 
         if (scoringHits.Count > 0)
         {
-            // Engagement-weighted ratios reflect real viewing depth instead of letting 1-play batch-synced movies dominate deeply watched/rewatched series.
+            // Watch-unit weighted ratios (episodes vs movie engagement units) reflect true viewing volume
+            // so 1-play synced movies do not drown out deeply binged anime/TV series.
             var totalWeight = 0.0;
             var animeWeight = 0.0;
             var seriesWeight = 0.0;
             foreach (var h in scoringHits)
             {
-                var w = h.IsEmptyShell ? 0.3 : Math.Max(1.0, h.Score);
+                var isSeries = string.Equals(h.MediaType, "tv", StringComparison.OrdinalIgnoreCase);
+                double w;
+                if (h.IsEmptyShell)
+                {
+                    w = 0.5;
+                }
+                else if (isSeries)
+                {
+                    var epUnits = Math.Max(4.0, h.PlayedEpisodes > 0 ? h.PlayedEpisodes : 6.0);
+                    var rewatchMult = 1.0 + (0.25 * Math.Min(Math.Max(0, h.MaxPlayCount - 1), 3));
+                    w = epUnits * rewatchMult;
+                }
+                else
+                {
+                    w = FaserF.Jellyfin.Common.Recommendations.ProportionalLibraryWeighter.MovieEngagementUnits
+                        * Math.Clamp(h.MaxPlayCount, 1, 4);
+                }
+
                 totalWeight += w;
                 if (h.IsAnime)
                 {
                     animeWeight += w;
                 }
 
-                if (string.Equals(h.MediaType, "tv", StringComparison.OrdinalIgnoreCase))
+                if (isSeries)
                 {
                     seriesWeight += w;
                 }

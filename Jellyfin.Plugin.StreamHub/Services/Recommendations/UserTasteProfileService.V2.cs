@@ -15,7 +15,9 @@ namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 public partial class UserTasteProfileService
 {
     private const int EpisodePageSize = 250;
+    private static readonly TimeSpan RollupCacheTtl = TimeSpan.FromMinutes(15);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (DateTime ExpiresUtc, Dictionary<Guid, EpisodeRollup> Data)> RollupCache = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (DateTime ExpiresUtc, List<CatchUpEpisodeItem> Data)> CatchUpCache = new();
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, System.Threading.SemaphoreSlim> RollupLocks = new();
 
     private Dictionary<Guid, EpisodeRollup> BuildEpisodeRollups(
@@ -145,7 +147,7 @@ public partial class UserTasteProfileService
             var result = acc.ToDictionary(
                 kv => kv.Key,
                 kv => new EpisodeRollup(kv.Value.Played, kv.Value.Total, Math.Max(1, kv.Value.MaxPlay), kv.Value.RewatchEps, kv.Value.LastPlayed, kv.Value.HasPartial, kv.Value.Regulars));
-            RollupCache[user.Id] = (DateTime.UtcNow.AddMinutes(5), result);
+            RollupCache[user.Id] = (DateTime.UtcNow.Add(RollupCacheTtl), result);
             return result;
         }
         finally
@@ -161,8 +163,15 @@ public partial class UserTasteProfileService
     public List<CatchUpEpisodeItem> BuildCatchUpNewEpisodes(
         Guid userId,
         PluginConfiguration config,
-        IReadOnlyCollection<string>? requestExcludedTags = null)
+        IReadOnlyCollection<string>? requestExcludedTags = null,
+        bool forceRefresh = false)
     {
+        var hasCustomTags = requestExcludedTags is { Count: > 0 };
+        if (!forceRefresh && !hasCustomTags && CatchUpCache.TryGetValue(userId, out var cachedCatchUp) && cachedCatchUp.ExpiresUtc > DateTime.UtcNow)
+        {
+            return cachedCatchUp.Data;
+        }
+
         var user = _userManager.GetUserById(userId);
         if (user == null)
         {
@@ -231,7 +240,13 @@ public partial class UserTasteProfileService
             }
         }
 
-        return EvaluateCatchUpEpisodes(continuingInputs, excludedTags, config);
+        var evaluated = EvaluateCatchUpEpisodes(continuingInputs, excludedTags, config);
+        if (!hasCustomTags)
+        {
+            CatchUpCache[userId] = (DateTime.UtcNow.Add(RollupCacheTtl), evaluated);
+        }
+
+        return evaluated;
     }
 
     private static void ApplyLibraryWeights(
@@ -302,15 +317,27 @@ public partial class UserTasteProfileService
         IReadOnlyList<string> tags,
         DateTimeOffset nowUtc)
     {
+        var playedRegulars = rollup.RegularEpisodes
+            .Where(ep => ep.IsPlayed && ep.Season > 0 && ep.Episode > 0)
+            .ToList();
+        var maxPlayedSeason = playedRegulars.Count > 0 ? playedRegulars.Max(ep => ep.Season) : 0;
+        var maxPlayedEpisode = playedRegulars.Count > 0
+            ? playedRegulars.Where(ep => ep.Season == maxPlayedSeason).Max(ep => ep.Episode)
+            : 0;
+
         var unplayedRegulars = rollup.RegularEpisodes
             .Where(ep => !ep.IsPlayed && ep.Season > 0 && ep.Episode > 0)
             .Select(ep =>
             {
                 var premiereValid = ep.PremiereUtc.HasValue && ep.PremiereUtc.Value <= nowUtc;
                 double? premieredDaysAgo = premiereValid ? (nowUtc - ep.PremiereUtc!.Value).TotalDays : null;
-                // Anti-.strm re-sync rule: only trust DateCreated when it genuinely arrived AFTER lastPlayedOfSeries.
+                var isNewSeason = maxPlayedSeason > 0 && ep.Season > maxPlayedSeason;
+                var isAfterFrontier = maxPlayedSeason > 0 && ep.Season == maxPlayedSeason && ep.Episode > maxPlayedEpisode;
+                // Anti-.strm re-sync rule: accept DateCreated for a brand-new unstarted season (even if an older S1 ep was watched later)
+                // or for frontier episodes that genuinely arrived AFTER the series' lastPlayedUtc.
                 var arrivedAfterLastPlay = lastPlayedUtc.HasValue && ep.AddedUtc.HasValue && ep.AddedUtc.Value > lastPlayedUtc.Value;
-                var addedDaysAgo = arrivedAfterLastPlay ? (nowUtc - ep.AddedUtc!.Value).TotalDays : -1.0;
+                var trustAdded = ep.AddedUtc.HasValue && (isNewSeason || (isAfterFrontier && arrivedAfterLastPlay));
+                var addedDaysAgo = trustAdded ? (nowUtc - ep.AddedUtc!.Value).TotalDays : -1.0;
                 return new EpisodeReleaseEntry(ep.Season, ep.Episode, addedDaysAgo, premieredDaysAgo);
             })
             .ToList();
@@ -347,11 +374,17 @@ public partial class UserTasteProfileService
                 continue;
             }
 
-            var nextEp = rollup.RegularEpisodes
+            var playedRegs = rollup.RegularEpisodes.Where(ep => ep.IsPlayed && ep.Season > 0 && ep.Episode > 0).ToList();
+            var maxPlayedS = playedRegs.Count > 0 ? playedRegs.Max(ep => ep.Season) : 0;
+            var maxPlayedE = playedRegs.Count > 0 ? playedRegs.Where(ep => ep.Season == maxPlayedS).Max(ep => ep.Episode) : 0;
+            var unplayedRegs = rollup.RegularEpisodes
                 .Where(ep => !ep.IsPlayed && ep.Season > 0 && ep.Episode > 0)
                 .OrderBy(ep => ep.Season)
                 .ThenBy(ep => ep.Episode)
-                .FirstOrDefault();
+                .ToList();
+            var nextEp = unplayedRegs.FirstOrDefault(ep =>
+                    ep.Season > maxPlayedS || (ep.Season == maxPlayedS && ep.Episode > maxPlayedE))
+                ?? unplayedRegs.FirstOrDefault();
 
             var latestEpUtc = rollup.RegularEpisodes
                 .Where(ep => !ep.IsPlayed)

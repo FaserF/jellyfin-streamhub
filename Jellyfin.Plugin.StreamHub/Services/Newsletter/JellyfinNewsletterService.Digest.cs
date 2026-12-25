@@ -30,16 +30,15 @@ public sealed partial class JellyfinNewsletterService
         var nowUtc = DateTime.UtcNow;
         var cutoffUtc = nowUtc.AddDays(-Math.Max(1, config.NewsletterObservedDays));
         var jfUrl = ResolveJellyfinUrl(config);
-        var watchState = BuildUserWatchStateSets(user, cutoffUtc, nowUtc, jfUrl);
         var isDe = string.Equals(effectiveLang, "de", StringComparison.OrdinalIgnoreCase);
-        var (_, _, catchUp) = FilterByWatchState(Array.Empty<NewsletterEntry>(), Array.Empty<NewsletterEntry>(), watchState, pref.IncludeWatchedOrInProgress, isDe);
 
-        WeeklyDigestResponse digest;
+        // Fast path: serve warm cached evening feed immediately without scanning episodes.
         var cached = useCache ? _cacheStore?.GetUserEntry(userId) : null;
         if (cached?.CachedEveningFeed != null)
         {
             var cFeed = cached.CachedEveningFeed;
-            digest = new WeeklyDigestResponse
+            var fastCatchUp = _tasteService?.BuildCatchUpNewEpisodes(userId, config) ?? cFeed.CatchUpNewEpisodes;
+            return new WeeklyDigestResponse
             {
                 UserId = userId,
                 Username = !string.IsNullOrWhiteSpace(cached.Username) ? cached.Username : (user?.Username ?? string.Empty),
@@ -49,13 +48,18 @@ public sealed partial class JellyfinNewsletterService
                 GeneratedAtUtc = cFeed.GeneratedAtUtc,
                 CacheHit = true,
                 ActivityTier = cached.ActivityTier,
-                NewEpisodesForYou = catchUp.Count > 0 ? catchUp.Take(12).ToList() : cFeed.CatchUpNewEpisodes.Take(12).ToList(),
+                NewEpisodesForYou = (fastCatchUp.Count > 0 ? fastCatchUp : cFeed.CatchUpNewEpisodes).Take(12).ToList(),
                 NewInJellyfinForYou = cFeed.LocalLibraryPicks.Take(12).ToList(),
                 WeekendGemsAndSeerr = cFeed.SeerrDiscoveryPicks.Take(12).ToList(),
                 TasteSummary = cFeed.TasteSummary
             };
         }
-        else if (_recommendationService != null)
+
+        var watchState = BuildUserWatchStateSets(user, cutoffUtc, nowUtc, jfUrl);
+        var (_, _, catchUp) = FilterByWatchState(Array.Empty<NewsletterEntry>(), Array.Empty<NewsletterEntry>(), watchState, pref.IncludeWatchedOrInProgress, isDe);
+
+        WeeklyDigestResponse digest;
+        if (_recommendationService != null)
         {
             digest = await _recommendationService.BuildWeeklyDigestAsync(userId, config, effectiveLang, useCache, cancellationToken).ConfigureAwait(false);
         }
