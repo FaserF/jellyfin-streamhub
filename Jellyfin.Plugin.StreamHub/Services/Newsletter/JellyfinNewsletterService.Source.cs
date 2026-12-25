@@ -126,7 +126,8 @@ public sealed partial class JellyfinNewsletterService
         string? username,
         string? email,
         NewsletterUserPreference? pref,
-        PluginConfiguration config)
+        PluginConfiguration config,
+        double? animeAffinityRatio = null)
     {
         if (pref?.IncludeAnime.HasValue == true)
         {
@@ -138,7 +139,14 @@ public sealed partial class JellyfinNewsletterService
             return false;
         }
 
-        return !config.NewsletterExcludeAnime;
+        if (!config.NewsletterExcludeAnime)
+        {
+            return true;
+        }
+
+        // Dynamic anime-fan override: when AI personalization is enabled and the user watches >= 20% anime,
+        // include anime arrivals even if the global default excludes anime.
+        return config.NewsletterEnableAiPersonalization && animeAffinityRatio is >= 0.20;
     }
 
     internal static bool IsWithinFrequencyCooldown(string? frequency, DateTime? lastSentUtc, DateTime nowUtc)

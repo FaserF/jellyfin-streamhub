@@ -183,7 +183,7 @@ public partial class PluginConfiguration
     /// Gets or sets a value indicating whether to personalize each recipient's newsletter using the connected AI (OmniRoute)
     /// based on their Jellyfin watch history, play counts, and favorite genres, adding a 0-100% AI match score per item.
     /// </summary>
-    public bool NewsletterEnableAiPersonalization { get; set; }
+    public bool NewsletterEnableAiPersonalization { get; set; } = true;
 
     /// <summary>
     /// Gets or sets a value indicating whether AI-personalized newsletters should sort items by AI match score descending.

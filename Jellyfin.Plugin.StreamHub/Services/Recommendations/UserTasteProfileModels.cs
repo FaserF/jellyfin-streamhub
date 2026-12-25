@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using FaserF.Jellyfin.Common.Recommendations;
+using Jellyfin.Plugin.StreamHub.Models;
 
 namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 
@@ -56,11 +59,85 @@ public sealed class UserTasteProfile
     /// <summary>Gets or sets the median release year of engaged titles.</summary>
     public int? MedianPreferredYear { get; set; }
 
+    /// <summary>Gets or sets the P25 release year quantile for smooth era scoring.</summary>
+    public double? P25Year { get; set; }
+
+    /// <summary>Gets or sets the P75 release year quantile for smooth era scoring.</summary>
+    public double? P75Year { get; set; }
+
+    /// <summary>Gets or sets whether enough samples exist for the v2 smooth era affinity curve.</summary>
+    public bool HasEraCurve { get; set; }
+
+    /// <summary>Gets or sets the median episode count across engaged series.</summary>
+    public double? MedianEpisodes { get; set; }
+
+    /// <summary>Gets or sets the median episode count across engaged anime series.</summary>
+    public double? AnimeMedianEpisodes { get; set; }
+
+    /// <summary>Gets or sets the median episode count across engaged live-action series.</summary>
+    public double? LiveMedianEpisodes { get; set; }
+
+    /// <summary>Gets or sets whether enough samples exist for the v2 smooth episode-length curve.</summary>
+    public bool HasLengthCurve { get; set; }
+
+    /// <summary>Gets or sets soft-proportional effective shares per library name/ID.</summary>
+    public Dictionary<string, double> LibraryShares { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets or sets library weighting modes (Primary, DedupOnly, Excluded).</summary>
+    public Dictionary<string, LibraryWeightMode> LibraryModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets or sets previously engaged series with new unplayed regular episodes (Season &gt; 0).</summary>
+    public List<CatchUpEpisodeItem> CatchUpNewEpisodes { get; set; } = new();
+
+    /// <summary>Gets or sets the user's most recent Jellyfin playback timestamp.</summary>
+    public DateTimeOffset? LastPlaybackUtc { get; set; }
+
+    /// <summary>Gets or sets the total count of watched movies/episodes for delta detection.</summary>
+    public int WatchedItemsCount { get; set; }
+
+    /// <summary>Gets or sets a deterministic SHA-256 hash summarizing this taste profile state.</summary>
+    public string ProfileContentHash { get; set; } = string.Empty;
+
     /// <summary>Gets or sets the IDs of series where at least one episode has been played.</summary>
     public HashSet<Guid> StartedSeriesIds { get; set; } = new();
 
-    /// <summary>Gets or sets cached episode counts per series ID computed during profile analysis.</summary>
+    /// <summary>Gets or sets cached regular (non-S00) episode counts per series ID computed during profile analysis.</summary>
     public Dictionary<Guid, int> SeriesEpisodeCounts { get; set; } = new();
+
+    /// <summary>Projects this profile into the shared <see cref="UserTasteSummary"/> record for Spec v2.0 scoring.</summary>
+    public UserTasteSummary ToTasteSummary() => new()
+    {
+        GenreWeights = new Dictionary<string, double>(GenreWeights, StringComparer.OrdinalIgnoreCase),
+        AnimeAffinityRatio = AnimeAffinityRatio,
+        SeriesAffinityRatio = SeriesAffinityRatio,
+        ResolvedSeriesRatioPct = double.IsFinite(SeriesAffinityRatio)
+            ? (int)Math.Round(Math.Clamp(SeriesAffinityRatio, 0.0, 1.0) * 100.0)
+            : 50,
+        ResolvedAnimeRatioPct = double.IsFinite(AnimeAffinityRatio)
+            ? (int)Math.Round(Math.Clamp(AnimeAffinityRatio, 0.0, 1.0) * 100.0)
+            : 0,
+        EarlyDropGenrePenalties = new Dictionary<string, double>(EarlyDropGenrePenalties, StringComparer.OrdinalIgnoreCase),
+        DroppedFranchiseKeys = new HashSet<string>(DroppedFranchiseKeys, StringComparer.OrdinalIgnoreCase),
+        DroppedEarlyTitles = DroppedEarly.ToList(),
+        InProgressKeys = InProgressTitles
+            .Select(t => RecommendationGenreHelpers.NormalizeTitleKey(t))
+            .Where(k => k.Length > 0)
+            .ToHashSet(StringComparer.Ordinal),
+        WatchedKeys = AllOwnedTitles
+            .Select(t => RecommendationGenreHelpers.NormalizeTitleKey(t))
+            .Where(k => k.Length > 0)
+            .ToHashSet(StringComparer.Ordinal),
+        MedianPreferredYear = MedianPreferredYear,
+        P25Year = P25Year,
+        P75Year = P75Year,
+        HasEraCurve = HasEraCurve,
+        MedianEpisodes = MedianEpisodes,
+        AnimeMedianEpisodes = AnimeMedianEpisodes,
+        LiveMedianEpisodes = LiveMedianEpisodes,
+        HasLengthCurve = HasLengthCurve,
+        LibraryShares = new Dictionary<string, double>(LibraryShares, StringComparer.OrdinalIgnoreCase),
+        LibraryModes = new Dictionary<string, LibraryWeightMode>(LibraryModes, StringComparer.OrdinalIgnoreCase)
+    };
 }
 
 /// <summary>
@@ -80,11 +157,20 @@ public sealed class LocalMediaCandidate
     /// <summary>Gets or sets the media type ("movie" or "tv").</summary>
     public string MediaType { get; set; } = "movie";
 
+    /// <summary>Gets or sets the library ID.</summary>
+    public string? LibraryId { get; set; }
+
     /// <summary>Gets or sets the library display name.</summary>
     public string LibraryName { get; set; } = string.Empty;
 
     /// <summary>Gets or sets the genres.</summary>
     public List<string> Genres { get; set; } = new();
+
+    /// <summary>Gets or sets the item tags.</summary>
+    public List<string> Tags { get; set; } = new();
+
+    /// <summary>Gets or sets the ISO original language if known.</summary>
+    public string? OriginalLanguage { get; set; }
 
     /// <summary>Gets or sets the community rating.</summary>
     public double? CommunityRating { get; set; }
@@ -95,8 +181,11 @@ public sealed class LocalMediaCandidate
     /// <summary>Gets or sets the TMDb ID if available.</summary>
     public int? TmdbId { get; set; }
 
-    /// <summary>Gets or sets the total episode count for series.</summary>
+    /// <summary>Gets or sets the total regular episode count for series.</summary>
     public int? EpisodeCount { get; set; }
+
+    /// <summary>Gets or sets the average episode runtime in minutes.</summary>
+    public int? EpisodeRuntimeMin { get; set; }
 
     /// <summary>Gets or sets a value indicating whether the item appears to be anime.</summary>
     public bool IsAnime { get; set; }

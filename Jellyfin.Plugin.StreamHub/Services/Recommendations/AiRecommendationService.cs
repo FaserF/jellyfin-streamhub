@@ -32,6 +32,7 @@ public partial class AiRecommendationService
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<AiRecommendationService> _logger;
     private readonly SeerrDiscoveryScorer _discoveryScorer;
+    private readonly RecommendationCacheStore? _cacheStore;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AiRecommendationService"/> class.
@@ -43,7 +44,8 @@ public partial class AiRecommendationService
         SeerrBridgeService seerrBridge,
         StreamRequestService requestService,
         IHttpClientFactory httpClientFactory,
-        ILogger<AiRecommendationService> logger)
+        ILogger<AiRecommendationService> logger,
+        RecommendationCacheStore? cacheStore = null)
     {
         _tasteService = tasteService;
         _dismissalStore = dismissalStore;
@@ -52,6 +54,7 @@ public partial class AiRecommendationService
         _requestService = requestService;
         _httpClientFactory = httpClientFactory;
         _logger = logger;
+        _cacheStore = cacheStore;
         _discoveryScorer = new SeerrDiscoveryScorer(seerrBridge, httpClientFactory, logger);
     }
 
@@ -71,10 +74,43 @@ public partial class AiRecommendationService
 
         var source = (request.Source ?? string.Empty).Trim().ToLowerInvariant();
         var isLocalOnly = request.LocalOnly ?? (source == "local" || (string.IsNullOrEmpty(source) && config.RecommendationDefaultLocalOnly));
+        if (!string.IsNullOrWhiteSpace(request.Surface))
+        {
+            _cacheStore?.RecordFeatureAccess(request.UserId, request.Surface);
+        }
+
         var profile = _tasteService.BuildProfile(request.UserId, request.LibraryIds, config, request.LibraryNames, request.ExcludedTags);
         var dismissed = _dismissalStore.GetDismissed(request.UserId);
         var excludeInProgress = request.ExcludeInProgress ?? config.RecommendationExcludeInProgress;
         var enableEarlyDropPenalty = request.EnableEarlyDropPenalty ?? config.RecommendationEnableEarlyDropPenalty;
+
+        string? moodHash = null;
+        if (!string.IsNullOrWhiteSpace(request.MoodPrompt) && _cacheStore != null)
+        {
+            moodHash = RecommendationCacheStore.ComputeMoodCacheKey(
+                request.MoodPrompt,
+                $"{mediaType}:local={isLocalOnly}:src={source}",
+                string.Join(',', new[] { config.RecommendationExcludedGenres, request.ExcludedGenres }.Where(s => !string.IsNullOrWhiteSpace(s))),
+                string.Join(',', new[] { config.RecommendationExcludedLanguages, request.ExcludedLanguages }.Where(s => !string.IsNullOrWhiteSpace(s))),
+                request.MinYear ?? config.RecommendationMinYear,
+                request.MaxYear ?? config.RecommendationMaxYear,
+                request.MinRating ?? config.RecommendationMinRating);
+
+            if (request.UseCache && !request.ForceRefresh)
+            {
+                var cachedMood = _cacheStore.GetMoodCached(request.UserId, moodHash);
+                if (cachedMood != null)
+                {
+                    var liveExcluded = BuildExclusionSet(profile, dismissed, config, excludeInProgress);
+                    cachedMood.Items = cachedMood.Items
+                        .Where(i => !IsTitleExcluded(i.Title, liveExcluded))
+                        .Take(count)
+                        .ToList();
+                    cachedMood.CacheHit = true;
+                    return cachedMood;
+                }
+            }
+        }
 
         if (isLocalOnly)
         {
@@ -164,7 +200,7 @@ public partial class AiRecommendationService
             modelUsed = source == "seerr" ? "tmdb-seerr" : "tmdb-seerr-only (AI disabled)";
         }
 
-        return new RecommendationResponse
+        var response = new RecommendationResponse
         {
             UserId = profile.UserId,
             Username = profile.Username,
@@ -172,8 +208,16 @@ public partial class AiRecommendationService
             Items = items,
             ModelUsed = modelUsed,
             TasteSummary = BuildTasteSummary(profile),
-            GeneratedAtUtc = DateTime.UtcNow
+            GeneratedAtUtc = DateTime.UtcNow,
+            CacheHit = false
         };
+
+        if (moodHash != null && _cacheStore != null)
+        {
+            _cacheStore.SaveMoodCached(profile.UserId, profile.Username, moodHash, response);
+        }
+
+        return response;
     }
 
     private async Task<(List<RecommendationItem> Items, string ModelUsed)> RunAiRecommendationsWithRetryAsync(

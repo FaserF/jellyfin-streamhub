@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using Jellyfin.Plugin.StreamHub.Models;
 
 namespace Jellyfin.Plugin.StreamHub.Services.Newsletter;
 
@@ -25,7 +26,8 @@ internal sealed record NewsletterEntry(
     int? AiMatchPercent = null,
     int NewEpisodeCount = 0,
     string? EpisodeRange = null,
-    bool IsAnime = false);
+    bool IsAnime = false,
+    int? TmdbId = null);
 
 internal sealed record NewsletterRecommendation(
     string Title,
@@ -115,7 +117,8 @@ internal static partial class NewsletterHtmlBuilder
         string? recipientUsername = null,
         string? languageOverride = null,
         string? selfServiceUrl = null,
-        string? unsubscribeUrl = null)
+        string? unsubscribeUrl = null,
+        WeeklyDigestResponse? weeklyDigest = null)
     {
         var maxItems = maxDisplayedItems > 0 ? maxDisplayedItems : 12;
         var isDe = IsGerman(languageOverride ?? config?.NewsletterLanguage);
@@ -279,7 +282,11 @@ internal static partial class NewsletterHtmlBuilder
             AppendMoreAdditionsSection(sb, overflowMovies, overflowSeries, isDe);
         }
 
-        if (recommendations is { Count: > 0 })
+        if (weeklyDigest != null)
+        {
+            AppendPersonalizedDigestSections(sb, weeklyDigest, config, isDe);
+        }
+        else if (recommendations is { Count: > 0 })
         {
             AppendRecommendationsSection(sb, recommendations, isDe);
         }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using FaserF.Jellyfin.Common.Recommendations;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Models;
 
@@ -91,7 +92,8 @@ public partial class AiRecommendationService
     }
 
     /// <summary>
-    /// Selects items using 2D series/movie x anime/live-action percentage quotas with franchise deduplication and graceful backfill.
+    /// Selects items using 2D series/movie x anime/live-action percentage quotas via <see cref="RatioQuotaSelector"/>
+    /// from <c>FaserF.Jellyfin.Common</c> with franchise deduplication and deterministic backfill.
     /// </summary>
     public static List<RecommendationItem> SelectWithRatios(
         List<RecommendationItem> candidates,
@@ -106,86 +108,52 @@ public partial class AiRecommendationService
         }
 
         var (seriesPct, animePct) = ResolveEffectiveRatios(request, profile, config);
-        var targetSeries = (int)Math.Round(totalCount * (seriesPct / 100.0), MidpointRounding.AwayFromZero);
-        var targetMovies = totalCount - targetSeries;
-        var targetAnimeSeries = (int)Math.Round(targetSeries * (animePct / 100.0), MidpointRounding.AwayFromZero);
-        var targetLiveSeries = targetSeries - targetAnimeSeries;
-        var targetAnimeMovies = (int)Math.Round(targetMovies * (animePct / 100.0), MidpointRounding.AwayFromZero);
-        var targetLiveMovies = targetMovies - targetAnimeMovies;
+        var byIndex = new List<(RecommendationItem Item, RankedRecommendation Ranked)>(candidates.Count);
+        var rankedToItem = new Dictionary<RecommendationCandidate, RecommendationItem>(ReferenceEqualityComparer.Instance);
 
-        var selected = new List<RecommendationItem>(totalCount);
-        var pickedIndices = new HashSet<int>();
-        var usedFranchises = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        bool TryAdd(int idx)
-        {
-            if (pickedIndices.Contains(idx))
-            {
-                return false;
-            }
-
-            var item = candidates[idx];
-            var franchiseKey = NormalizeTitleKey(StripFranchiseSuffix(item.Title));
-            if (!string.IsNullOrEmpty(franchiseKey) && franchiseKey.Length >= 5 && !usedFranchises.Add(franchiseKey))
-            {
-                return false;
-            }
-
-            pickedIndices.Add(idx);
-            selected.Add(item);
-            return true;
-        }
-
-        var animeSeriesAdded = 0;
-        var liveSeriesAdded = 0;
-        var animeMoviesAdded = 0;
-        var liveMoviesAdded = 0;
-
-        // Pass 1: exact 2D bucket fill.
-        for (var i = 0; i < candidates.Count && selected.Count < totalCount; i++)
+        for (var i = 0; i < candidates.Count; i++)
         {
             var item = candidates[i];
-            var isMovie = string.Equals(item.MediaType, "movie", StringComparison.OrdinalIgnoreCase);
-            if (!isMovie && item.IsAnime && animeSeriesAdded < targetAnimeSeries && TryAdd(i))
+            var mediaType = string.Equals(item.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "series";
+            var cand = new RecommendationCandidate
             {
-                animeSeriesAdded++;
-            }
-            else if (!isMovie && !item.IsAnime && liveSeriesAdded < targetLiveSeries && TryAdd(i))
-            {
-                liveSeriesAdded++;
-            }
-            else if (isMovie && item.IsAnime && animeMoviesAdded < targetAnimeMovies && TryAdd(i))
-            {
-                animeMoviesAdded++;
-            }
-            else if (isMovie && !item.IsAnime && liveMoviesAdded < targetLiveMovies && TryAdd(i))
-            {
-                liveMoviesAdded++;
-            }
+                Title = item.Title,
+                MediaType = mediaType,
+                Rating = item.Rating,
+                VoteCount = item.VoteCount ?? 0,
+                Genres = item.Genres,
+                OriginalLanguage = item.OriginalLanguage,
+                HasOverview = !string.IsNullOrWhiteSpace(item.Reason),
+                TmdbId = item.TmdbId,
+                IsLocalLibrary = item.IsLocalLibrary,
+                IsAnime = item.IsAnime,
+                EpisodeCount = item.EpisodeCount,
+                EpisodeRuntimeMin = item.RuntimeMinutes,
+                Year = item.Year,
+                LibraryName = item.LibraryName,
+                IsContinuingNewEpisodes = item.IsContinuingNewEpisodes,
+                NewEpisodeCount = item.NewEpisodeCount
+            };
+
+            // Preserve caller's upstream order using descending positional score tie-broken by Bayesian rating.
+            var posScore = (candidates.Count - i) * 100.0;
+            var bayesian = TasteScorer.ComputeBayesianRating(item.Rating, item.VoteCount ?? 0);
+            var normalizedGenres = RecommendationGenreHelpers.NormalizeGenres(item.Genres);
+            var franchiseKey = RecommendationGenreHelpers.NormalizeFranchiseKey(item.Title);
+            var ranked = new RankedRecommendation(cand, posScore, bayesian, normalizedGenres, franchiseKey);
+            byIndex.Add((item, ranked));
+            rankedToItem[cand] = item;
         }
 
-        // Pass 2: backfill within same media type first to preserve series/movie split.
-        var seriesAdded = animeSeriesAdded + liveSeriesAdded;
-        var moviesAdded = animeMoviesAdded + liveMoviesAdded;
-        for (var i = 0; i < candidates.Count && selected.Count < totalCount; i++)
-        {
-            var isMovie = string.Equals(candidates[i].MediaType, "movie", StringComparison.OrdinalIgnoreCase);
-            if (!isMovie && seriesAdded < targetSeries && TryAdd(i))
-            {
-                seriesAdded++;
-            }
-            else if (isMovie && moviesAdded < targetMovies && TryAdd(i))
-            {
-                moviesAdded++;
-            }
-        }
+        var selected = RatioQuotaSelector.Select(
+            byIndex.Select(x => x.Ranked),
+            totalCount,
+            seriesPct,
+            animePct,
+            profile.ToTasteSummary());
 
-        // Pass 3: graceful backfill from any remaining non-duplicate candidate.
-        for (var i = 0; i < candidates.Count && selected.Count < totalCount; i++)
-        {
-            TryAdd(i);
-        }
-
-        return selected;
+        return selected
+            .Select(r => rankedToItem[r.Candidate])
+            .ToList();
     }
 }

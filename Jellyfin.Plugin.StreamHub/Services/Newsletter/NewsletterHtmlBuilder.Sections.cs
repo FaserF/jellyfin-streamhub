@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Text;
+using Jellyfin.Plugin.StreamHub.Models;
 
 namespace Jellyfin.Plugin.StreamHub.Services.Newsletter;
 
@@ -277,11 +278,79 @@ internal static partial class NewsletterHtmlBuilder
         sb.Append("</ul></div></td></tr>");
     }
 
-    private static void AppendRecommendationsSection(StringBuilder sb, IReadOnlyList<NewsletterRecommendation> recommendations, bool isDe)
+    private static void AppendPersonalizedDigestSections(
+        StringBuilder sb,
+        WeeklyDigestResponse digest,
+        Configuration.PluginConfiguration? config,
+        bool isDe)
     {
-        var heading = isDe
-            ? "🎯 Empfehlungen für dich — Was du als Nächstes schauen solltest"
-            : "🎯 Recommended for you — What to watch next";
+        if (digest.NewEpisodesForYou.Count > 0)
+        {
+            var catchUpHeading = isDe
+                ? "Neue Folgen deiner Serien & Animes"
+                : "New Episodes for Your Series & Anime";
+            var catchUpCards = digest.NewEpisodesForYou.Take(8).Select(c => new NewsletterRecommendation(
+                string.IsNullOrWhiteSpace(c.NextEpisodeLabel) ? c.SeriesTitle : $"{c.SeriesTitle} · {c.NextEpisodeLabel}",
+                c.IsAnime ? "Anime" : "Series",
+                c.Year,
+                c.Rating,
+                c.PosterUrl,
+                c.MediaUrl,
+                null,
+                !string.IsNullOrWhiteSpace(c.NextEpisodeTitle) ? c.NextEpisodeTitle : c.Reason)).ToList();
+            AppendRecommendationsSection(sb, catchUpCards, isDe, catchUpHeading, "#0284c7");
+        }
+
+        if (digest.NewInJellyfinForYou.Count > 0)
+        {
+            var localHeading = isDe
+                ? "Neu in Jellyfin — Für dich kuratiert"
+                : "New in Jellyfin — Curated for You";
+            var localCards = digest.NewInJellyfinForYou.Take(8).Select(i => new NewsletterRecommendation(
+                i.Title,
+                string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "Movie" : "Series",
+                i.Year,
+                i.Rating,
+                i.PosterUrl,
+                null,
+                null,
+                !string.IsNullOrWhiteSpace(i.Reason) ? i.Reason : (i.LibraryName ?? string.Empty))).ToList();
+            AppendRecommendationsSection(sb, localCards, isDe, localHeading, "#059669");
+        }
+
+        if (digest.WeekendGemsAndSeerr.Count > 0)
+        {
+            var seerrHeading = isDe
+                ? "Hidden Gems & Seerr-Tipps fürs Wochenende"
+                : "Hidden Gems & Seerr Picks for the Weekend";
+            var seerrBase = !string.IsNullOrWhiteSpace(config?.NewsletterSeerrUrl)
+                ? config!.NewsletterSeerrUrl.TrimEnd('/')
+                : config?.SeerrUrl?.TrimEnd('/');
+            var seerrCards = digest.WeekendGemsAndSeerr.Take(8).Select(i => new NewsletterRecommendation(
+                i.Title,
+                string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "Movie" : "Series",
+                i.Year,
+                i.Rating,
+                i.PosterUrl,
+                !string.IsNullOrWhiteSpace(seerrBase) && i.TmdbId is > 0
+                    ? $"{seerrBase}/{(string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv")}/{i.TmdbId.Value}"
+                    : null,
+                null,
+                i.Reason)).ToList();
+            AppendRecommendationsSection(sb, seerrCards, isDe, seerrHeading, "#7c3aed");
+        }
+    }
+
+    private static void AppendRecommendationsSection(
+        StringBuilder sb,
+        IReadOnlyList<NewsletterRecommendation> recommendations,
+        bool isDe,
+        string? customHeading = null,
+        string badgeColor = "#7c3aed")
+    {
+        var heading = customHeading ?? (isDe
+            ? "Empfehlungen für dich — Was du als Nächstes schauen solltest"
+            : "Recommended for you — What to watch next");
         var ratingCulture = isDe ? GermanCulture : CultureInfo.InvariantCulture;
         sb.Append($"""
 <tr><td style="padding:20px 24px 8px;">
@@ -305,10 +374,12 @@ internal static partial class NewsletterHtmlBuilder
                     : ratingInner;
             }
 
-            var typeLabel = string.Equals(rec.MediaType, "Series", StringComparison.OrdinalIgnoreCase)
-                ? (isDe ? "Serie" : "Series")
-                : (isDe ? "Film" : "Movie");
-            var typeBadge = $"<span style=\"background:#7c3aed;color:#ffffff;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:bold;margin-right:6px;\">{typeLabel}</span>";
+            var typeLabel = string.Equals(rec.MediaType, "Anime", StringComparison.OrdinalIgnoreCase)
+                ? "Anime"
+                : (string.Equals(rec.MediaType, "Series", StringComparison.OrdinalIgnoreCase)
+                    ? (isDe ? "Serie" : "Series")
+                    : (isDe ? "Film" : "Movie"));
+            var typeBadge = $"<span style=\"background:{badgeColor};color:#ffffff;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:bold;margin-right:6px;\">{typeLabel}</span>";
             var posterCell = !string.IsNullOrWhiteSpace(rec.PosterUrl)
                 ? $"<td width=\"76\" valign=\"top\" style=\"padding:12px 0 12px 12px;\"><a href=\"{link}\"><img src=\"{WebUtility.HtmlEncode(rec.PosterUrl)}\" alt=\"{WebUtility.HtmlEncode(rec.Title)}\" width=\"64\" height=\"96\" style=\"display:block;border-radius:6px;object-fit:cover;background:#1e293b;\" /></a></td>"
                 : string.Empty;
@@ -355,11 +426,11 @@ internal static partial class NewsletterHtmlBuilder
             : string.Empty;
 
         var actionLinks = new List<string>();
-        if (!string.IsNullOrWhiteSpace(selfServiceUrl))
-        {
-            var prefsLabel = isDe ? "Einstellungen verwalten" : "Manage preferences";
-            actionLinks.Add($"<a href=\"{WebUtility.HtmlEncode(selfServiceUrl)}\" class=\"jf-link\" style=\"color:#0284c7;text-decoration:none;\">{prefsLabel}</a>");
-        }
+        var effectiveSelfServiceUrl = !string.IsNullOrWhiteSpace(selfServiceUrl)
+            ? selfServiceUrl
+            : (!string.IsNullOrWhiteSpace(jellyfinUrl) ? $"{jellyfinUrl.TrimEnd('/')}/StreamHub/Newsletter/SelfService" : "/StreamHub/Newsletter/SelfService");
+        var prefsLabel = isDe ? "Newsletter-Einstellungen anpassen" : "Customize newsletter preferences";
+        actionLinks.Add($"<a href=\"{WebUtility.HtmlEncode(effectiveSelfServiceUrl)}\" class=\"jf-link\" style=\"color:#0284c7;text-decoration:none;\">{prefsLabel}</a>");
 
         if (!string.IsNullOrWhiteSpace(unsubscribeUrl))
         {

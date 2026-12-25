@@ -92,6 +92,10 @@
         <input id="chkEnabled" type="checkbox" />
         <span><strong>Newsletter aktiviert</strong> — Neue Filme &amp; Serien per E-Mail erhalten</span>
       </label>
+      <label class="toggle-row">
+        <input id="chkIncludeWatched" type="checkbox" />
+        <span>Bereits angefangene oder gesehene Titel trotzdem im Newsletter anzeigen (Opt-In, Standard: Aus — neue Folgen deiner Serien kommen immer rein)</span>
+      </label>
 
       <div class="grid">
         <label class="field">
@@ -207,6 +211,7 @@
         $("userBadge").classList.remove("hidden");
         $("lblUser").textContent = data.username || "";
         $("chkEnabled").checked = data.enabled !== false;
+        $("chkIncludeWatched").checked = data.includeWatchedOrInProgress === true;
         $("selIncludeAnime").value = data.includeAnime === true ? "true" : (data.includeAnime === false ? "false" : "");
         $("selScope").value = data.contentScope || "all";
         $("selFrequency").value = data.frequency || "weekly";
@@ -243,6 +248,7 @@
         const animeVal = $("selIncludeAnime").value;
         return {
           enabled: $("chkEnabled").checked,
+          includeWatchedOrInProgress: $("chkIncludeWatched").checked,
           includeAnime: animeVal === "" ? null : animeVal === "true",
           contentScope: $("selScope").value,
           frequency: $("selFrequency").value,
@@ -314,6 +320,7 @@
             headers: authHeaders(),
             body: JSON.stringify({
               includeAnime: d.includeAnime,
+              includeWatchedOrInProgress: d.includeWatchedOrInProgress,
               contentScope: d.contentScope,
               frequency: d.frequency,
               language: d.language

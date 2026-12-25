@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using FaserF.Jellyfin.Common.Ai;
+using FaserF.Jellyfin.Common.Recommendations;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Models;
 using Microsoft.Extensions.Logging;
@@ -14,12 +16,9 @@ namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 
 public partial class AiRecommendationService
 {
-    private static readonly Regex ThinkBlockRegex = new(@"<think>.*?</think>", RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
-    private static readonly Regex CodeFenceRegex = new(@"```(?:json)?\s*(.*?)\s*```", RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
-
     /// <summary>
     /// Parses a JSON array (or object wrapper like <c>{"recommendations":[...]}</c>) of recommendations from LLM output,
-    /// tolerating <c>&lt;think&gt;</c> blocks, markdown code fences, trailing commas, and individual malformed entries.
+    /// delegating think-tag and code-fence cleanup to <see cref="LlmJsonExtractor"/>.
     /// </summary>
     public static List<RecommendationItem> ParseRecommendations(string rawContent)
     {
@@ -28,14 +27,8 @@ public partial class AiRecommendationService
             return new List<RecommendationItem>();
         }
 
-        var cleaned = ThinkBlockRegex.Replace(rawContent, string.Empty).Trim();
-        var fenceMatch = CodeFenceRegex.Match(cleaned);
-        if (fenceMatch.Success)
-        {
-            cleaned = fenceMatch.Groups[1].Value.Trim();
-        }
-
-        var jsonSlice = ExtractJsonArraySlice(cleaned);
+        var cleaned = LlmJsonExtractor.CleanMessageContent(rawContent);
+        var jsonSlice = ExtractJsonArraySlice(cleaned) ?? LlmJsonExtractor.ExtractBalancedJsonArrayOrObject(rawContent);
         if (string.IsNullOrWhiteSpace(jsonSlice))
         {
             return new List<RecommendationItem>();
@@ -210,18 +203,24 @@ public partial class AiRecommendationService
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(config.RecommendationExcludedLanguages) && !string.IsNullOrWhiteSpace(item.OriginalLanguage))
+        var combinedExcludedLangs = string.Join(',',
+            new[] { config.RecommendationExcludedLanguages, request.ExcludedLanguages }
+                .Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (!string.IsNullOrWhiteSpace(combinedExcludedLangs) && !string.IsNullOrWhiteSpace(item.OriginalLanguage))
         {
-            var excludedLangs = config.RecommendationExcludedLanguages.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var excludedLangs = combinedExcludedLangs.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (excludedLangs.Any(l => string.Equals(l, item.OriginalLanguage, StringComparison.OrdinalIgnoreCase)))
             {
                 return false;
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(config.RecommendationExcludedGenres) && item.Genres.Count > 0)
+        var combinedExcludedGenres = string.Join(',',
+            new[] { config.RecommendationExcludedGenres, request.ExcludedGenres }
+                .Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (!string.IsNullOrWhiteSpace(combinedExcludedGenres) && item.Genres.Count > 0)
         {
-            var excludedGenres = config.RecommendationExcludedGenres.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var excludedGenres = combinedExcludedGenres.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (item.Genres.Any(g => excludedGenres.Any(eg => g.Contains(eg, StringComparison.OrdinalIgnoreCase))))
             {
                 return false;
@@ -246,7 +245,7 @@ public partial class AiRecommendationService
         var localLibNames = request.LocalLibraryNames ?? request.LibraryNames;
         var excludeInProgress = request.ExcludeInProgress ?? config.RecommendationExcludeInProgress;
         var enableEarlyDropPenalty = request.EnableEarlyDropPenalty ?? config.RecommendationEnableEarlyDropPenalty;
-        var candidates = _tasteService.GetUnwatchedLocalCandidates(
+        var rawCandidates = _tasteService.GetUnwatchedLocalCandidates(
             request.UserId,
             localLibIds,
             localLibNames,
@@ -256,6 +255,29 @@ public partial class AiRecommendationService
             profile.SeriesEpisodeCounts,
             request.ExcludedTags,
             excludeInProgress);
+
+        // Deduplicate mirror libraries (e.g. Emby/Silo) preferring primary libraries via ProportionalLibraryWeighter.
+        var specLookup = new Dictionary<RecommendationCandidate, LocalMediaCandidate>(ReferenceEqualityComparer.Instance);
+        var specCandidates = rawCandidates.Select(c =>
+        {
+            var sc = new RecommendationCandidate
+            {
+                Title = c.Title,
+                MediaType = string.Equals(c.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "series",
+                Rating = c.CommunityRating,
+                Genres = c.Genres,
+                TmdbId = c.TmdbId,
+                IsLocalLibrary = c.IsLocalLibrary,
+                IsAnime = c.IsAnime,
+                LibraryId = c.LibraryId,
+                LibraryName = c.LibraryName
+            };
+            specLookup[sc] = c;
+            return sc;
+        }).ToList();
+        var candidates = ProportionalLibraryWeighter.DeduplicateCandidatesByLibraryPriority(specCandidates, profile.LibraryModes, profile.LibraryShares)
+            .Select(sc => specLookup[sc])
+            .ToList();
 
         var excludedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var d in dismissed)

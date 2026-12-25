@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Data;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Models;
 using Jellyfin.Plugin.StreamHub.Services;
@@ -16,17 +19,19 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.StreamHub.Controllers;
 
 /// <summary>
-/// REST API controller for personalized on-demand AI recommendations, dismissals, and 1-click requests.
+/// REST API controller for personalized recommendations, cached 3-bucket evening feeds, dismissals, and 1-click requests.
+/// Self-users may access their own resources; admin-only endpoints require <see cref="Policies.RequiresElevation"/>.
 /// </summary>
 [ApiController]
 [Route("StreamHub/Recommendations")]
 [Route("AnimeKai/Recommendations")]
-[Authorize(Policy = Policies.RequiresElevation)]
+[Authorize]
 public class RecommendationsController : ControllerBase
 {
     private readonly AiRecommendationService _recommendationService;
     private readonly UserTasteProfileService _tasteService;
     private readonly RecommendationDismissalStore _dismissalStore;
+    private readonly RecommendationCacheStore _cacheStore;
     private readonly StreamRequestService _requestService;
     private readonly SeerrBridgeService _seerrBridge;
     private readonly IUserManager _userManager;
@@ -39,6 +44,7 @@ public class RecommendationsController : ControllerBase
         AiRecommendationService recommendationService,
         UserTasteProfileService tasteService,
         RecommendationDismissalStore dismissalStore,
+        RecommendationCacheStore cacheStore,
         StreamRequestService requestService,
         SeerrBridgeService seerrBridge,
         IUserManager userManager,
@@ -47,6 +53,7 @@ public class RecommendationsController : ControllerBase
         _recommendationService = recommendationService;
         _tasteService = tasteService;
         _dismissalStore = dismissalStore;
+        _cacheStore = cacheStore;
         _requestService = requestService;
         _seerrBridge = seerrBridge;
         _userManager = userManager;
@@ -54,6 +61,28 @@ public class RecommendationsController : ControllerBase
     }
 
     private static PluginConfiguration Config => Plugin.Instance?.Configuration ?? new PluginConfiguration();
+
+    private bool CanAccessUser(Guid targetUserId)
+    {
+        if (User.IsInRole("Administrator"))
+        {
+            return true;
+        }
+
+        var rawCaller = User.FindFirst("Jellyfin-UserId")?.Value ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (!Guid.TryParse(rawCaller, out var callerId) || callerId == Guid.Empty)
+        {
+            return false;
+        }
+
+        if (callerId == targetUserId)
+        {
+            return true;
+        }
+
+        var callerUser = _userManager.GetUserById(callerId);
+        return callerUser?.HasPermission(PermissionKind.IsAdministrator) == true;
+    }
 
     private static List<Guid>? ParseGuidCsv(string? value)
     {
@@ -75,24 +104,122 @@ public class RecommendationsController : ControllerBase
     }
 
     private static List<string>? ParseStringCsv(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        var list = new List<string>(value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        return list.Count > 0 ? list : null;
-    }
+        => string.IsNullOrWhiteSpace(value)
+            ? null
+            : new List<string>(value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
     /// <summary>
-    /// Lists all Jellyfin users and their eligible libraries for recommendation filtering.
+    /// Lists all Jellyfin users and their eligible libraries for recommendation filtering (admin only).
     /// </summary>
     [HttpGet("Users")]
+    [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<List<RecommendationUserInfo>> GetUsers()
+        => Ok(_tasteService.GetUsersWithLibraries(Config));
+
+    /// <summary>
+    /// Returns adaptive recommendation cache &amp; feature-usage telemetry for all users (admin only).
+    /// </summary>
+    [HttpGet("CacheStatus")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<RecommendationCacheStatusResponse> GetCacheStatus()
+        => Ok(_cacheStore.GetStatusSnapshot());
+
+    /// <summary>
+    /// Serves the unified 3-bucket Evening Feed (catch-up new episodes + local library picks + Seerr discovery picks)
+    /// from persistent cache with 0 live AI tokens when warm.
+    /// </summary>
+    [HttpGet("EveningFeed")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<EveningFeedResponse>> GetEveningFeed(
+        [FromQuery] Guid userId,
+        [FromQuery] string preset = "all",
+        [FromQuery] int count = 12,
+        [FromQuery] bool includeCatchUpNewEpisodes = true,
+        [FromQuery] bool useCache = true,
+        [FromQuery] bool forceRefresh = false,
+        [FromQuery] string surface = "launcher_home",
+        [FromQuery] string? moodPrompt = null,
+        [FromQuery] string? mediaType = null,
+        [FromQuery] double? minRating = null,
+        [FromQuery] int? minVoteCount = null,
+        [FromQuery] int? minYear = null,
+        [FromQuery] int? maxYear = null,
+        [FromQuery] int minEpisodes = 6,
+        [FromQuery] string? audioPreference = null,
+        [FromQuery] int? seriesRatioPct = null,
+        [FromQuery] int? animeRatioPct = null,
+        [FromQuery] string? excludedTags = null,
+        [FromQuery] string? excludedGenres = null,
+        [FromQuery] string? excludedLanguages = null,
+        [FromQuery] bool? excludeInProgress = null,
+        [FromQuery] bool? enableEarlyDropPenalty = null,
+        [FromQuery] string? libraryIds = null,
+        [FromQuery] string? libraryNames = null,
+        [FromQuery] string? localLibraryIds = null,
+        [FromQuery] string? localLibraryNames = null,
+        [FromQuery] string? language = null,
+        CancellationToken cancellationToken = default)
     {
-        return Ok(_tasteService.GetUsersWithLibraries(Config));
+        if (userId == Guid.Empty)
+        {
+            return BadRequest(new { error = "userId is required." });
+        }
+
+        if (!CanAccessUser(userId))
+        {
+            return Forbid();
+        }
+
+        try
+        {
+            var req = new EveningFeedRequest
+            {
+                UserId = userId,
+                Preset = string.IsNullOrWhiteSpace(preset) ? "all" : preset,
+                Count = count,
+                IncludeCatchUpNewEpisodes = includeCatchUpNewEpisodes,
+                UseCache = useCache,
+                ForceRefresh = forceRefresh,
+                Surface = string.IsNullOrWhiteSpace(surface) ? "launcher_home" : surface,
+                MoodPrompt = moodPrompt,
+                MediaType = string.IsNullOrWhiteSpace(mediaType) ? "mix_all" : mediaType,
+                MinRating = minRating,
+                MinVoteCount = minVoteCount,
+                MinYear = minYear,
+                MaxYear = maxYear,
+                MinEpisodes = minEpisodes,
+                AudioPreference = audioPreference ?? string.Empty,
+                SeriesRatioPct = seriesRatioPct,
+                AnimeRatioPct = animeRatioPct,
+                ExcludedTags = excludedTags,
+                ExcludedGenres = excludedGenres,
+                ExcludedLanguages = excludedLanguages,
+                ExcludeInProgress = excludeInProgress,
+                EnableEarlyDropPenalty = enableEarlyDropPenalty,
+                LibraryIds = ParseGuidCsv(libraryIds),
+                LibraryNames = ParseStringCsv(libraryNames),
+                LocalLibraryIds = ParseGuidCsv(localLibraryIds),
+                LocalLibraryNames = ParseStringCsv(localLibraryNames),
+                Language = language
+            };
+
+            var feed = await _recommendationService.GenerateEveningFeedAsync(req, Config, cancellationToken).ConfigureAwait(false);
+            return Ok(feed);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { error = ex.Message });
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "EveningFeed failed for user {UserId}", userId);
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        }
     }
 
     /// <summary>
@@ -101,6 +228,7 @@ public class RecommendationsController : ControllerBase
     [HttpGet("Generate")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public Task<ActionResult<RecommendationResponse>> GenerateGet(
         [FromQuery] Guid userId,
@@ -124,6 +252,13 @@ public class RecommendationsController : ControllerBase
         [FromQuery] int? seriesRatioPct = null,
         [FromQuery] int? animeRatioPct = null,
         [FromQuery] string? excludedTags = null,
+        [FromQuery] string? excludedGenres = null,
+        [FromQuery] string? excludedLanguages = null,
+        [FromQuery] string? preset = null,
+        [FromQuery] bool includeCatchUpNewEpisodes = true,
+        [FromQuery] bool useCache = true,
+        [FromQuery] bool forceRefresh = false,
+        [FromQuery] string? surface = null,
         [FromQuery] bool? excludeInProgress = null,
         [FromQuery] bool? enableEarlyDropPenalty = null,
         [FromQuery] bool dryRun = false,
@@ -152,6 +287,13 @@ public class RecommendationsController : ControllerBase
             SeriesRatioPct = seriesRatioPct,
             AnimeRatioPct = animeRatioPct,
             ExcludedTags = excludedTags,
+            ExcludedGenres = excludedGenres,
+            ExcludedLanguages = excludedLanguages,
+            Preset = preset,
+            IncludeCatchUpNewEpisodes = includeCatchUpNewEpisodes,
+            UseCache = useCache,
+            ForceRefresh = forceRefresh,
+            Surface = surface,
             ExcludeInProgress = excludeInProgress,
             EnableEarlyDropPenalty = enableEarlyDropPenalty,
             DryRun = dryRun
@@ -166,6 +308,7 @@ public class RecommendationsController : ControllerBase
     [HttpPost("Generate")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<RecommendationResponse>> Generate(
         [FromBody] RecommendationRequest request,
@@ -174,6 +317,11 @@ public class RecommendationsController : ControllerBase
         if (request == null || request.UserId == Guid.Empty)
         {
             return BadRequest(new { error = "UserId is required." });
+        }
+
+        if (!CanAccessUser(request.UserId))
+        {
+            return Forbid();
         }
 
         try
@@ -198,6 +346,7 @@ public class RecommendationsController : ControllerBase
     [HttpPost("Request")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<ActionResult<object>> RequestTitle(
         [FromBody] SubmitRecommendationRequest request,
         CancellationToken cancellationToken)
@@ -207,9 +356,14 @@ public class RecommendationsController : ControllerBase
             return BadRequest(new { error = "Title is required." });
         }
 
+        if (request.UserId != Guid.Empty && !CanAccessUser(request.UserId))
+        {
+            return Forbid();
+        }
+
         var username = request.UserId != Guid.Empty
-            ? _userManager.GetUserById(request.UserId)?.Username ?? "Admin"
-            : "Admin";
+            ? _userManager.GetUserById(request.UserId)?.Username ?? "User"
+            : User.Identity?.Name ?? "User";
 
         var mode = (request.DeliveryMode ?? Config.AutoRecommendDeliveryMode ?? "auto").Trim().ToLowerInvariant();
         if (mode == "seerr" && request.TmdbId.HasValue && request.TmdbId.Value > 0)
@@ -234,9 +388,10 @@ public class RecommendationsController : ControllerBase
     }
 
     /// <summary>
-    /// Triggers the SuggestArr-parity auto-recommendation run on demand.
+    /// Triggers the SuggestArr-parity auto-recommendation run on demand (admin only).
     /// </summary>
     [HttpPost("RunAuto")]
+    [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<ActionResult<object>> RunAuto(CancellationToken cancellationToken)
     {
@@ -250,11 +405,17 @@ public class RecommendationsController : ControllerBase
     [HttpGet("Dismissals")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public ActionResult<IReadOnlyList<DismissedTitleEntry>> GetDismissals([FromQuery] Guid userId)
     {
         if (userId == Guid.Empty)
         {
             return BadRequest(new { error = "userId is required." });
+        }
+
+        if (!CanAccessUser(userId))
+        {
+            return Forbid();
         }
 
         return Ok(_dismissalStore.GetDismissed(userId));
@@ -266,6 +427,7 @@ public class RecommendationsController : ControllerBase
     [HttpPost("Dismiss")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public ActionResult<DismissedTitleEntry> Dismiss([FromBody] DismissRecommendationRequest request)
     {
         if (request == null || request.UserId == Guid.Empty || string.IsNullOrWhiteSpace(request.Title))
@@ -273,8 +435,12 @@ public class RecommendationsController : ControllerBase
             return BadRequest(new { error = "UserId and Title are required." });
         }
 
-        var entry = _dismissalStore.AddDismissal(request.UserId, request.Title, request.Reason);
-        return Ok(entry);
+        if (!CanAccessUser(request.UserId))
+        {
+            return Forbid();
+        }
+
+        return Ok(_dismissalStore.AddDismissal(request.UserId, request.Title, request.Reason));
     }
 
     /// <summary>
@@ -283,6 +449,7 @@ public class RecommendationsController : ControllerBase
     [HttpDelete("Dismiss")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public ActionResult RemoveDismissal([FromQuery] Guid userId, [FromQuery] string title)
     {
         if (userId == Guid.Empty || string.IsNullOrWhiteSpace(title))
@@ -290,7 +457,11 @@ public class RecommendationsController : ControllerBase
             return BadRequest(new { error = "userId and title are required." });
         }
 
-        var removed = _dismissalStore.RemoveDismissal(userId, title);
-        return Ok(new { removed });
+        if (!CanAccessUser(userId))
+        {
+            return Forbid();
+        }
+
+        return Ok(new { removed = _dismissalStore.RemoveDismissal(userId, title) });
     }
 }

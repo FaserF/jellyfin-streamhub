@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.StreamHub.Configuration;
+using Jellyfin.Plugin.StreamHub.Models;
 using Jellyfin.Plugin.StreamHub.Services.Recommendations;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -29,6 +30,9 @@ public sealed partial class JellyfinNewsletterService
     private readonly NewsletterAiPersonalizer _aiPersonalizer;
     private readonly IUserManager? _userManager;
     private readonly NewsletterUserPreferencesStore _preferencesStore;
+    private readonly UserTasteProfileService? _tasteService;
+    private readonly RecommendationCacheStore? _cacheStore;
+    private readonly AiRecommendationService? _recommendationService;
 
     public JellyfinNewsletterService(
         ILibraryManager libraryManager,
@@ -38,12 +42,18 @@ public sealed partial class JellyfinNewsletterService
         IUserDataManager? userDataManager = null,
         UserTasteProfileService? tasteService = null,
         OmniRouteChatClient? chatClient = null,
-        NewsletterUserPreferencesStore? preferencesStore = null)
+        NewsletterUserPreferencesStore? preferencesStore = null,
+        RecommendationCacheStore? cacheStore = null,
+        AiRecommendationService? recommendationService = null)
     {
         _libraryManager = libraryManager;
         _httpClientFactory = httpClientFactory;
         _logger = logger;
         _userManager = userManager;
+        _userDataManager = userDataManager;
+        _tasteService = tasteService;
+        _cacheStore = cacheStore;
+        _recommendationService = recommendationService;
         _preferencesStore = preferencesStore ?? new NewsletterUserPreferencesStore();
         _aiPersonalizer = new NewsletterAiPersonalizer(
             libraryManager,
@@ -68,6 +78,7 @@ public sealed partial class JellyfinNewsletterService
         var series = config.NewsletterExcludeAnime ? allSeries.Where(s => !s.IsAnime).ToList() : allSeries;
 
         List<NewsletterRecommendation>? recs = null;
+        WeeklyDigestResponse? digest = null;
         string? previewUsername = null;
         string? unsubUrl = null;
         var selfServiceUrl = BuildSelfServiceUrl(jfUrl);
@@ -76,16 +87,34 @@ public sealed partial class JellyfinNewsletterService
         if (previewUser != null)
         {
             unsubUrl = BuildUnsubscribeUrl(jfUrl, previewUser.Id, config);
+            var previewPref = await _preferencesStore.GetOrDefaultAsync(previewUser.Id, previewUser.Username, cancellationToken).ConfigureAwait(false);
+            digest = await TryGetWarmDigestAsync(previewUser.Id, config, config.NewsletterLanguage, previewPref.IncludeWatchedOrInProgress, cancellationToken).ConfigureAwait(false);
+            var previewIncludeAnime = ResolveEffectiveIncludeAnime(previewUser.Username, null, previewPref, config, digest?.TasteSummary?.AnimeAffinityRatio);
+            if (previewIncludeAnime && config.NewsletterExcludeAnime)
+            {
+                movies = allMovies;
+                series = allSeries;
+            }
+
+            var previewWatch = BuildUserWatchStateSets(previewUser, cutoffUtc, nowUtc, jfUrl);
+            var isDePreview = string.Equals(config.NewsletterLanguage, "de", StringComparison.OrdinalIgnoreCase);
+            (movies, series, var previewCatchUp) = FilterByWatchState(movies, series, previewWatch, previewPref.IncludeWatchedOrInProgress, isDePreview);
+            digest = MergeDigestCatchUpAndFilter(digest, previewCatchUp, previewWatch, previewPref.IncludeWatchedOrInProgress, previewUser, config.NewsletterLanguage, cutoffUtc, nowUtc);
+
             if (config.NewsletterEnableAiPersonalization && (movies.Count > 0 || series.Count > 0))
             {
-                (movies, series, recs) = await _aiPersonalizer.PersonalizeAsync(
-                    previewUser,
-                    movies,
-                    series,
-                    config,
-                    jfUrl,
-                    (item, isMovie, ct) => ResolvePosterUrlAsync(item, isMovie, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, ct),
-                    cancellationToken).ConfigureAwait(false);
+                if (digest == null || !digest.CacheHit)
+                {
+                    (movies, series, recs) = await _aiPersonalizer.PersonalizeAsync(
+                        previewUser,
+                        movies,
+                        series,
+                        config,
+                        jfUrl,
+                        (item, isMovie, ct) => ResolvePosterUrlAsync(item, isMovie, jfUrl, config.Streaming?.TmdbApiKey, tmdbCache, ct),
+                        cancellationToken).ConfigureAwait(false);
+                }
+
                 previewUsername = previewUser.Username;
             }
         }
@@ -103,7 +132,8 @@ public sealed partial class JellyfinNewsletterService
             previewUsername,
             config.NewsletterLanguage,
             selfServiceUrl,
-            unsubUrl);
+            unsubUrl,
+            digest);
         var subject = BuildSubjectForItems(config, finalMovies, finalSeries, cutoffUtc, nowUtc, config.NewsletterLanguage);
         return (subject, html, finalMovies.Count, finalSeries.Count, cutoffUtc, nowUtc);
     }
@@ -125,11 +155,18 @@ public sealed partial class JellyfinNewsletterService
         var tmdbCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var (cutoffUtc, nowUtc, allMovies, allSeries, jfUrl) = CollectMedia(config, days, null, includeAnimeForPerUser: true);
         var effectiveEmail = effectiveOverride.EmailOverride;
-        var includeAnime = ResolveEffectiveIncludeAnime(username, effectiveEmail, effectiveOverride, config);
+        var lang = !string.IsNullOrWhiteSpace(effectiveOverride.Language) ? effectiveOverride.Language : config.NewsletterLanguage;
+        var digest = await TryGetWarmDigestAsync(userId, config, lang, effectiveOverride.IncludeWatchedOrInProgress, cancellationToken).ConfigureAwait(false);
+        var animeRatio = digest?.TasteSummary?.AnimeAffinityRatio ?? TryGetAnimeAffinityRatio(userId, config);
+        var includeAnime = ResolveEffectiveIncludeAnime(username, effectiveEmail, effectiveOverride, config, animeRatio);
         var (movies, series) = FilterForUser(allMovies, allSeries, includeAnime, effectiveOverride.ContentScope);
+        var userWatch = BuildUserWatchStateSets(user, cutoffUtc, nowUtc, jfUrl);
+        var isDeUser = string.Equals(lang, "de", StringComparison.OrdinalIgnoreCase);
+        (movies, series, var userCatchUp) = FilterByWatchState(movies, series, userWatch, effectiveOverride.IncludeWatchedOrInProgress, isDeUser);
+        digest = MergeDigestCatchUpAndFilter(digest, userCatchUp, userWatch, effectiveOverride.IncludeWatchedOrInProgress, user, lang, cutoffUtc, nowUtc);
 
         List<NewsletterRecommendation>? recs = null;
-        if (config.NewsletterEnableAiPersonalization && user != null && (movies.Count > 0 || series.Count > 0))
+        if (config.NewsletterEnableAiPersonalization && user != null && (movies.Count > 0 || series.Count > 0) && digest?.CacheHit != true)
         {
             (movies, series, recs) = await _aiPersonalizer.PersonalizeAsync(
                 user,
@@ -142,7 +179,6 @@ public sealed partial class JellyfinNewsletterService
         }
 
         var (finalMovies, finalSeries) = await EnrichDisplayedPostersAsync(movies, series, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
-        var lang = !string.IsNullOrWhiteSpace(effectiveOverride.Language) ? effectiveOverride.Language : config.NewsletterLanguage;
         var selfServiceUrl = BuildSelfServiceUrl(jfUrl);
         var unsubUrl = BuildUnsubscribeUrl(jfUrl, userId, config);
         var html = NewsletterHtmlBuilder.BuildHtml(
@@ -157,7 +193,8 @@ public sealed partial class JellyfinNewsletterService
             username,
             lang,
             selfServiceUrl,
-            unsubUrl);
+            unsubUrl,
+            digest);
         var subject = BuildSubjectForItems(config, finalMovies, finalSeries, cutoffUtc, nowUtc, lang);
         return (subject, html, finalMovies.Count, finalSeries.Count, cutoffUtc, nowUtc);
     }
@@ -229,11 +266,12 @@ public sealed partial class JellyfinNewsletterService
         int? observedDaysOverride = null,
         bool updateLastSent = true,
         CancellationToken cancellationToken = default,
-        DateTime? sinceUtcOverride = null)
+        DateTime? sinceUtcOverride = null,
+        Guid? userIdOverride = null)
     {
-        var isOverride = !string.IsNullOrWhiteSpace(recipientOverride);
-        _logger.LogInformation("Newsletter run started (recipientOverride={Recipient}, daysOverride={Days}, sinceOverride={Since:O}).",
-            recipientOverride ?? "(configured)", observedDaysOverride, sinceUtcOverride);
+        var isOverride = !string.IsNullOrWhiteSpace(recipientOverride) || (userIdOverride.HasValue && userIdOverride.Value != Guid.Empty);
+        _logger.LogInformation("Newsletter run started (recipientOverride={Recipient}, userIdOverride={UserId}, daysOverride={Days}, sinceOverride={Since:O}).",
+            recipientOverride ?? "(configured)", userIdOverride, observedDaysOverride, sinceUtcOverride);
 
         var tmdbCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var (cutoffUtc, nowUtc, allMovies, allSeries, jfUrl) = CollectMedia(config, observedDaysOverride, sinceUtcOverride, includeAnimeForPerUser: true);
@@ -257,7 +295,17 @@ public sealed partial class JellyfinNewsletterService
 
         var allPrefs = await _preferencesStore.GetAllAsync(cancellationToken).ConfigureAwait(false);
         var prefsById = allPrefs.ToDictionary(p => p.UserId);
-        if (!isOverride)
+        if (userIdOverride.HasValue && userIdOverride.Value != Guid.Empty && string.IsNullOrWhiteSpace(recipientOverride))
+        {
+            var targetUser = _userManager?.GetUserById(userIdOverride.Value);
+            prefsById.TryGetValue(userIdOverride.Value, out var targetPref);
+            var resolvedTargetEmail = await ResolveUserEmailAsync(config, userIdOverride.Value, targetUser?.Username, targetPref, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(resolvedTargetEmail))
+            {
+                recipients = new List<string> { resolvedTargetEmail };
+            }
+        }
+        else if (!isOverride)
         {
             var existingSet = new HashSet<string>(recipients, StringComparer.OrdinalIgnoreCase);
             foreach (var pref in allPrefs.Where(p => p.Enabled && !string.IsNullOrWhiteSpace(p.EmailOverride)))
@@ -282,7 +330,9 @@ public sealed partial class JellyfinNewsletterService
         foreach (var rawRecipient in recipients)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var jfUser = _aiPersonalizer.ResolveJellyfinUser(rawRecipient, seerrMap);
+            var jfUser = userIdOverride.HasValue && userIdOverride.Value != Guid.Empty
+                ? _userManager?.GetUserById(userIdOverride.Value) ?? _aiPersonalizer.ResolveJellyfinUser(rawRecipient, seerrMap)
+                : _aiPersonalizer.ResolveJellyfinUser(rawRecipient, seerrMap);
             NewsletterUserPreference? pref = null;
             if (jfUser != null)
             {
@@ -324,16 +374,26 @@ public sealed partial class JellyfinNewsletterService
                 }
             }
 
-            var includeAnime = ResolveEffectiveIncludeAnime(jfUser?.Username, effectiveEmail, pref, config);
+            var lang = !string.IsNullOrWhiteSpace(pref?.Language) ? pref.Language : config.NewsletterLanguage;
+            var includeWatched = pref?.IncludeWatchedOrInProgress ?? false;
+            var digest = jfUser != null
+                ? await TryGetWarmDigestAsync(jfUser.Id, config, lang, includeWatched, cancellationToken).ConfigureAwait(false)
+                : null;
+            var animeRatio = digest?.TasteSummary?.AnimeAffinityRatio ?? (jfUser != null ? TryGetAnimeAffinityRatio(jfUser.Id, config) : null);
+            var includeAnime = ResolveEffectiveIncludeAnime(jfUser?.Username, effectiveEmail, pref, config, animeRatio);
             var (userMovies, userSeries) = FilterForUser(allMovies, allSeries, includeAnime, pref?.ContentScope);
-            if (userMovies.Count == 0 && userSeries.Count == 0)
+            var userWatch = BuildUserWatchStateSets(jfUser, cutoffUtc, nowUtc, jfUrl);
+            var isDeRecipient = string.Equals(lang, "de", StringComparison.OrdinalIgnoreCase);
+            (userMovies, userSeries, var recipientCatchUp) = FilterByWatchState(userMovies, userSeries, userWatch, includeWatched, isDeRecipient);
+            digest = MergeDigestCatchUpAndFilter(digest, recipientCatchUp, userWatch, includeWatched, jfUser, lang, cutoffUtc, nowUtc);
+            if (userMovies.Count == 0 && userSeries.Count == 0 && (digest == null || (digest.NewEpisodesForYou.Count == 0 && digest.NewInJellyfinForYou.Count == 0 && digest.WeekendGemsAndSeerr.Count == 0)))
             {
                 skippedEmpty++;
                 continue;
             }
 
             List<NewsletterRecommendation>? recs = null;
-            if (config.NewsletterEnableAiPersonalization && jfUser != null)
+            if (config.NewsletterEnableAiPersonalization && jfUser != null && digest?.CacheHit != true)
             {
                 (userMovies, userSeries, recs) = await _aiPersonalizer.PersonalizeAsync(
                     jfUser,
@@ -346,7 +406,6 @@ public sealed partial class JellyfinNewsletterService
             }
 
             var (finalMovies, finalSeries) = await EnrichDisplayedPostersAsync(userMovies, userSeries, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
-            var lang = !string.IsNullOrWhiteSpace(pref?.Language) ? pref.Language : config.NewsletterLanguage;
             var unsubUrl = jfUser != null ? BuildUnsubscribeUrl(jfUrl, jfUser.Id, config) : null;
             var recipientHtml = NewsletterHtmlBuilder.BuildHtml(
                 finalMovies,
@@ -360,7 +419,8 @@ public sealed partial class JellyfinNewsletterService
                 jfUser?.Username,
                 lang,
                 selfServiceUrl,
-                unsubUrl);
+                unsubUrl,
+                digest);
             var subject = BuildSubjectForItems(config, finalMovies, finalSeries, cutoffUtc, nowUtc, lang);
 
             await SendEmailAsync(config, new[] { effectiveEmail }, subject, recipientHtml, unsubUrl, cancellationToken).ConfigureAwait(false);

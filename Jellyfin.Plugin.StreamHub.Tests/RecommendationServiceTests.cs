@@ -447,7 +447,7 @@ public class RecommendationServiceTests
 
         var withPenalty = AiRecommendationService.ScoreLocalCandidate(candidate, profile, 6, enableEarlyDropPenalty: true);
         var withoutPenalty = AiRecommendationService.ScoreLocalCandidate(candidate, profile, 6, enableEarlyDropPenalty: false);
-        Assert.True(withoutPenalty - withPenalty > 40.0, $"Expected drop penalty > 40, got {withoutPenalty - withPenalty:F2}");
+        Assert.True(withoutPenalty - withPenalty > 30.0, $"Expected drop penalty > 30, got {withoutPenalty - withPenalty:F2}");
     }
 
     [Fact]

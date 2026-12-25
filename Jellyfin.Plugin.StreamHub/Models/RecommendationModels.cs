@@ -79,6 +79,27 @@ public sealed class RecommendationRequest
 
     /// <summary>Gets or sets an optional override controlling whether early-drop penalties are applied.</summary>
     public bool? EnableEarlyDropPenalty { get; set; }
+
+    /// <summary>Gets or sets optional comma-separated genres to exclude.</summary>
+    public string? ExcludedGenres { get; set; }
+
+    /// <summary>Gets or sets optional comma-separated ISO-639-1 original language codes to exclude.</summary>
+    public string? ExcludedLanguages { get; set; }
+
+    /// <summary>Gets or sets an optional evening quick-picker preset key.</summary>
+    public string? Preset { get; set; }
+
+    /// <summary>Gets or sets whether continuing series with new episodes should be included.</summary>
+    public bool IncludeCatchUpNewEpisodes { get; set; } = true;
+
+    /// <summary>Gets or sets whether warm cached recommendations may be returned without invoking AI.</summary>
+    public bool UseCache { get; set; } = true;
+
+    /// <summary>Gets or sets whether to bypass cache and force a fresh refresh (subject to cooldown).</summary>
+    public bool ForceRefresh { get; set; }
+
+    /// <summary>Gets or sets the consuming client surface identifier for adaptive batch tracking.</summary>
+    public string? Surface { get; set; }
 }
 
 /// <summary>
@@ -133,6 +154,33 @@ public sealed class RecommendationItem
 
     /// <summary>Gets or sets a value indicating whether this item appears to be anime.</summary>
     public bool IsAnime { get; set; }
+
+    /// <summary>Gets or sets the local Jellyfin item ID when present in library.</summary>
+    public Guid? ItemId { get; set; }
+
+    /// <summary>Gets or sets the library display name when present in library.</summary>
+    public string? LibraryName { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether this item is available in the local library.</summary>
+    public bool IsLocalLibrary { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether this item is resolvable via StreamHub providers.</summary>
+    public bool ResolvableViaStreamHub { get; set; }
+
+    /// <summary>Gets or sets the normalized 0-100 taste match percentage.</summary>
+    public int? MatchPercent { get; set; }
+
+    /// <summary>Gets or sets the next unplayed regular episode ID for continuing series.</summary>
+    public Guid? NextEpisodeId { get; set; }
+
+    /// <summary>Gets or sets the next unplayed regular episode code (e.g. S02E05).</summary>
+    public string? NextEpisodeLabel { get; set; }
+
+    /// <summary>Gets or sets the count of newly added/premiered unplayed regular episodes.</summary>
+    public int NewEpisodeCount { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether this item was served from a continuing-series catch-up bucket.</summary>
+    public bool IsContinuingNewEpisodes { get; set; }
 }
 
 /// <summary>
@@ -157,6 +205,21 @@ public sealed class RecommendationTasteSummary
 
     /// <summary>Gets or sets the user's top weighted genres.</summary>
     public List<string> TopGenres { get; set; } = new();
+
+    /// <summary>Gets or sets the median preferred release year when enough samples exist.</summary>
+    public double? MedianPreferredYear { get; set; }
+
+    /// <summary>Gets or sets the P25 release year quantile.</summary>
+    public double? P25Year { get; set; }
+
+    /// <summary>Gets or sets the P75 release year quantile.</summary>
+    public double? P75Year { get; set; }
+
+    /// <summary>Gets or sets the soft-proportional library effective shares.</summary>
+    public Dictionary<string, double> LibraryShares { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets or sets the number of continuing series with recent unplayed regular episodes.</summary>
+    public int CatchUpCount { get; set; }
 }
 
 /// <summary>
@@ -184,6 +247,15 @@ public sealed class RecommendationResponse
 
     /// <summary>Gets or sets the UTC timestamp of generation.</summary>
     public DateTime GeneratedAtUtc { get; set; } = DateTime.UtcNow;
+
+    /// <summary>Gets or sets whether this response was served from persistent cache without calling AI.</summary>
+    public bool CacheHit { get; set; }
+
+    /// <summary>Gets or sets the resolved activity decay tier.</summary>
+    public string? ActivityTier { get; set; }
+
+    /// <summary>Gets or sets the next eligible background refresh timestamp.</summary>
+    public DateTimeOffset? NextEligibleRefreshUtc { get; set; }
 }
 
 /// <summary>
@@ -251,6 +323,9 @@ public sealed class RecommendationLibraryInfo
     /// <summary>Gets or sets the library display name.</summary>
     public string Name { get; set; } = string.Empty;
 
+    /// <summary>Gets or sets the Jellyfin collection type (e.g. movies, tvshows, books, music).</summary>
+    public string CollectionType { get; set; } = string.Empty;
+
     /// <summary>Gets or sets a value indicating whether the library is included by default.</summary>
     public bool SelectedByDefault { get; set; }
 }
@@ -265,6 +340,12 @@ public sealed class RecommendationUserInfo
 
     /// <summary>Gets or sets the Jellyfin username.</summary>
     public string Name { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets a value indicating whether the account is hidden from login screens.</summary>
+    public bool IsHidden { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the account is disabled.</summary>
+    public bool IsDisabled { get; set; }
 
     /// <summary>Gets or sets the user's accessible libraries.</summary>
     public List<RecommendationLibraryInfo> Libraries { get; set; } = new();

@@ -21,6 +21,7 @@ public sealed class NewsletterUserPreference
     public string Username { get; set; } = string.Empty;
     public bool Enabled { get; set; } = true;
     public bool? IncludeAnime { get; set; }
+    public bool IncludeWatchedOrInProgress { get; set; } = false;
     public string ContentScope { get; set; } = "all";
     public string Frequency { get; set; } = "weekly";
     public string? Language { get; set; }
@@ -244,6 +245,7 @@ public sealed class NewsletterUserPreferencesStore
         return new NewsletterUserPreference
         {
             UserId = p.UserId, Username = (p.Username ?? string.Empty).Trim(), Enabled = p.Enabled, IncludeAnime = p.IncludeAnime,
+            IncludeWatchedOrInProgress = p.IncludeWatchedOrInProgress,
             ContentScope = scope is "all" or "movies" or "series" ? scope : "all",
             Frequency = freq is "weekly" or "biweekly" or "monthly" ? freq : "weekly",
             Language = lang is "de" or "en" ? lang : null,
@@ -256,6 +258,7 @@ public sealed class NewsletterUserPreferencesStore
     private static NewsletterUserPreference Clone(NewsletterUserPreference s) => new()
     {
         UserId = s.UserId, Username = s.Username, Enabled = s.Enabled, IncludeAnime = s.IncludeAnime,
+        IncludeWatchedOrInProgress = s.IncludeWatchedOrInProgress,
         ContentScope = s.ContentScope, Frequency = s.Frequency, Language = s.Language,
         EmailOverride = s.EmailOverride, LastSentUtc = s.LastSentUtc, UpdatedUtc = s.UpdatedUtc
     };

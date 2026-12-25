@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using FaserF.Jellyfin.Common.Ai;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.StreamHub.Configuration;
@@ -115,14 +116,14 @@ internal sealed partial class NewsletterAiPersonalizer
                 maxTokensOverride: 600,
                 temperatureOverride: 0.4).ConfigureAwait(false);
 
-            var cleanedRaw = StripThinkAndFences(raw);
-            var match = Regex.Match(cleanedRaw, @"\{[\s\S]*\}");
-            if (!match.Success)
+            var cleanedRaw = LlmJsonExtractor.CleanMessageContent(raw);
+            var jsonPayload = LlmJsonExtractor.ExtractBalancedJsonArrayOrObject(cleanedRaw) ?? cleanedRaw;
+            if (string.IsNullOrWhiteSpace(jsonPayload))
             {
                 return result;
             }
 
-            using var doc = JsonDocument.Parse(match.Value, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            using var doc = JsonDocument.Parse(jsonPayload, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
             if (!doc.RootElement.TryGetProperty("picks", out var picksEl) || picksEl.ValueKind != JsonValueKind.Array)
             {
                 return result;
@@ -283,28 +284,18 @@ internal sealed partial class NewsletterAiPersonalizer
     }
 
     private static string StripThinkAndFences(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return string.Empty;
-        }
-
-        var cleaned = Regex.Replace(raw, @"<think>.*?</think>", string.Empty, RegexOptions.Singleline | RegexOptions.IgnoreCase).Trim();
-        var fence = Regex.Match(cleaned, @"```(?:json)?\s*([\s\S]*?)\s*```", RegexOptions.IgnoreCase);
-        return fence.Success ? fence.Groups[1].Value.Trim() : cleaned;
-    }
+        => LlmJsonExtractor.CleanMessageContent(raw);
 
     internal static Dictionary<string, int> ParseScores(string raw, IReadOnlyDictionary<string, string> keyToId)
     {
         var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var cleaned = StripThinkAndFences(raw);
+        var cleaned = LlmJsonExtractor.CleanMessageContent(raw);
         if (string.IsNullOrWhiteSpace(cleaned))
         {
             return result;
         }
 
-        var match = Regex.Match(cleaned, @"\{[\s\S]*\}");
-        var json = match.Success ? match.Value : cleaned;
+        var json = LlmJsonExtractor.ExtractBalancedJsonArrayOrObject(cleaned) ?? cleaned;
         try
         {
             using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });

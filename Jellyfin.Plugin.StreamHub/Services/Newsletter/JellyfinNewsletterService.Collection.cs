@@ -65,7 +65,7 @@ public sealed partial class JellyfinNewsletterService
         foreach (var movie in items)
         {
             var added = movie.DateCreated.ToUniversalTime();
-            if (added < cutoffUtc) continue;
+            if (added < cutoffUtc || (!string.IsNullOrWhiteSpace(movie.Path) && movie.Path.StartsWith("/config/data/data", StringComparison.OrdinalIgnoreCase))) continue;
 
             var folderName = ResolveFolderName(movie, folderMap, locationPrefixes);
             var sourceLabel = ResolveSourceLabel(movie, folderName);
@@ -89,7 +89,8 @@ public sealed partial class JellyfinNewsletterService
                 null,
                 0,
                 null,
-                isAnime));
+                isAnime,
+                TryParseTmdbId(movie)));
         }
 
         return result;
@@ -113,7 +114,12 @@ public sealed partial class JellyfinNewsletterService
             IsVirtualItem = false,
             MinDateCreated = cutoffUtc,
             DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
-        }).OfType<Episode>().Where(e => e.DateCreated.ToUniversalTime() >= cutoffUtc && e.SeriesId != Guid.Empty);
+        }).OfType<Episode>().Where(e =>
+            e.SeriesId != Guid.Empty
+            && (e.ParentIndexNumber ?? -1) > 0
+            && (e.IndexNumber ?? 0) > 0
+            && !Recommendations.UserTasteProfileService.IsFutureOrPlaceholderEpisode(e, DateTime.UtcNow)
+            && (e.DateCreated.ToUniversalTime() >= cutoffUtc || (e.PremiereDate.HasValue && e.PremiereDate.Value.ToUniversalTime() >= cutoffUtc)));
 
         var episodesBySeries = recentEpisodes.GroupBy(e => e.SeriesId).ToDictionary(g => g.Key, g => g.ToList());
 
@@ -171,11 +177,20 @@ public sealed partial class JellyfinNewsletterService
                 null,
                 epCount,
                 epRange,
-                isAnime));
+                isAnime,
+                TryParseTmdbId(show)));
         }
 
         return result;
     }
+
+    internal static int? TryParseTmdbId(BaseItem item)
+        => item.ProviderIds != null
+           && item.ProviderIds.TryGetValue("Tmdb", out var raw)
+           && int.TryParse(raw.Trim(), out var parsed)
+           && parsed > 0
+            ? parsed
+            : null;
 
     internal static string? BuildExternalInfoUrl(BaseItem item, bool isMovie)
     {

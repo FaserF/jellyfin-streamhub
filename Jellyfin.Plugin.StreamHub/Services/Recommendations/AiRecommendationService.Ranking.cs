@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using FaserF.Jellyfin.Common.Recommendations;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Models;
 using Microsoft.Extensions.Logging;
@@ -20,7 +21,12 @@ public partial class AiRecommendationService
             DropsAnalyzed = profile.DroppedEarly.Count,
             AnimeAffinityRatio = profile.AnimeAffinityRatio,
             SeriesAffinityRatio = profile.SeriesAffinityRatio,
-            TopGenres = profile.GenreWeights.OrderByDescending(kv => kv.Value).Take(8).Select(kv => kv.Key).ToList()
+            TopGenres = profile.GenreWeights.OrderByDescending(kv => kv.Value).Take(8).Select(kv => kv.Key).ToList(),
+            MedianPreferredYear = profile.MedianPreferredYear,
+            P25Year = profile.P25Year,
+            P75Year = profile.P75Year,
+            LibraryShares = new Dictionary<string, double>(profile.LibraryShares, StringComparer.OrdinalIgnoreCase),
+            CatchUpCount = profile.CatchUpNewEpisodes.Count
         };
 
     private static HashSet<string> BuildExclusionSet(
@@ -29,11 +35,7 @@ public partial class AiRecommendationService
         PluginConfiguration config,
         bool excludeInProgress = true)
     {
-        var excludedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "pokemon",
-            "pokémon"
-        };
+        var excludedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var titleSources = profile.AllOwnedTitles.Concat(dismissed.Select(d => d.Title));
         if (excludeInProgress)
@@ -99,7 +101,7 @@ public partial class AiRecommendationService
     }
 
     /// <summary>
-    /// Computes a composite taste score for an unwatched local item so empty-metadata 10.0 flukes cannot outrank acclaimed genre matches.
+    /// Computes a composite taste score for an unwatched local item using <see cref="TasteScorer"/> from <c>FaserF.Jellyfin.Common</c>.
     /// </summary>
     public static double ScoreLocalCandidate(
         LocalMediaCandidate candidate,
@@ -107,25 +109,35 @@ public partial class AiRecommendationService
         int minEpisodes,
         bool enableEarlyDropPenalty = true)
     {
-        // Shrink unverified local ratings toward 6.9 so 10.0 flukes with no metadata lose to proven 8.5 matches.
         var hasMetadata = candidate.Genres.Count > 0 && !string.IsNullOrWhiteSpace(candidate.Overview);
-        var effectiveVotes = hasMetadata && candidate.TmdbId.HasValue ? 200 : (candidate.Genres.Count > 0 ? 60 : 15);
-        var bayesian = TasteProfileHelpers.BayesianRating(candidate.CommunityRating, effectiveVotes, priorMean: 6.8, confidenceVotes: 180.0);
+        var effectiveVotes = hasMetadata && candidate.TmdbId.HasValue ? 200 : (candidate.Genres.Count > 0 ? 40 : 0);
+        var specCandidate = new RecommendationCandidate
+        {
+            Title = candidate.Title,
+            MediaType = string.Equals(candidate.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "series",
+            Rating = candidate.CommunityRating,
+            VoteCount = effectiveVotes,
+            Genres = candidate.Genres,
+            Tags = candidate.Tags,
+            OriginalLanguage = candidate.OriginalLanguage,
+            HasOverview = !string.IsNullOrWhiteSpace(candidate.Overview),
+            TmdbId = candidate.TmdbId,
+            IsLocalLibrary = candidate.IsLocalLibrary,
+            IsAnime = candidate.IsAnime,
+            EpisodeCount = candidate.EpisodeCount,
+            EpisodeRuntimeMin = candidate.EpisodeRuntimeMin,
+            Year = candidate.Year,
+            LibraryId = candidate.LibraryId,
+            LibraryName = candidate.LibraryName
+        };
 
-        var genreAffinity = TasteProfileHelpers.ComputeGenreAffinity(candidate.Genres, profile.GenreWeights);
-        var completenessBonus = (candidate.Genres.Count > 0 ? 6.0 : -8.0)
-                                + (!string.IsNullOrWhiteSpace(candidate.Overview) ? 5.0 : -6.0)
-                                + (candidate.TmdbId.HasValue ? 3.0 : 0.0)
-                                + (candidate.IsLocalLibrary ? 2.5 : 0.0);
+        var cfg = new RecommendationProfileConfig
+        {
+            MinEpisodes = Math.Max(1, minEpisodes),
+            EarlyDropPenalty = enableEarlyDropPenalty
+        };
 
-        var animeBonus = candidate.IsAnime && profile.AnimeAffinityRatio >= 0.35 ? 6.0 : 0.0;
-        var episodeBonus = candidate.MediaType == "tv" && candidate.EpisodeCount.HasValue
-            ? (candidate.EpisodeCount.Value >= Math.Max(10, minEpisodes) ? 3.0 : (candidate.EpisodeCount.Value < 4 ? -4.0 : 0.0))
-            : 0.0;
-
-        var recencyBonus = candidate.Year.HasValue && candidate.Year.Value >= 2018 ? 2.5 : (candidate.Year.HasValue && candidate.Year.Value >= 2010 ? 1.0 : 0.0);
-        var dropPenalty = ComputeEarlyDropPenalty(candidate.Title, candidate.Genres, profile, enableEarlyDropPenalty);
-        return (bayesian * 5.0) + (genreAffinity * 26.0) + completenessBonus + animeBonus + episodeBonus + recencyBonus + dropPenalty;
+        return TasteScorer.Score(specCandidate, profile.ToTasteSummary(), cfg).Score;
     }
 
     private static List<LocalMediaCandidate> BuildBalancedLocalPool(
@@ -151,15 +163,21 @@ public partial class AiRecommendationService
     private static RecommendationItem MapLocalCandidate(LocalMediaCandidate c, string reason, string metadataSource)
         => new()
         {
+            ItemId = c.ItemId != Guid.Empty ? c.ItemId : null,
             Title = c.Title,
             Year = c.Year,
             MediaType = c.MediaType == "movie" ? "movie" : "series",
             EpisodeCount = c.EpisodeCount,
+            RuntimeMinutes = c.EpisodeRuntimeMin,
             Genres = c.Genres,
             Rating = c.CommunityRating,
+            OriginalLanguage = c.OriginalLanguage,
             Reason = reason,
             TmdbId = c.TmdbId,
             IsAnime = c.IsAnime,
+            LibraryName = c.LibraryName,
+            IsLocalLibrary = c.IsLocalLibrary,
+            ResolvableViaStreamHub = true,
             MetadataSource = metadataSource,
             Slug = SeerrBridgeService.ToSlug(c.Title)
         };

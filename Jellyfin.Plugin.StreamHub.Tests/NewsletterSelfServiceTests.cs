@@ -171,7 +171,7 @@ public class NewsletterSelfServiceTests
         Assert.Contains("Hinzugefügt am 10.12.2026", decoded);
         Assert.Contains("Jetzt ansehen", decoded);
         Assert.Contains("Weitere Neuzugänge", decoded);
-        Assert.Contains("Einstellungen verwalten", decoded);
+        Assert.Contains("Newsletter-Einstellungen anpassen", decoded);
         Assert.Contains("Newsletter abbestellen", decoded);
         Assert.DoesNotContain("Media Highlights", decoded);
         Assert.DoesNotContain("Discover now", decoded);

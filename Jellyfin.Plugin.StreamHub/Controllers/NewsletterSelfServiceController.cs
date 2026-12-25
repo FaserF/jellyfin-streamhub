@@ -8,8 +8,12 @@ using System.Security.Claims;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Data;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.StreamHub.Configuration;
+using Jellyfin.Plugin.StreamHub.Models;
 using Jellyfin.Plugin.StreamHub.Services.Newsletter;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -21,6 +25,7 @@ public sealed class NewsletterPreferenceUpdateRequest
 {
     public bool Enabled { get; set; } = true;
     public bool? IncludeAnime { get; set; }
+    public bool IncludeWatchedOrInProgress { get; set; } = false;
     public string ContentScope { get; set; } = "all";
     public string Frequency { get; set; } = "weekly";
     public string? Language { get; set; }
@@ -30,6 +35,7 @@ public sealed class NewsletterPreferenceUpdateRequest
 public sealed class NewsletterPreviewRequest
 {
     public bool? IncludeAnime { get; set; }
+    public bool? IncludeWatchedOrInProgress { get; set; }
     public string? ContentScope { get; set; }
     public string? Frequency { get; set; }
     public string? Language { get; set; }
@@ -77,6 +83,118 @@ public sealed class NewsletterSelfServiceController : ControllerBase
         return Content(reader.ReadToEnd(), "text/html; charset=utf-8");
     }
 
+    /// <summary>
+    /// Returns the structured 3-section personalized weekly digest JSON (reusing cached recommendations with 0 extra AI tokens).
+    /// </summary>
+    [HttpGet("Digest")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<WeeklyDigestResponse>> GetWeeklyDigest(
+        [FromQuery] Guid? userId = null,
+        [FromQuery] string? language = null,
+        [FromQuery] bool useCache = true,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryGetAuthenticatedUserId(out var callerId))
+        {
+            return Unauthorized(new { Message = "Authenticated Jellyfin user claim required." });
+        }
+
+        var targetId = userId.HasValue && userId.Value != Guid.Empty ? userId.Value : callerId;
+        if (targetId != callerId)
+        {
+            var caller = _userManager.GetUserById(callerId);
+            var isAdmin = User.IsInRole("Administrator") || caller?.HasPermission(PermissionKind.IsAdministrator) == true;
+            if (!isAdmin)
+            {
+                return Forbid();
+            }
+        }
+
+        var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
+        var digest = await _newsletterService.BuildWeeklyDigestForUserAsync(targetId, config, language, useCache, cancellationToken).ConfigureAwait(false);
+        return Ok(digest);
+    }
+
+    /// <summary>
+    /// Lists per-user newsletter preferences across all Jellyfin users (admin only).
+    /// </summary>
+    [HttpGet("Admin/UserPreferences")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public async Task<ActionResult> AdminGetUserPreferences(CancellationToken cancellationToken = default)
+    {
+        var prefs = await _preferencesStore.GetAllAsync(cancellationToken).ConfigureAwait(false);
+        var byId = prefs.ToDictionary(p => p.UserId);
+        var rows = new List<object>();
+        foreach (var u in _userManager.GetUsers())
+        {
+            var pref = byId.TryGetValue(u.Id, out var found)
+                ? found
+                : new NewsletterUserPreference { UserId = u.Id, Username = u.Username };
+            rows.Add(new
+            {
+                userId = u.Id,
+                username = u.Username,
+                enabled = pref.Enabled,
+                includeAnime = pref.IncludeAnime,
+                includeWatchedOrInProgress = pref.IncludeWatchedOrInProgress,
+                contentScope = pref.ContentScope,
+                frequency = pref.Frequency,
+                language = pref.Language,
+                emailOverride = pref.EmailOverride,
+                lastSentUtc = pref.LastSentUtc
+            });
+        }
+
+        return Ok(rows);
+    }
+
+    /// <summary>
+    /// Updates a specific user's newsletter preferences including <c>IncludeWatchedOrInProgress</c> (admin only).
+    /// </summary>
+    [HttpPut("Admin/UserPreferences/{userId:guid}")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public async Task<ActionResult> AdminUpdateUserPreferences(
+        Guid userId,
+        [FromBody] NewsletterPreferenceUpdateRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var user = _userManager.GetUserById(userId);
+        if (user == null)
+        {
+            return NotFound(new { Message = "User not found." });
+        }
+
+        var scope = (request.ContentScope ?? "all").Trim().ToLowerInvariant();
+        if (scope is not ("all" or "movies" or "series"))
+        {
+            return BadRequest(new { Message = "ContentScope must be one of: all, movies, series." });
+        }
+
+        var frequency = (request.Frequency ?? "weekly").Trim().ToLowerInvariant();
+        if (frequency is not ("weekly" or "biweekly" or "monthly"))
+        {
+            return BadRequest(new { Message = "Frequency must be one of: weekly, biweekly, monthly." });
+        }
+
+        var saved = await _preferencesStore.UpsertAsync(new NewsletterUserPreference
+        {
+            UserId = userId,
+            Username = user.Username,
+            Enabled = request.Enabled,
+            IncludeAnime = request.IncludeAnime,
+            IncludeWatchedOrInProgress = request.IncludeWatchedOrInProgress,
+            ContentScope = scope,
+            Frequency = frequency,
+            Language = string.IsNullOrWhiteSpace(request.Language) ? null : request.Language.Trim().ToLowerInvariant(),
+            EmailOverride = string.IsNullOrWhiteSpace(request.EmailOverride) ? null : request.EmailOverride.Trim()
+        }, cancellationToken).ConfigureAwait(false);
+
+        return Ok(saved);
+    }
+
     [HttpGet("Me")]
     [Authorize]
     public async Task<ActionResult> GetMyPreferences(CancellationToken cancellationToken = default)
@@ -105,6 +223,7 @@ public sealed class NewsletterSelfServiceController : ControllerBase
             enabled = pref.Enabled,
             includeAnime = pref.IncludeAnime,
             effectiveIncludeAnime,
+            includeWatchedOrInProgress = pref.IncludeWatchedOrInProgress,
             contentScope = pref.ContentScope,
             frequency = pref.Frequency,
             language = pref.Language,
@@ -164,6 +283,7 @@ public sealed class NewsletterSelfServiceController : ControllerBase
             Username = user.Username,
             Enabled = request.Enabled,
             IncludeAnime = request.IncludeAnime,
+            IncludeWatchedOrInProgress = request.IncludeWatchedOrInProgress,
             ContentScope = scope,
             Frequency = frequency,
             Language = language,
@@ -198,6 +318,7 @@ public sealed class NewsletterSelfServiceController : ControllerBase
             Username = user.Username,
             Enabled = saved.Enabled,
             IncludeAnime = request != null ? request.IncludeAnime : saved.IncludeAnime,
+            IncludeWatchedOrInProgress = request?.IncludeWatchedOrInProgress ?? saved.IncludeWatchedOrInProgress,
             ContentScope = !string.IsNullOrWhiteSpace(request?.ContentScope) ? request.ContentScope.Trim().ToLowerInvariant() : saved.ContentScope,
             Frequency = !string.IsNullOrWhiteSpace(request?.Frequency) ? request.Frequency.Trim().ToLowerInvariant() : saved.Frequency,
             Language = request != null ? (string.IsNullOrWhiteSpace(request.Language) ? null : request.Language.Trim().ToLowerInvariant()) : saved.Language,

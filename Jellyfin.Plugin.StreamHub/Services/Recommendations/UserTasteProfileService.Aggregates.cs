@@ -116,6 +116,8 @@ public partial class UserTasteProfileService
     {
         var playedEp = rollup?.PlayedCount ?? 0;
         var totalEp = rollup?.TotalCount ?? 0;
+        var maxPlay = rollup?.MaxPlayCount ?? 1;
+        var rewatchEps = rollup?.RewatchEpisodeCount ?? 0;
         var lastEpPlayed = rollup?.LastPlayed ?? userData?.LastPlayedDate;
         var seriesPlayed = userData?.Played == true;
         var seriesFav = userData?.IsFavorite == true;
@@ -133,9 +135,10 @@ public partial class UserTasteProfileService
         {
             var recencyBoost = ComputeRecencyBoost(lastEpPlayed, nowUtc);
             var depthBonus = Math.Min(playedEp, 80) * 0.6;
-            var score = (seriesFav ? 100 : 0) + (seriesPlayed ? 35 : 0) + depthBonus + (completionRatio * 25.0) + recencyBoost + (isPrimaryLib ? 5 : 0);
+            var rewatchBonus = FaserF.Jellyfin.Common.Recommendations.WatchDepthAnalyzer.ComputeSeriesRewatchBonus(maxPlay, rewatchEps);
+            var score = (seriesFav ? 100 : 0) + (seriesPlayed ? 35 : 0) + depthBonus + rewatchBonus + (completionRatio * 25.0) + recencyBoost + (isPrimaryLib ? 5 : 0);
             var displayLabel = totalEp > 0 && playedEp > 0 ? $"{label} [{playedEp}/{totalEp} Ep.]" : label;
-            hits.Add(new EngagedEntry(score, displayLabel, tmdbId, itemMediaType, cleanName, isAnime, IsEmptyShell: false, lastEpPlayed, year, genres));
+            hits.Add(new EngagedEntry(score, displayLabel, tmdbId, itemMediaType, cleanName, isAnime, IsEmptyShell: false, lastEpPlayed, year, genres, totalEp > 0 ? totalEp : null, maxPlay, rewatchEps));
 
             if (playedEp > 0 && totalEp > playedEp && isRecent)
             {
@@ -340,10 +343,12 @@ public partial class UserTasteProfileService
                 ? includes.Any(inc => folder.Name.Contains(inc, StringComparison.OrdinalIgnoreCase))
                 : !excludes.Any(exc => folder.Name.Contains(exc, StringComparison.OrdinalIgnoreCase));
 
+            var collectionType = folder is CollectionFolder cf ? cf.CollectionType?.ToString() ?? string.Empty : string.Empty;
             result.Add(new RecommendationLibraryInfo
             {
                 Id = folder.Id,
                 Name = folder.Name,
+                CollectionType = collectionType,
                 SelectedByDefault = selected
             });
         }

@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using FaserF.Jellyfin.Common.Recommendations;
+using Jellyfin.Data;
 using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Models;
 using MediaBrowser.Controller.Entities;
@@ -26,9 +29,29 @@ public partial class UserTasteProfileService
         bool IsEmptyShell,
         DateTime? LastPlayed,
         int? Year,
-        IReadOnlyList<string> Genres);
+        IReadOnlyList<string> Genres,
+        int? EpisodeCount = null,
+        int MaxPlayCount = 1,
+        int RewatchEpisodeCount = 0);
 
-    private sealed record EpisodeRollup(int PlayedCount, int TotalCount, DateTime? LastPlayed, bool HasPartial);
+    private sealed record EpisodeMeta(
+        Guid EpisodeId,
+        int Season,
+        int Episode,
+        string Title,
+        int? RuntimeMinutes,
+        DateTimeOffset? AddedUtc,
+        DateTimeOffset? PremiereUtc,
+        bool IsPlayed);
+
+    private sealed record EpisodeRollup(
+        int PlayedCount,
+        int TotalCount,
+        int MaxPlayCount,
+        int RewatchEpisodeCount,
+        DateTime? LastPlayed,
+        bool HasPartial,
+        IReadOnlyList<EpisodeMeta> RegularEpisodes);
 
     private sealed record DroppedEntry(string Label, string RawTitle, IReadOnlyList<string> Genres);
 
@@ -64,6 +87,8 @@ public partial class UserTasteProfileService
             {
                 Id = user.Id,
                 Name = user.Username,
+                IsHidden = user.HasPermission(PermissionKind.IsHidden),
+                IsDisabled = user.HasPermission(PermissionKind.IsDisabled),
                 Libraries = GetUserLibraries(user, config)
             });
         }
@@ -108,7 +133,9 @@ public partial class UserTasteProfileService
                 .ToList()
             : new List<RecommendationLibraryInfo>();
 
-        var allScanLibraries = selectedLibraries.Concat(dedupLibraries).ToList();
+        var allScanLibraries = selectedLibraries.Concat(dedupLibraries)
+            .Where(l => ProportionalLibraryWeighter.ClassifyLibrary(l.Name, l.CollectionType) != LibraryWeightMode.Excluded)
+            .ToList();
         var episodeRollups = BuildEpisodeRollups(user, allScanLibraries);
         foreach (var (seriesId, rollup) in episodeRollups)
         {
@@ -120,15 +147,24 @@ public partial class UserTasteProfileService
         var drops = new List<DroppedEntry>();
         var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var priorityOwned = new List<(double Priority, string Title)>();
+        var watchHistory = new List<WatchHistoryEntry>();
+        var continuingInputs = new List<(ContinuingSeriesInput Input, Series Series, EpisodeRollup Rollup, string LibraryName, bool IsAnime)>();
+        var libEngagement = allScanLibraries.ToDictionary(
+            l => l.Id,
+            l => (Lib: l, WatchedEp: 0, WatchedMovies: 0));
         var seenItemIds = new HashSet<Guid>();
         var nowUtc = DateTime.UtcNow;
+        var nowOffset = DateTimeOffset.UtcNow;
+        DateTimeOffset? lastPlaybackUtc = null;
+        var watchedItemsCount = 0;
 
         var excludedTags = BuildExcludedTagSet(config, requestExcludedTags);
         var miscPath = config.MiscStoragePath ?? "/data/z-misc";
 
         foreach (var lib in allScanLibraries)
         {
-            var isPrimaryLib = selectedIds.Contains(lib.Id);
+            var libMode = ProportionalLibraryWeighter.ClassifyLibrary(lib.Name, lib.CollectionType);
+            var isPrimaryLib = selectedIds.Contains(lib.Id) && libMode == LibraryWeightMode.Primary;
             var query = new InternalItemsQuery(user)
             {
                 ParentId = lib.Id,
@@ -152,32 +188,135 @@ public partial class UserTasteProfileService
                     continue;
                 }
 
-                owned.Add(cleanName);
-                var ratingBonus = (item.CommunityRating ?? 0) * 1.5;
-                var localBonus = lib.Name.Contains("Silo", StringComparison.OrdinalIgnoreCase) ? 0.0 : 5.0;
-                priorityOwned.Add((ratingBonus + localBonus, cleanName));
-
-                var userData = _userDataManager.GetUserData(user, item);
                 var isMovie = item.GetBaseItemKind() == BaseItemKind.Movie;
+                if (isMovie && (!string.IsNullOrWhiteSpace(item.Path) && item.Path.StartsWith("/config/data/data", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
                 var itemMediaType = isMovie ? "movie" : "tv";
                 var tmdbId = TryGetTmdbId(item);
                 var genres = (item.Genres ?? Array.Empty<string>()).ToList();
-                var isAnime = TasteProfileHelpers.IsLikelyAnime(genres, null, item.Path, null);
+                var tags = (item.Tags ?? Array.Empty<string>()).ToList();
+                var isAnime = IsLikelyAnimeItem(item, genres, tags);
                 var label = item.ProductionYear.HasValue ? $"{cleanName} ({item.ProductionYear.Value})" : cleanName;
+
+                if (!isMovie)
+                {
+                    episodeRollups.TryGetValue(item.Id, out var checkRollup);
+                    var playableRegulars = checkRollup?.TotalCount ?? 0;
+                    // Ignore 0-episode federated empty shells completely so they don't pollute taste or block Seerr hydration.
+                    if (playableRegulars <= 0)
+                    {
+                        continue;
+                    }
+                }
+
+                owned.Add(cleanName);
+                var ratingBonus = (item.CommunityRating ?? 0) * 1.5;
+                var localBonus = libMode == LibraryWeightMode.Primary ? 5.0 : 0.0;
+                priorityOwned.Add((ratingBonus + localBonus, cleanName));
+
+                var userData = _userDataManager.GetUserData(user, item);
 
                 if (isMovie)
                 {
+                    var movieLast = ToUtcOffset(userData?.LastPlayedDate);
+                    if (movieLast.HasValue && (!lastPlaybackUtc.HasValue || movieLast.Value > lastPlaybackUtc.Value))
+                    {
+                        lastPlaybackUtc = movieLast;
+                    }
+
+                    if (userData != null && (userData.Played || userData.PlayCount > 0))
+                    {
+                        watchedItemsCount += Math.Max(1, userData.PlayCount);
+                        if (libEngagement.TryGetValue(lib.Id, out var acc))
+                        {
+                            libEngagement[lib.Id] = (acc.Lib, acc.WatchedEp, acc.WatchedMovies + Math.Max(1, userData.PlayCount));
+                        }
+                    }
+
                     ClassifyMovie(userData, isPrimaryLib, nowUtc, label, tmdbId, itemMediaType, cleanName, isAnime, item.ProductionYear, genres, hits, drops);
+                    watchHistory.Add(new WatchHistoryEntry
+                    {
+                        Title = cleanName,
+                        MediaType = "movie",
+                        IsAnime = isAnime,
+                        IsFavorite = userData?.IsFavorite == true,
+                        IsCompleted = userData?.Played == true,
+                        PlayCount = userData?.PlayCount ?? 0,
+                        DaysSinceLastPlayed = movieLast.HasValue ? Math.Max(0.0, (nowOffset - movieLast.Value).TotalDays) : null,
+                        HasPartialPlayback = userData?.PlaybackPositionTicks > 0 && userData.Played != true,
+                        Year = item.ProductionYear,
+                        Genres = genres,
+                        Tags = tags,
+                        LibraryId = lib.Id.ToString("N"),
+                        LibraryName = lib.Name,
+                        LibraryCollectionType = lib.CollectionType
+                    });
                 }
                 else
                 {
                     episodeRollups.TryGetValue(item.Id, out var rollup);
+                    var seriesLast = ToUtcOffset(rollup?.LastPlayed ?? userData?.LastPlayedDate);
+                    if (seriesLast.HasValue && (!lastPlaybackUtc.HasValue || seriesLast.Value > lastPlaybackUtc.Value))
+                    {
+                        lastPlaybackUtc = seriesLast;
+                    }
+
+                    if (rollup != null)
+                    {
+                        watchedItemsCount += rollup.PlayedCount;
+                        if (libEngagement.TryGetValue(lib.Id, out var acc))
+                        {
+                            libEngagement[lib.Id] = (acc.Lib, acc.WatchedEp + rollup.PlayedCount, acc.WatchedMovies);
+                        }
+                    }
+
                     ClassifySeries(item.Id, userData, rollup, isPrimaryLib, nowUtc, label, tmdbId, itemMediaType, cleanName, isAnime, item.ProductionYear, genres, profile.StartedSeriesIds, hits, inProgress, drops);
+
+                    watchHistory.Add(new WatchHistoryEntry
+                    {
+                        Title = cleanName,
+                        MediaType = "series",
+                        IsAnime = isAnime,
+                        IsFavorite = userData?.IsFavorite == true,
+                        IsCompleted = userData?.Played == true || (rollup != null && rollup.TotalCount > 0 && rollup.PlayedCount >= rollup.TotalCount),
+                        PlayCount = userData?.PlayCount ?? 0,
+                        PlayedEpisodes = rollup?.PlayedCount ?? 0,
+                        TotalEpisodes = rollup?.TotalCount ?? 0,
+                        MaxPlayCount = rollup?.MaxPlayCount ?? 1,
+                        RewatchEpisodeCount = rollup?.RewatchEpisodeCount ?? 0,
+                        DaysSinceLastPlayed = seriesLast.HasValue ? Math.Max(0.0, (nowOffset - seriesLast.Value).TotalDays) : null,
+                        HasPartialPlayback = (rollup?.HasPartial == true) || (userData?.PlaybackPositionTicks > 0 && userData.Played != true),
+                        Year = item.ProductionYear,
+                        Genres = genres,
+                        Tags = tags,
+                        LibraryId = lib.Id.ToString("N"),
+                        LibraryName = lib.Name,
+                        LibraryCollectionType = lib.CollectionType
+                    });
+
+                    if (item is Series seriesEntity && rollup != null && rollup.RegularEpisodes.Count > 0)
+                    {
+                        continuingInputs.Add((
+                            BuildContinuingSeriesInput(cleanName, isAnime, userData?.IsFavorite == true, seriesLast, rollup, tags, nowOffset),
+                            seriesEntity,
+                            rollup,
+                            lib.Name,
+                            isAnime));
+                    }
                 }
             }
         }
 
+        profile.LastPlaybackUtc = lastPlaybackUtc;
+        profile.WatchedItemsCount = watchedItemsCount;
+        ApplyLibraryWeights(profile, libEngagement.Values);
         PopulateAggregates(profile, hits, inProgress, drops, owned, priorityOwned);
+        ApplyWatchDepthSummary(profile, watchHistory, libEngagement.Values);
+        profile.CatchUpNewEpisodes = EvaluateCatchUpEpisodes(continuingInputs, excludedTags, config);
+        profile.ProfileContentHash = ComputeProfileContentHash(profile);
 
         _logger.LogInformation(
             "Built taste profile for {User}: {Libs} libs, {Hits} hits ({RealSeeds} seeds), {InProg} in-progress, {Drops} drops, {Owned} owned, animeRatio={AnimeRatio:0.00}, seriesRatio={SeriesRatio:0.00}",
@@ -192,46 +331,6 @@ public partial class UserTasteProfileService
             profile.SeriesAffinityRatio);
 
         return profile;
-    }
-
-    private Dictionary<Guid, EpisodeRollup> BuildEpisodeRollups(
-        Jellyfin.Database.Implementations.Entities.User user,
-        IReadOnlyList<RecommendationLibraryInfo> libraries)
-    {
-        var acc = new Dictionary<Guid, (int Played, int Total, DateTime? LastPlayed, bool HasPartial)>();
-        var seenEpisodeIds = new HashSet<Guid>();
-
-        foreach (var lib in libraries)
-        {
-            var epQuery = new InternalItemsQuery(user)
-            {
-                ParentId = lib.Id,
-                IncludeItemTypes = new[] { BaseItemKind.Episode },
-                Recursive = true
-            };
-
-            foreach (var raw in _libraryManager.GetItemList(epQuery))
-            {
-                if (raw is not Episode ep || !seenEpisodeIds.Add(ep.Id) || ep.SeriesId == Guid.Empty)
-                {
-                    continue;
-                }
-
-                acc.TryGetValue(ep.SeriesId, out var cur);
-                var ud = _userDataManager.GetUserData(user, ep);
-                var playedInc = ud != null && (ud.Played || ud.PlayCount > 0) ? 1 : 0;
-                var partial = cur.HasPartial || (ud != null && ud.PlaybackPositionTicks > 0 && playedInc == 0);
-                var last = cur.LastPlayed;
-                if (ud?.LastPlayedDate != null && (last == null || ud.LastPlayedDate > last))
-                {
-                    last = ud.LastPlayedDate;
-                }
-
-                acc[ep.SeriesId] = (cur.Played + playedInc, cur.Total + 1, last, partial);
-            }
-        }
-
-        return acc.ToDictionary(kv => kv.Key, kv => new EpisodeRollup(kv.Value.Played, kv.Value.Total, kv.Value.LastPlayed, kv.Value.HasPartial));
     }
 
     /// <summary>
@@ -285,8 +384,13 @@ public partial class UserTasteProfileService
 
         foreach (var lib in selectedLibraries)
         {
-            var isLocal = !lib.Name.Contains("Silo", StringComparison.OrdinalIgnoreCase) &&
-                          !lib.Name.Contains("Emby", StringComparison.OrdinalIgnoreCase);
+            var libMode = ProportionalLibraryWeighter.ClassifyLibrary(lib.Name, lib.CollectionType);
+            if (libMode == LibraryWeightMode.Excluded)
+            {
+                continue;
+            }
+
+            var isLocal = libMode == LibraryWeightMode.Primary;
             var query = new InternalItemsQuery(user)
             {
                 ParentId = lib.Id,
@@ -324,11 +428,26 @@ public partial class UserTasteProfileService
                     }
                 }
 
+                var isSeries = item.GetBaseItemKind() == BaseItemKind.Series;
+                if (!isSeries && !string.IsNullOrWhiteSpace(item.Path) && item.Path.StartsWith("/config/data/data", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 var cleanName = TasteProfileHelpers.CleanDisplayTitle(item.Name);
                 var genres = (item.Genres ?? Array.Empty<string>()).ToList();
-                var isSeries = item.GetBaseItemKind() == BaseItemKind.Series;
+                var tags = (item.Tags ?? Array.Empty<string>()).ToList();
                 int? episodeCount = isSeries && seriesEpisodeCounts != null && seriesEpisodeCounts.TryGetValue(item.Id, out var ec) && ec > 0
                     ? ec
+                    : null;
+                // Keep 0-episode federated empty shells OUT of local recommendation candidates.
+                if (isSeries && (episodeCount is null or <= 0))
+                {
+                    continue;
+                }
+
+                int? runtimeMin = item.RunTimeTicks.HasValue && item.RunTimeTicks.Value > 0
+                    ? (int)Math.Max(1, Math.Round(TimeSpan.FromTicks(item.RunTimeTicks.Value).TotalMinutes))
                     : null;
 
                 candidates.Add(new LocalMediaCandidate
@@ -337,13 +456,16 @@ public partial class UserTasteProfileService
                     Title = cleanName,
                     Year = item.ProductionYear,
                     MediaType = isSeries ? "tv" : "movie",
+                    LibraryId = lib.Id.ToString("N"),
                     LibraryName = lib.Name,
                     Genres = genres,
+                    Tags = tags,
                     CommunityRating = item.CommunityRating,
                     Overview = item.Overview ?? string.Empty,
                     TmdbId = TryGetTmdbId(item),
                     EpisodeCount = episodeCount,
-                    IsAnime = TasteProfileHelpers.IsLikelyAnime(genres, null, item.Path, null),
+                    EpisodeRuntimeMin = runtimeMin,
+                    IsAnime = IsLikelyAnimeItem(item, genres, tags),
                     IsLocalLibrary = isLocal
                 });
             }

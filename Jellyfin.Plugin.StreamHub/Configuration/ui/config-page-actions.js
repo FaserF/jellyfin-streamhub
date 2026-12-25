@@ -427,14 +427,42 @@
         function buildNewsletterTestQuery(includeRecipient) {
             var params = [];
             if (includeRecipient) {
-                var rec = page.querySelector("#txtNewsletterTestRecipient").value.trim();
+                var rec = page.querySelector("#txtNewsletterTestRecipient").value.trim(), uidEl = page.querySelector("#txtNewsletterTestUserId");
                 if (rec) params.push("recipient=" + encodeURIComponent(rec));
+                if (uidEl && uidEl.value.trim()) params.push("userId=" + encodeURIComponent(uidEl.value.trim()));
             }
-            var sinceDate = page.querySelector("#txtNewsletterTestSinceDate").value.trim();
+            var sinceDate = page.querySelector("#txtNewsletterTestSinceDate").value.trim(), days = page.querySelector("#txtNewsletterTestDays").value.trim();
             if (sinceDate) params.push("sinceDate=" + encodeURIComponent(sinceDate));
-            var days = page.querySelector("#txtNewsletterTestDays").value.trim();
             if (days) params.push("days=" + encodeURIComponent(days));
             return params.length ? "?" + params.join("&") : "";
+        }
+        function escHtml(s) { return String(s || "").replace(/[&<>"']/g, function (c) { return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]; }); }
+        var btnLoadNlUsers = page.querySelector("#btnLoadNewsletterUsers");
+        if (btnLoadNlUsers) {
+            btnLoadNlUsers.addEventListener("click", function () {
+                var status = page.querySelector("#newsletterUsersStatus"), container = page.querySelector("#newsletterUsersTable");
+                status.innerText = "Loading users...";
+                ApiClient.ajax({ type: "GET", url: ApiClient.getUrl("StreamHub/Newsletter/Admin/UserPreferences"), dataType: "json" }).then(function (rows) {
+                    status.innerText = rows.length + " user(s) loaded.";
+                    var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr><th style="text-align:left;padding:6px;">User</th><th>Enabled</th><th>Include Watched/In-Progress</th><th>Scope</th><th>Save</th></tr></thead><tbody>';
+                    rows.forEach(function (r) {
+                        html += '<tr data-uid="' + escHtml(r.userId) + '" style="border-top:1px solid var(--faserf-border);"><td style="padding:6px;">' + escHtml(r.username) + '</td>'
+                            + '<td style="text-align:center;"><input type="checkbox" class="nl-u-en"' + (r.enabled !== false ? ' checked' : '') + ' /></td>'
+                            + '<td style="text-align:center;"><input type="checkbox" class="nl-u-watched"' + (r.includeWatchedOrInProgress ? ' checked' : '') + ' /></td>'
+                            + '<td style="text-align:center;"><select class="nl-u-scope"><option value="all"' + (r.contentScope === 'all' ? ' selected' : '') + '>All</option><option value="movies"' + (r.contentScope === 'movies' ? ' selected' : '') + '>Movies</option><option value="series"' + (r.contentScope === 'series' ? ' selected' : '') + '>Series</option></select></td>'
+                            + '<td style="text-align:center;"><button type="button" class="raised nl-u-save">Save</button></td></tr>';
+                    });
+                    container.innerHTML = html + '</tbody></table>';
+                    container.querySelectorAll(".nl-u-save").forEach(function (btn) {
+                        btn.addEventListener("click", function () {
+                            var tr = btn.closest("tr"), uid = tr.getAttribute("data-uid");
+                            var row = rows.find(function (x) { return x.userId === uid; }) || {};
+                            var payload = { enabled: tr.querySelector(".nl-u-en").checked, includeWatchedOrInProgress: tr.querySelector(".nl-u-watched").checked, includeAnime: row.includeAnime, contentScope: tr.querySelector(".nl-u-scope").value, frequency: row.frequency || "weekly", language: row.language || null, emailOverride: row.emailOverride || null };
+                            ApiClient.ajax({ type: "PUT", url: ApiClient.getUrl("StreamHub/Newsletter/Admin/UserPreferences/" + encodeURIComponent(uid)), data: JSON.stringify(payload), contentType: "application/json", dataType: "json" }).then(function () { status.innerText = "Saved " + (row.username || uid); }).catch(function (err) { status.innerText = "Save failed: " + ((err && err.message) || "error"); });
+                        });
+                    });
+                }).catch(function (err) { status.innerText = "Load failed: " + ((err && err.message) || "error"); });
+            });
         }
 
         page.querySelector("#btnPreviewNewsletter").addEventListener("click", function () {

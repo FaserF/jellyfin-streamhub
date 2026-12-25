@@ -186,11 +186,12 @@ public class StreamHubConfigController : ControllerBase
     }
 
     /// <summary>
-    /// Sends a one-time test newsletter email to the specified recipient without updating last-sent state.
+    /// Sends a one-time test newsletter email to the specified recipient or userId without updating last-sent state.
     /// </summary>
     [HttpPost("Newsletter/Test")]
     public async Task<ActionResult> SendTestNewsletter(
         [FromQuery] string? recipient = null,
+        [FromQuery] Guid? userId = null,
         [FromQuery] int? days = null,
         [FromQuery] string? sinceDate = null,
         CancellationToken cancellationToken = default)
@@ -203,7 +204,8 @@ public class StreamHubConfigController : ControllerBase
             observedDaysOverride: days,
             updateLastSent: false,
             cancellationToken: cancellationToken,
-            sinceUtcOverride: sinceUtc).ConfigureAwait(false);
+            sinceUtcOverride: sinceUtc,
+            userIdOverride: userId).ConfigureAwait(false);
         return Ok(new { Sent = sent, Movies = movies, Series = series, Message = msg });
     }
 
