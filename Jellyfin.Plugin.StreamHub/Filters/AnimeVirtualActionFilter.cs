@@ -7,12 +7,17 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.StreamHub.Configuration;
+using Jellyfin.Plugin.StreamHub.Providers;
 using Jellyfin.Plugin.StreamHub.Providers.CloudStream;
 using Jellyfin.Plugin.StreamHub.Providers.Consumet;
+using Jellyfin.Plugin.StreamHub.ScheduledTasks;
 using Jellyfin.Plugin.StreamHub.Services;
 using Jellyfin.Plugin.StreamHub.Virtual;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.MediaSegments;
+using MediaBrowser.Model;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.MediaInfo;
 using MediaBrowser.Model.MediaSegments;
@@ -21,6 +26,7 @@ using MediaBrowser.Model.Search;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.StreamHub.Filters;
@@ -32,6 +38,7 @@ namespace Jellyfin.Plugin.StreamHub.Filters;
 /// </summary>
 public sealed class AnimeVirtualActionFilter : IAsyncActionFilter
 {
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid ItemId, long RunTimeTicks), DateTime> SegmentCooldown = new();
     private readonly CloudStreamGatewayClient _gateway;
     private readonly AnimeVirtualStore _store;
     private readonly AniSkipService _aniSkip;
@@ -63,18 +70,25 @@ public sealed class AnimeVirtualActionFilter : IAsyncActionFilter
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         var config = Config;
-        if (!config.EnableVirtualCatalogMode)
-        {
-            await next().ConfigureAwait(false);
-            return;
-        }
-
         var path = context.HttpContext.Request.Path.Value ?? string.Empty;
         var method = context.HttpContext.Request.Method;
         var ct = context.HttpContext.RequestAborted;
+        var hasTargetId = TryExtractGuid(context, out var targetId);
+        var isMediaSegmentsGet = HttpMethods.IsGet(method) && hasTargetId && path.Contains("/MediaSegments/", StringComparison.OrdinalIgnoreCase);
+
+        if (!config.EnableVirtualCatalogMode)
+        {
+            var executedDirect = await next().ConfigureAwait(false);
+            if (isMediaSegmentsGet)
+            {
+                await TryBackfillRealEpisodeSegmentsAsync(context, executedDirect, targetId, config, ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
 
         // 1. Intercept virtual item lookups, hierarchy, artwork, playback, AniSkip segments, and scrobble
-        if (TryExtractGuid(context, out var targetId) && _store.TryGet(targetId, out var entry))
+        if (hasTargetId && _store.TryGet(targetId, out var entry))
         {
             if (path.Contains("/Images/", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(entry.ImageUrl))
             {
@@ -183,7 +197,12 @@ public sealed class AnimeVirtualActionFilter : IAsyncActionFilter
             searchTask = SearchWithTimeoutAsync(searchTerm!, config, ct);
         }
 
-        await next().ConfigureAwait(false);
+        var executed = await next().ConfigureAwait(false);
+
+        if (isMediaSegmentsGet)
+        {
+            await TryBackfillRealEpisodeSegmentsAsync(context, executed, targetId, config, ct).ConfigureAwait(false);
+        }
 
         if (searchTask == null || context.Result is not ObjectResult objResult)
         {
@@ -260,7 +279,7 @@ public sealed class AnimeVirtualActionFilter : IAsyncActionFilter
             }
 
             var skips = await _aniSkip.GetSkipTimesAsync(meta.MalId.Value, entry.EpisodeNumber!.Value, ct).ConfigureAwait(false);
-            return skips.Select(s => new MediaSegmentDto
+            var raw = skips.Select(s => new MediaSegmentDto
             {
                 Id = Guid.NewGuid(),
                 ItemId = entry.VirtualId,
@@ -269,12 +288,112 @@ public sealed class AnimeVirtualActionFilter : IAsyncActionFilter
                     : (s.SkipType.Equals("recap", StringComparison.OrdinalIgnoreCase) ? MediaSegmentType.Recap : MediaSegmentType.Intro),
                 StartTicks = TimeSpan.FromSeconds(s.StartTime).Ticks,
                 EndTicks = TimeSpan.FromSeconds(s.EndTime).Ticks
-            }).ToArray();
+            }).ToList();
+            var cfg = Config;
+            return AnimeSegmentNormalizationHelper.NormalizeSegments(
+                entry.VirtualId,
+                raw,
+                null,
+                cfg.ExtendAnimeOutroToEof,
+                cfg.AnimeOutroTailExtensionSeconds).ToArray();
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "AniSkip lookup failed for virtual episode {Title}", entry.SeriesTitle);
             return Array.Empty<MediaSegmentDto>();
+        }
+    }
+
+    private async Task TryBackfillRealEpisodeSegmentsAsync(
+        ActionExecutingContext context,
+        ActionExecutedContext executed,
+        Guid targetId,
+        PluginConfiguration config,
+        CancellationToken ct)
+    {
+        try
+        {
+            if (executed.Result is not OkObjectResult ok || ok.Value is not QueryResult<MediaSegmentDto> qr)
+            {
+                return;
+            }
+
+            if (_libraryManager.GetItemById(targetId) is not Episode episode)
+            {
+                return;
+            }
+
+            var services = context.HttpContext.RequestServices;
+            var segProvider = services.GetServices<IMediaSegmentProvider>().OfType<AnimeMediaSegmentProvider>().FirstOrDefault();
+            var segManager = services.GetService<IMediaSegmentManager>();
+            if (segProvider == null || segManager == null || !await segProvider.Supports(episode).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            var existing = qr.Items?.ToList() ?? new List<MediaSegmentDto>();
+            var needsSegs = AnimeSegmentNormalizationHelper.NeedsRefresh(
+                existing,
+                episode.RunTimeTicks,
+                config.ExtendAnimeOutroToEof,
+                config.AnimeOutroTailExtensionSeconds);
+            if (!needsSegs)
+            {
+                if (config.WriteMediaSegmentChapters && existing.Count > 0 && segProvider.HasDummyOrMissingChapters(episode.Id))
+                {
+                    segProvider.EnsureChaptersForExistingSegments(episode, existing);
+                }
+
+                return;
+            }
+
+            var cooldownKey = (episode.Id, episode.RunTimeTicks ?? 0L);
+            if (SegmentCooldown.TryGetValue(cooldownKey, out var retryAfter) && DateTime.UtcNow < retryAfter)
+            {
+                return;
+            }
+
+            SegmentCooldown[cooldownKey] = DateTime.UtcNow.AddMinutes(15);
+
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(4));
+            var fresh = await segProvider.GetMediaSegments(
+                new MediaSegmentGenerationRequest
+                {
+                    ItemId = episode.Id,
+                    ExistingSegments = Array.Empty<MediaSegmentDto>()
+                },
+                cts.Token).ConfigureAwait(false);
+
+            if (fresh.Count == 0)
+            {
+                return;
+            }
+
+            var providerId = AnimeMediaSegmentBackfillTask.ResolveProviderId(segManager, episode, segProvider.Name);
+            if (!string.IsNullOrWhiteSpace(providerId))
+            {
+                await segManager.DeleteSegmentsAsync(episode.Id, cts.Token).ConfigureAwait(false);
+                foreach (var seg in fresh)
+                {
+                    if (seg.Id == Guid.Empty)
+                    {
+                        seg.Id = Guid.NewGuid();
+                    }
+
+                    await segManager.CreateSegmentAsync(seg, providerId).ConfigureAwait(false);
+                }
+            }
+
+            ok.Value = new QueryResult<MediaSegmentDto>(fresh.ToArray());
+        }
+        catch (OperationCanceledException)
+        {
+            // Never block playback on slow external segment APIs
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "On-demand anime segment backfill failed for {ItemId}", targetId);
         }
     }
 

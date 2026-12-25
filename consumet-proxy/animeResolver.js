@@ -125,6 +125,26 @@ function fetchUrl(targetUrl, headers = {}, retriesLeft = 2, provider = 'hianime'
     });
 }
 
+function normalizeSkipRange(range) {
+    if (!range || typeof range !== 'object') return null;
+    const start = Number(range.start);
+    const end = Number(range.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+    if (start < 0 || end <= start || (end - start) < 3) return null;
+    return { start, end };
+}
+
+function extractSkipSegments(payload) {
+    if (!payload || typeof payload !== 'object') {
+        return { intro: null, outro: null };
+    }
+    const skip = payload.skip && typeof payload.skip === 'object' ? payload.skip : null;
+    return {
+        intro: normalizeSkipRange(payload.intro) || normalizeSkipRange(skip?.intro),
+        outro: normalizeSkipRange(payload.outro) || normalizeSkipRange(skip?.outro)
+    };
+}
+
 function deobfuscate(blob) {
     const key = Buffer.from('otaku-embed-v1');
     const raw = Buffer.from(blob, 'base64');
@@ -250,11 +270,12 @@ async function resolveEpisodeStream(episodeId, category = 'sub') {
                     fileUrl = decObj.file;
                 }
                 if (fileUrl) {
+                    const skips = extractSkipSegments(srcJson);
                     embedUrl = 'https://megaplay.buzz/';
                     streamData = {
                         src: fileUrl,
-                        intro: srcJson.intro && srcJson.intro.end > srcJson.intro.start ? srcJson.intro : null,
-                        outro: srcJson.outro && srcJson.outro.end > srcJson.outro.start ? srcJson.outro : null,
+                        intro: skips.intro,
+                        outro: skips.outro,
                         subtitles: (srcJson.tracks || [])
                             .filter(t => t.kind === 'captions' && t.file)
                             .map(t => ({ src: t.file, label: t.label || 'English' }))
@@ -289,14 +310,15 @@ async function resolveEpisodeStream(episodeId, category = 'sub') {
     }
 
     const durationSeconds = await computePlaylistDuration(upstreamM3u8, embedUrl);
+    const skips = extractSkipSegments(streamData);
     const entry = {
         upstreamM3u8,
         referer: embedUrl,
         segments: new BoundedMap(5000),
         segIds: new BoundedMap(5000),
         subtitles: (streamData.subtitles || []).map(s => ({ url: s.src, lang: s.label || s.lang })),
-        intro: streamData.intro || null,
-        outro: streamData.outro || null,
+        intro: skips.intro,
+        outro: skips.outro,
         hasDub,
         durationSeconds,
         fetchedAt: Date.now()
@@ -415,5 +437,7 @@ module.exports = {
     getAnimeInfo,
     resolveEpisodeStream,
     resolveKaiVolume,
-    fetchSegmentBuffer
+    fetchSegmentBuffer,
+    normalizeSkipRange,
+    extractSkipSegments
 };

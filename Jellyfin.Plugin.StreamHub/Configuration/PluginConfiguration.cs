@@ -346,9 +346,19 @@ public partial class PluginConfiguration : BasePluginConfiguration
     public bool PreferNativeDirectOverConsumet { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets a value indicating whether AniSkip/HiAnime intro and outro markers are also written as Jellyfin timeline chapters (default: false; skip markers only).
+    /// Gets or sets a value indicating whether AniSkip/HiAnime intro and outro markers are also written as Jellyfin timeline chapters (default: true).
     /// </summary>
-    public bool WriteMediaSegmentChapters { get; set; } = false;
+    public bool WriteMediaSegmentChapters { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether trailing anime outro segments are extended to EOF to cover EN/dub translation credits when no preview follows (default: true).
+    /// </summary>
+    public bool ExtendAnimeOutroToEof { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the maximum tail gap in seconds between the detected outro end and EOF that will be absorbed into the outro segment (default: 90, clamped 0..300).
+    /// </summary>
+    public int AnimeOutroTailExtensionSeconds { get; set; } = 90;
 
     /// <summary>
     /// Gets or sets the Consumet integration mode ("DedicatedLibrary" [Default] or "Integrated").

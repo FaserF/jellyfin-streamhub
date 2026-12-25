@@ -86,6 +86,9 @@
                     page.querySelector("#selectConsumetProvider").value = config.ConsumetProvider || "hianime";
                     page.querySelector("#selectConsumetPreferredAudio").value = config.ConsumetPreferredAudio || "sub";
                     page.querySelector("#chkConsumetDefaultSubtitles").checked = config.ConsumetEnableSubtitlesByDefault === true;
+                    if (page.querySelector("#chkWriteMediaSegmentChapters")) page.querySelector("#chkWriteMediaSegmentChapters").checked = config.WriteMediaSegmentChapters !== false;
+                    if (page.querySelector("#chkExtendAnimeOutroToEof")) page.querySelector("#chkExtendAnimeOutroToEof").checked = config.ExtendAnimeOutroToEof !== false;
+                    if (page.querySelector("#txtAnimeOutroTailExtensionSeconds")) page.querySelector("#txtAnimeOutroTailExtensionSeconds").value = config.AnimeOutroTailExtensionSeconds !== undefined ? config.AnimeOutroTailExtensionSeconds : 90;
                     page.querySelector("#chkConsumetDynamicDirectEnabled").checked = config.ConsumetDynamicDirectEnabled !== false;
                     page.querySelector("#txtConsumetDynamicDirectProviderMap").value = config.ConsumetDynamicDirectProviderMap || "hianime=zoko,zoro=zoko";
                     page.querySelector("#chkConsumetDynamicDirectFallbackToConsumet").checked = config.ConsumetDynamicDirectFallbackToConsumet !== false;

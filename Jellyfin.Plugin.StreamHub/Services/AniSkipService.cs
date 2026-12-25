@@ -21,7 +21,7 @@ public sealed record AniSkipSegment(string SkipType, double StartTime, double En
 /// </summary>
 public class AniSkipService
 {
-    private static readonly ConcurrentDictionary<(int MalId, int Ep), (DateTime ExpiresUtc, IReadOnlyList<AniSkipSegment> Segments)> Cache = new();
+    private static readonly ConcurrentDictionary<(int MalId, int Ep, int RoundedLength), (DateTime ExpiresUtc, IReadOnlyList<AniSkipSegment> Segments)> Cache = new();
     private static readonly SemaphoreSlim RateGate = new(1, 1);
     private static DateTime _nextAllowedUtc = DateTime.MinValue;
     private readonly HttpClient _httpClient;
@@ -38,18 +38,39 @@ public class AniSkipService
 
     /// <summary>
     /// Fetches OP/ED/recap skip times for a given MyAnimeList ID and episode number.
+    /// When <paramref name="episodeLengthSeconds"/> is &gt; 60, queries that length first and falls back to 0 if not found.
     /// </summary>
     public async Task<IReadOnlyList<AniSkipSegment>> GetSkipTimesAsync(
         int malId,
         int episodeNumber,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        double? episodeLengthSeconds = null)
     {
         if (malId <= 0 || episodeNumber <= 0)
         {
             return Array.Empty<AniSkipSegment>();
         }
 
-        var key = (malId, episodeNumber);
+        var roundedLen = episodeLengthSeconds is > 60 ? (int)Math.Round(episodeLengthSeconds.Value) : 0;
+        if (roundedLen > 0)
+        {
+            var matched = await QueryWithLengthAsync(malId, episodeNumber, roundedLen, cancellationToken).ConfigureAwait(false);
+            if (matched.Count > 0)
+            {
+                return matched;
+            }
+        }
+
+        return await QueryWithLengthAsync(malId, episodeNumber, 0, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<AniSkipSegment>> QueryWithLengthAsync(
+        int malId,
+        int episodeNumber,
+        int roundedLength,
+        CancellationToken cancellationToken)
+    {
+        var key = (malId, episodeNumber, roundedLength);
         if (Cache.TryGetValue(key, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
         {
             return cached.Segments;
@@ -57,7 +78,7 @@ public class AniSkipService
 
         try
         {
-            var url = $"https://api.aniskip.com/v2/skip-times/{malId}/{episodeNumber}?types=op&types=ed&types=mixed-op&types=mixed-ed&types=recap&episodeLength=0";
+            var url = $"https://api.aniskip.com/v2/skip-times/{malId}/{episodeNumber}?types=op&types=ed&types=mixed-op&types=mixed-ed&types=recap&episodeLength={roundedLength}";
             for (var attempt = 0; attempt < 3; attempt++)
             {
                 await RateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -108,11 +129,25 @@ public class AniSkipService
                     }
 
                     var list = new List<AniSkipSegment>(parsed.Results.Count);
+                    var seenTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var r in parsed.Results)
                     {
-                        if (r.Interval != null)
+                        if (r.Interval == null)
                         {
-                            list.Add(new AniSkipSegment(r.SkipType ?? "op", r.Interval.StartTime, r.Interval.EndTime));
+                            continue;
+                        }
+
+                        var start = Math.Max(0, r.Interval.StartTime);
+                        var end = r.Interval.EndTime;
+                        if (end <= start || (end - start) < 3.0)
+                        {
+                            continue;
+                        }
+
+                        var skipType = (r.SkipType ?? "op").Trim().ToLowerInvariant();
+                        if (seenTypes.Add(skipType))
+                        {
+                            list.Add(new AniSkipSegment(skipType, start, end));
                         }
                     }
 
@@ -129,7 +164,7 @@ public class AniSkipService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "AniSkip lookup failed for MAL {MalId} ep {Episode}", malId, episodeNumber);
+            _logger.LogDebug(ex, "AniSkip lookup failed for MAL {MalId} ep {Episode} (len={Length})", malId, episodeNumber, roundedLength);
             return Array.Empty<AniSkipSegment>();
         }
     }

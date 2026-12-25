@@ -8,11 +8,13 @@ namespace Jellyfin.Plugin.StreamHub.Tests;
 public class DirectNativeAndSegmentsTests
 {
     [Fact]
-    public void PluginConfiguration_ShouldDefaultToNativeDirectAndSkipMarkersOnlyAndDexterOnDemand()
+    public void PluginConfiguration_ShouldDefaultToNativeDirectAndSegmentChaptersAndEnCreditsAndDexterOnDemand()
     {
         var cfg = new PluginConfiguration();
         cfg.PreferNativeDirectOverConsumet.Should().BeTrue();
-        cfg.WriteMediaSegmentChapters.Should().BeFalse();
+        cfg.WriteMediaSegmentChapters.Should().BeTrue();
+        cfg.ExtendAnimeOutroToEof.Should().BeTrue();
+        cfg.AnimeOutroTailExtensionSeconds.Should().Be(90);
         cfg.Streaming.EnableDexterTrending.Should().BeFalse();
     }
 

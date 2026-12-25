@@ -212,6 +212,18 @@ public class AnimeSyncService : IAnimeSyncService
             }, cancellationToken).ConfigureAwait(false);
         }
 
+        if (totalEpisodes > 0)
+        {
+            _logger.LogInformation("Triggering targeted Jellyfin folder refresh for synced anime...");
+            var tvRoot = AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
+            var moviesRoot = AnimeStorageLinker.ResolveMoviesStorageRoot(storageRoot);
+            await QueueTargetedRefreshAsync(_libraryManager, _directoryService, _logger, new[] { tvRoot, moviesRoot }, cancellationToken).ConfigureAwait(false);
+            if (_seerrBridge != null)
+            {
+                await _seerrBridge.TriggerLibrarySyncAsync(config, includeFullAndAvailability: false, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         if (_mediaSegmentManager != null)
         {
             var animeEpisodes = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
@@ -221,6 +233,8 @@ public class AnimeSyncService : IAnimeSyncService
             }).OfType<Episode>().Where(e => AnimeKaiNfoReader.IsAnimeKaiPath(e.Path)).ToList();
 
             var animeSegProvider = _segmentProviders?.OfType<AnimeMediaSegmentProvider>().FirstOrDefault();
+            var extendOutro = config.ExtendAnimeOutroToEof;
+            var maxTailSeconds = config.AnimeOutroTailExtensionSeconds;
             using var gate = new SemaphoreSlim(4, 4);
             var segTasks = animeEpisodes.Select(async ep =>
             {
@@ -230,9 +244,15 @@ public class AnimeSyncService : IAnimeSyncService
                     if (animeSegProvider != null)
                     {
                         var libOpts = _libraryManager.GetLibraryOptions(ep);
-                        var existingSegs = await _mediaSegmentManager.GetSegmentsAsync(ep, null, libOpts, false).ConfigureAwait(false);
-                        if (existingSegs.Any())
+                        var existingSegs = (await _mediaSegmentManager.GetSegmentsAsync(ep, null, libOpts, false).ConfigureAwait(false)).ToList();
+                        var needsSegRefresh = AnimeSegmentNormalizationHelper.NeedsRefresh(existingSegs, ep.RunTimeTicks, extendOutro, maxTailSeconds);
+                        if (!needsSegRefresh)
                         {
+                            if (config.WriteMediaSegmentChapters && animeSegProvider.HasDummyOrMissingChapters(ep.Id))
+                            {
+                                animeSegProvider.EnsureChaptersForExistingSegments(ep, existingSegs);
+                            }
+
                             return;
                         }
 
@@ -283,18 +303,6 @@ public class AnimeSyncService : IAnimeSyncService
                 }
             });
             await Task.WhenAll(segTasks).ConfigureAwait(false);
-        }
-
-        if (totalEpisodes > 0)
-        {
-            _logger.LogInformation("Triggering targeted Jellyfin folder refresh for synced anime...");
-            var tvRoot = AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
-            var moviesRoot = AnimeStorageLinker.ResolveMoviesStorageRoot(storageRoot);
-            await QueueTargetedRefreshAsync(_libraryManager, _directoryService, _logger, new[] { tvRoot, moviesRoot }, cancellationToken).ConfigureAwait(false);
-            if (_seerrBridge != null)
-            {
-                await _seerrBridge.TriggerLibrarySyncAsync(config, includeFullAndAvailability: false, cancellationToken).ConfigureAwait(false);
-            }
         }
 
         return new OverallSyncResult(!anyFailure, totalEpisodes, results, config.LastSyncStatus);

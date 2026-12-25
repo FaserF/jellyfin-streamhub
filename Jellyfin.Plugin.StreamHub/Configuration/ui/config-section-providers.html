@@ -271,6 +271,23 @@
                             </div>
                             <div class="checkboxContainer">
                                 <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkWriteMediaSegmentChapters" name="WriteMediaSegmentChapters" />
+                                    <span>Write Timeline Chapters from Intro/Outro Segments (replaces dummy 5-min chapters)</span>
+                                </label>
+                            </div>
+                            <div class="checkboxContainer">
+                                <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkExtendAnimeOutroToEof" name="ExtendAnimeOutroToEof" />
+                                    <span>Extend Anime Outro to End of Episode (include EN/Dub Credits unless a Preview follows)</span>
+                                </label>
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtAnimeOutroTailExtensionSeconds">Max Outro EN-Credits Tail Extension (Seconds, 0–300)</label>
+                                <input is="emby-input" type="number" id="txtAnimeOutroTailExtensionSeconds" name="AnimeOutroTailExtensionSeconds" min="0" max="300" class="emby-input" />
+                                <div class="fieldDescription">If an anime outro ends within this many seconds of EOF with no preview/post-credits after it, extend the outro to EOF so EN credits are skipped too (default: 90).</div>
+                            </div>
+                            <div class="checkboxContainer">
+                                <label class="emby-checkbox-label">
                                     <input is="emby-checkbox" type="checkbox" id="chkConsumetDynamicDirectEnabled" name="ConsumetDynamicDirectEnabled" />
                                     <span>Prefer Native Direct API over Consumet at Playback (Dynamic Resolution)</span>
                                 </label>

@@ -60,16 +60,17 @@ internal static partial class ConsumetMetadataEnricher
         string? consumetApiUrl,
         ILogger logger,
         CancellationToken cancellationToken,
-        double timeoutSeconds = 12)
+        double timeoutSeconds = 12,
+        string? preferredAudio = null)
     {
-        string watchUrl;
+        string baseWatchUrl;
         var m3u8Match = System.Text.RegularExpressions.Regex.Match(
             strmUrl,
             @"^(https?://[^/]+)/anime/([^/]+)/stream/([^/]+)/master\.m3u8",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         if (m3u8Match.Success)
         {
-            watchUrl = $"{m3u8Match.Groups[1].Value}/anime/{m3u8Match.Groups[2].Value}/watch/{Uri.EscapeDataString(m3u8Match.Groups[3].Value)}";
+            baseWatchUrl = $"{m3u8Match.Groups[1].Value}/anime/{m3u8Match.Groups[2].Value}/watch/{Uri.EscapeDataString(m3u8Match.Groups[3].Value)}";
         }
         else
         {
@@ -83,8 +84,53 @@ internal static partial class ConsumetMetadataEnricher
             }
 
             var baseUrl = string.IsNullOrWhiteSpace(consumetApiUrl) ? "http://consumet-proxy:3000/" : (consumetApiUrl.EndsWith('/') ? consumetApiUrl : consumetApiUrl + "/");
-            watchUrl = $"{baseUrl}anime/{mkvMatch.Groups[1].Value}/watch/{Uri.EscapeDataString(mkvMatch.Groups[2].Value)}";
+            baseWatchUrl = $"{baseUrl}anime/{mkvMatch.Groups[1].Value}/watch/{Uri.EscapeDataString(mkvMatch.Groups[2].Value)}";
         }
+
+        var primaryCat = string.Equals(preferredAudio?.Trim(), "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
+        var alternateCat = primaryCat == "dub" ? "sub" : "dub";
+
+        var primary = await FetchSingleWatchCategoryAsync(httpClient, baseWatchUrl, primaryCat, logger, cancellationToken, timeoutSeconds).ConfigureAwait(false);
+        var needsFallback = primary == null ||
+                            primary.Intro == null ||
+                            primary.Outro == null ||
+                            primary.DurationSeconds is null or <= 0;
+        if (!needsFallback)
+        {
+            return primary;
+        }
+
+        var alternate = await FetchSingleWatchCategoryAsync(httpClient, baseWatchUrl, alternateCat, logger, cancellationToken, timeoutSeconds).ConfigureAwait(false);
+        if (primary == null)
+        {
+            return alternate;
+        }
+
+        if (alternate == null)
+        {
+            return primary;
+        }
+
+        return new ConsumetWatchResponse
+        {
+            Sources = primary.Sources is { Count: > 0 } ? primary.Sources : (alternate.Sources ?? new()),
+            Subtitles = primary.Subtitles is { Count: > 0 } ? primary.Subtitles : (alternate.Subtitles ?? new()),
+            DurationSeconds = primary.DurationSeconds is > 0 ? primary.DurationSeconds : alternate.DurationSeconds,
+            Intro = primary.Intro ?? alternate.Intro,
+            Outro = primary.Outro ?? alternate.Outro
+        };
+    }
+
+    private static async Task<ConsumetWatchResponse?> FetchSingleWatchCategoryAsync(
+        HttpClient httpClient,
+        string baseWatchUrl,
+        string category,
+        ILogger logger,
+        CancellationToken cancellationToken,
+        double timeoutSeconds)
+    {
+        var sep = baseWatchUrl.Contains('?', StringComparison.Ordinal) ? '&' : '?';
+        var watchUrl = $"{baseWatchUrl}{sep}category={Uri.EscapeDataString(category)}";
 
         if (WatchCache.TryGetValue(watchUrl, out var cached) && (DateTime.UtcNow - cached.FetchedUtc).TotalMinutes < 30)
         {

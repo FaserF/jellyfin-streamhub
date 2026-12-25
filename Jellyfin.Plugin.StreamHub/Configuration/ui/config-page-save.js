@@ -50,6 +50,12 @@
                         config.ConsumetProvider = page.querySelector("#selectConsumetProvider").value;
                         config.ConsumetPreferredAudio = page.querySelector("#selectConsumetPreferredAudio").value || "sub";
                         config.ConsumetEnableSubtitlesByDefault = page.querySelector("#chkConsumetDefaultSubtitles").checked;
+                        if (page.querySelector("#chkWriteMediaSegmentChapters")) config.WriteMediaSegmentChapters = page.querySelector("#chkWriteMediaSegmentChapters").checked;
+                        if (page.querySelector("#chkExtendAnimeOutroToEof")) config.ExtendAnimeOutroToEof = page.querySelector("#chkExtendAnimeOutroToEof").checked;
+                        if (page.querySelector("#txtAnimeOutroTailExtensionSeconds")) {
+                            var tailExtVal = parseInt(page.querySelector("#txtAnimeOutroTailExtensionSeconds").value, 10);
+                            config.AnimeOutroTailExtensionSeconds = isNaN(tailExtVal) ? 90 : Math.max(0, Math.min(300, tailExtVal));
+                        }
                         config.ConsumetDynamicDirectEnabled = page.querySelector("#chkConsumetDynamicDirectEnabled").checked;
                         config.ConsumetDynamicDirectProviderMap = page.querySelector("#txtConsumetDynamicDirectProviderMap").value.trim();
                         config.ConsumetDynamicDirectFallbackToConsumet = page.querySelector("#chkConsumetDynamicDirectFallbackToConsumet").checked;
