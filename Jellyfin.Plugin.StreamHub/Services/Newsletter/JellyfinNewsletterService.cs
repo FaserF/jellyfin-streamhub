@@ -120,6 +120,7 @@ public sealed partial class JellyfinNewsletterService
         }
 
         var (finalMovies, finalSeries) = await EnrichDisplayedPostersAsync(movies, series, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
+        await EnrichDigestPostersAsync(digest, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
         var html = NewsletterHtmlBuilder.BuildHtml(
             finalMovies,
             finalSeries,
@@ -179,6 +180,7 @@ public sealed partial class JellyfinNewsletterService
         }
 
         var (finalMovies, finalSeries) = await EnrichDisplayedPostersAsync(movies, series, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
+        await EnrichDigestPostersAsync(digest, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
         var selfServiceUrl = BuildSelfServiceUrl(jfUrl);
         var unsubUrl = BuildUnsubscribeUrl(jfUrl, userId, config);
         var html = NewsletterHtmlBuilder.BuildHtml(
@@ -406,6 +408,7 @@ public sealed partial class JellyfinNewsletterService
             }
 
             var (finalMovies, finalSeries) = await EnrichDisplayedPostersAsync(userMovies, userSeries, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
+            await EnrichDigestPostersAsync(digest, jfUrl, config, tmdbCache, cancellationToken).ConfigureAwait(false);
             var unsubUrl = jfUser != null ? BuildUnsubscribeUrl(jfUrl, jfUser.Id, config) : null;
             var recipientHtml = NewsletterHtmlBuilder.BuildHtml(
                 finalMovies,

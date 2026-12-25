@@ -409,6 +409,135 @@ public sealed partial class JellyfinNewsletterService
         return (outMovies, outSeries);
     }
 
+    private async Task EnrichDigestPostersAsync(
+        Models.WeeklyDigestResponse? digest,
+        string? jfUrl,
+        PluginConfiguration config,
+        Dictionary<string, string?> tmdbCache,
+        CancellationToken cancellationToken)
+    {
+        if (digest == null)
+        {
+            return;
+        }
+
+        var tmdbApiKey = config.Streaming?.TmdbApiKey;
+
+        foreach (var rec in digest.NewInJellyfinForYou.Take(8))
+        {
+            var needsPoster = string.IsNullOrWhiteSpace(rec.PosterUrl) ||
+                              !rec.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase);
+            if (!needsPoster && rec.ItemId is { } eid && eid != Guid.Empty)
+            {
+                continue;
+            }
+
+            var isMovie = string.Equals(rec.MediaType, "movie", StringComparison.OrdinalIgnoreCase);
+            BaseItem? item = null;
+            if (rec.ItemId is { } id && id != Guid.Empty)
+            {
+                item = _libraryManager.GetItemById(id);
+            }
+
+            if (item == null && !string.IsNullOrWhiteSpace(rec.Title))
+            {
+                item = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
+                {
+                    IncludeItemTypes = new[] { isMovie ? Jellyfin.Data.Enums.BaseItemKind.Movie : Jellyfin.Data.Enums.BaseItemKind.Series },
+                    Name = rec.Title,
+                    IsVirtualItem = false,
+                    Limit = 1
+                }).FirstOrDefault();
+                if (item != null)
+                {
+                    rec.ItemId = item.Id;
+                }
+            }
+
+            if (item != null && needsPoster)
+            {
+                rec.PosterUrl = await ResolvePosterUrlAsync(item, isMovie, jfUrl, tmdbApiKey, tmdbCache, cancellationToken).ConfigureAwait(false);
+            }
+            else if (needsPoster && rec.TmdbId is > 0 && !string.IsNullOrWhiteSpace(tmdbApiKey))
+            {
+                rec.PosterUrl = await FetchTmdbPosterByIdAsync(isMovie, rec.TmdbId.Value, tmdbApiKey, tmdbCache, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        foreach (var c in digest.NewEpisodesForYou.Take(6))
+        {
+            if (!string.IsNullOrWhiteSpace(c.PosterUrl) && c.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (c.SeriesId != Guid.Empty)
+            {
+                var item = _libraryManager.GetItemById(c.SeriesId);
+                if (item != null)
+                {
+                    c.PosterUrl = await ResolvePosterUrlAsync(item, isMovie: false, jfUrl, tmdbApiKey, tmdbCache, cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+
+        foreach (var rec in digest.WeekendGemsAndSeerr.Take(6))
+        {
+            if (!string.IsNullOrWhiteSpace(rec.PosterUrl) && rec.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (rec.TmdbId is > 0 && !string.IsNullOrWhiteSpace(tmdbApiKey))
+            {
+                var isMovie = string.Equals(rec.MediaType, "movie", StringComparison.OrdinalIgnoreCase);
+                rec.PosterUrl = await FetchTmdbPosterByIdAsync(isMovie, rec.TmdbId.Value, tmdbApiKey, tmdbCache, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task<string?> FetchTmdbPosterByIdAsync(
+        bool isMovie,
+        int tmdbId,
+        string tmdbApiKey,
+        Dictionary<string, string?> tmdbCache,
+        CancellationToken cancellationToken)
+    {
+        var key = $"id:{(isMovie ? "m" : "t")}:{tmdbId}";
+        if (tmdbCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        try
+        {
+            var kind = isMovie ? "movie" : "tv";
+            var url = $"https://api.themoviedb.org/3/{kind}/{tmdbId}?api_key={Uri.EscapeDataString(tmdbApiKey)}";
+            var client = _httpClientFactory.CreateClient();
+            using var res = await client.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode)
+            {
+                tmdbCache[key] = null;
+                return null;
+            }
+
+            using var doc = System.Text.Json.JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+            if (doc.RootElement.TryGetProperty("poster_path", out var pp) && pp.GetString() is { Length: > 0 } posterPath)
+            {
+                var full = $"https://image.tmdb.org/t/p/w342{posterPath}";
+                tmdbCache[key] = full;
+                return full;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "TMDB digest poster lookup failed for {Type}/{Id}", isMovie ? "movie" : "tv", tmdbId);
+        }
+
+        tmdbCache[key] = null;
+        return null;
+    }
+
     private static List<string> SplitCsv(string? csv) =>
         (csv ?? string.Empty).Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
 }

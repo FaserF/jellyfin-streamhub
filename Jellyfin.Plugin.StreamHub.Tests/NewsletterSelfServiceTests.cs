@@ -195,4 +195,80 @@ public class NewsletterSelfServiceTests
         Assert.Equal("S01E10–S02E02", JellyfinNewsletterService.FormatEpisodeRange(new (int?, int?)[] { (1, 10), (2, 1), (2, 2) }));
         Assert.Null(JellyfinNewsletterService.FormatEpisodeRange(Array.Empty<(int?, int?)>()));
     }
+
+    [Fact]
+    public void BuildHtml_DigestFirstMode_OmitsStaticOverflowAndUsesCuratedFirst()
+    {
+        var movies = new List<NewsletterEntry>
+        {
+            new("m1", "Static Movie", "Local", 2025, 7.5, new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc),
+                "Should only appear in fallback", null, "https://jf.example.com/web/#/details?id=m1")
+        };
+        var itemId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var digest = new Jellyfin.Plugin.StreamHub.Models.WeeklyDigestResponse
+        {
+            NewInJellyfinForYou =
+            [
+                new Jellyfin.Plugin.StreamHub.Models.RecommendationItem
+                {
+                    ItemId = itemId,
+                    Title = "Curated Dune",
+                    MediaType = "movie",
+                    Year = 2024,
+                    Rating = 8.6,
+                    PosterUrl = "https://image.tmdb.org/t/p/w500/dune.jpg",
+                    Reason = "Passt zu deinen Sci-Fi-Favoriten"
+                }
+            ],
+            NewEpisodesForYou =
+            [
+                new Jellyfin.Plugin.StreamHub.Models.CatchUpEpisodeItem
+                {
+                    SeriesTitle = "Severance",
+                    NextEpisodeLabel = "S02E05",
+                    NextEpisodeTitle = "Trojan's Horse",
+                    Year = 2022,
+                    Rating = 8.7,
+                    PosterUrl = "https://image.tmdb.org/t/p/w500/sev.jpg",
+                    MediaUrl = "https://jf.example.com/web/#/details?id=s1"
+                }
+            ]
+        };
+
+        var html = NewsletterHtmlBuilder.BuildHtml(
+            movies,
+            Array.Empty<NewsletterEntry>(),
+            new DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc),
+            "https://jf.example.com",
+            maxDisplayedItems: 5,
+            config: new PluginConfiguration { NewsletterLanguage = "de" },
+            weeklyDigest: digest);
+
+        var decoded = System.Net.WebUtility.HtmlDecode(html);
+        var curatedIdx = decoded.IndexOf("Neu in Jellyfin — Für dich kuratiert", StringComparison.Ordinal);
+        var catchUpIdx = decoded.IndexOf("Neue Folgen deiner Serien & Animes", StringComparison.Ordinal);
+        Assert.True(curatedIdx >= 0, "Curated section should be rendered");
+        Assert.True(catchUpIdx > curatedIdx, "Curated section should appear before new episodes");
+        Assert.DoesNotContain("Weitere Neuzugänge", decoded);
+        Assert.DoesNotContain("Static Movie", decoded);
+        Assert.Contains($"https://jf.example.com/web/#/details?id={itemId:N}", html);
+        Assert.Contains("https://image.tmdb.org/t/p/w500/dune.jpg", html);
+        Assert.Contains("white-space:nowrap", html);
+    }
+
+    [Fact]
+    public void SelfServiceHtml_UsesNativeJellyfinLoginOnly()
+    {
+        var path = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory,
+            "..", "..", "..", "..",
+            "Jellyfin.Plugin.StreamHub", "Web", "newsletterSelfService.html"));
+        Assert.True(File.Exists(path), $"Expected SelfService HTML at {path}");
+        var html = File.ReadAllText(path);
+
+        Assert.DoesNotContain("id=\"loginForm\"", html);
+        Assert.DoesNotContain("/Users/AuthenticateByName", html);
+        Assert.Contains("/web/index.html#!/login.html", html);
+    }
 }

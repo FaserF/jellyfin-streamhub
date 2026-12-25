@@ -183,14 +183,14 @@ internal static partial class NewsletterHtmlBuilder
                 : item.AddedUtc.ToLocalTime().ToString("MMM dd, yyyy", CultureInfo.InvariantCulture);
             var badgeBg = ResolveSourceBadgeColor(item.Source);
             var extUrl = !string.IsNullOrWhiteSpace(item.ExternalInfoUrl) ? WebUtility.HtmlEncode(item.ExternalInfoUrl) : null;
-            var yearBadgeInner = $"<span style=\"background:#334155;color:#e2e8f0;padding:2px 7px;border-radius:4px;font-size:11px;\">{WebUtility.HtmlEncode(yearLabel)}</span>";
+            var yearBadgeInner = $"<span style=\"display:inline-block;white-space:nowrap;margin:0 4px 4px 0;background:#334155;color:#e2e8f0;padding:2px 7px;border-radius:4px;font-size:11px;\">{WebUtility.HtmlEncode(yearLabel)}</span>";
             var yearHtml = extUrl != null
                 ? $"<a href=\"{extUrl}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"text-decoration:none;\">{yearBadgeInner}</a>"
                 : yearBadgeInner;
             var ratingHtml = string.Empty;
             if (item.Rating is > 0)
             {
-                var ratingBadgeInner = $"<span style=\"background:#334155;color:#fbbf24;padding:2px 6px;border-radius:4px;font-size:11px;margin-left:6px;\">★ {item.Rating.Value.ToString("0.0", ratingCulture)}</span>";
+                var ratingBadgeInner = $"<span style=\"display:inline-block;white-space:nowrap;margin:0 4px 4px 0;background:#334155;color:#fbbf24;padding:2px 6px;border-radius:4px;font-size:11px;\">★ {item.Rating.Value.ToString("0.0", ratingCulture)}</span>";
                 ratingHtml = extUrl != null
                     ? $"<a href=\"{extUrl}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"text-decoration:none;\">{ratingBadgeInner}</a>"
                     : ratingBadgeInner;
@@ -198,7 +198,7 @@ internal static partial class NewsletterHtmlBuilder
 
             var episodeBadgeText = FormatEpisodeBadge(item.NewEpisodeCount, item.EpisodeRange, isDe);
             var episodeHtml = !string.IsNullOrWhiteSpace(episodeBadgeText)
-                ? $"<span style=\"background:#0284c7;color:#ffffff;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:bold;margin-left:6px;\">{WebUtility.HtmlEncode(episodeBadgeText)}</span>"
+                ? $"<span style=\"display:inline-block;white-space:nowrap;margin:0 4px 4px 0;background:#0284c7;color:#ffffff;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:bold;\">{WebUtility.HtmlEncode(episodeBadgeText)}</span>"
                 : string.Empty;
 
             var aiMatchHtml = string.Empty;
@@ -206,12 +206,12 @@ internal static partial class NewsletterHtmlBuilder
             {
                 var pct = Math.Clamp(item.AiMatchPercent.Value, 0, 100);
                 var matchBg = pct >= 85 ? "#059669" : pct >= 65 ? "#0284c7" : pct >= 45 ? "#d97706" : "#475569";
-                aiMatchHtml = $"<span style=\"background:{matchBg};color:#ffffff;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:bold;margin-left:6px;\">🎯 {pct}% Match</span>";
+                aiMatchHtml = $"<span style=\"display:inline-block;white-space:nowrap;margin:0 4px 4px 0;background:{matchBg};color:#ffffff;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:bold;\">🎯 {pct}% Match</span>";
             }
 
             var overview = string.IsNullOrWhiteSpace(item.Overview)
                 ? (isDe ? "Keine Beschreibung verfügbar." : "No description available.")
-                : (item.Overview.Length > 200 ? item.Overview[..197] + "..." : item.Overview);
+                : (item.Overview.Length > 140 ? item.Overview[..137] + "..." : item.Overview);
             var link = !string.IsNullOrWhiteSpace(item.MediaUrl) ? WebUtility.HtmlEncode(item.MediaUrl) : "#";
             var posterCell = !string.IsNullOrWhiteSpace(item.PosterUrl)
                 ? $"<td width=\"76\" valign=\"top\" style=\"padding:12px 0 12px 12px;\"><a href=\"{link}\"><img src=\"{WebUtility.HtmlEncode(item.PosterUrl)}\" alt=\"{WebUtility.HtmlEncode(item.Title)}\" width=\"64\" height=\"96\" style=\"display:block;border-radius:6px;object-fit:cover;background:#1e293b;\" /></a></td>"
@@ -282,24 +282,10 @@ internal static partial class NewsletterHtmlBuilder
         StringBuilder sb,
         WeeklyDigestResponse digest,
         Configuration.PluginConfiguration? config,
+        string? jellyfinUrl,
         bool isDe)
     {
-        if (digest.NewEpisodesForYou.Count > 0)
-        {
-            var catchUpHeading = isDe
-                ? "Neue Folgen deiner Serien & Animes"
-                : "New Episodes for Your Series & Anime";
-            var catchUpCards = digest.NewEpisodesForYou.Take(8).Select(c => new NewsletterRecommendation(
-                string.IsNullOrWhiteSpace(c.NextEpisodeLabel) ? c.SeriesTitle : $"{c.SeriesTitle} · {c.NextEpisodeLabel}",
-                c.IsAnime ? "Anime" : "Series",
-                c.Year,
-                c.Rating,
-                c.PosterUrl,
-                c.MediaUrl,
-                null,
-                !string.IsNullOrWhiteSpace(c.NextEpisodeTitle) ? c.NextEpisodeTitle : c.Reason)).ToList();
-            AppendRecommendationsSection(sb, catchUpCards, isDe, catchUpHeading, "#0284c7");
-        }
+        var jfBase = !string.IsNullOrWhiteSpace(jellyfinUrl) ? jellyfinUrl.TrimEnd('/') : null;
 
         if (digest.NewInJellyfinForYou.Count > 0)
         {
@@ -312,10 +298,27 @@ internal static partial class NewsletterHtmlBuilder
                 i.Year,
                 i.Rating,
                 i.PosterUrl,
-                null,
+                jfBase != null && i.ItemId.HasValue ? $"{jfBase}/web/#/details?id={i.ItemId.Value:N}" : null,
                 null,
                 !string.IsNullOrWhiteSpace(i.Reason) ? i.Reason : (i.LibraryName ?? string.Empty))).ToList();
             AppendRecommendationsSection(sb, localCards, isDe, localHeading, "#059669");
+        }
+
+        if (digest.NewEpisodesForYou.Count > 0)
+        {
+            var catchUpHeading = isDe
+                ? "Neue Folgen deiner Serien & Animes"
+                : "New Episodes for Your Series & Anime";
+            var catchUpCards = digest.NewEpisodesForYou.Take(6).Select(c => new NewsletterRecommendation(
+                string.IsNullOrWhiteSpace(c.NextEpisodeLabel) ? c.SeriesTitle : $"{c.SeriesTitle} · {c.NextEpisodeLabel}",
+                c.IsAnime ? "Anime" : "Series",
+                c.Year,
+                c.Rating,
+                c.PosterUrl,
+                c.MediaUrl,
+                null,
+                !string.IsNullOrWhiteSpace(c.NextEpisodeTitle) ? c.NextEpisodeTitle : c.Reason)).ToList();
+            AppendRecommendationsSection(sb, catchUpCards, isDe, catchUpHeading, "#0284c7");
         }
 
         if (digest.WeekendGemsAndSeerr.Count > 0)
@@ -326,7 +329,7 @@ internal static partial class NewsletterHtmlBuilder
             var seerrBase = !string.IsNullOrWhiteSpace(config?.NewsletterSeerrUrl)
                 ? config!.NewsletterSeerrUrl.TrimEnd('/')
                 : config?.SeerrUrl?.TrimEnd('/');
-            var seerrCards = digest.WeekendGemsAndSeerr.Take(8).Select(i => new NewsletterRecommendation(
+            var seerrCards = digest.WeekendGemsAndSeerr.Take(6).Select(i => new NewsletterRecommendation(
                 i.Title,
                 string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "Movie" : "Series",
                 i.Year,
@@ -361,14 +364,14 @@ internal static partial class NewsletterHtmlBuilder
             var link = !string.IsNullOrWhiteSpace(rec.MediaUrl) ? WebUtility.HtmlEncode(rec.MediaUrl) : "#";
             var extUrl = !string.IsNullOrWhiteSpace(rec.ExternalInfoUrl) ? WebUtility.HtmlEncode(rec.ExternalInfoUrl) : null;
             var yearLabel = rec.Year is > 1900 ? rec.Year.Value.ToString(CultureInfo.InvariantCulture) : (isDe ? "k. A." : "N/A");
-            var yearBadgeInner = $"<span style=\"background:#334155;color:#e2e8f0;padding:2px 7px;border-radius:4px;font-size:11px;\">{WebUtility.HtmlEncode(yearLabel)}</span>";
+            var yearBadgeInner = $"<span style=\"display:inline-block;white-space:nowrap;margin:0 4px 4px 0;background:#334155;color:#e2e8f0;padding:2px 7px;border-radius:4px;font-size:11px;\">{WebUtility.HtmlEncode(yearLabel)}</span>";
             var yearHtml = extUrl != null
                 ? $"<a href=\"{extUrl}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"text-decoration:none;\">{yearBadgeInner}</a>"
                 : yearBadgeInner;
             var ratingHtml = string.Empty;
             if (rec.Rating is > 0)
             {
-                var ratingInner = $"<span style=\"background:#334155;color:#fbbf24;padding:2px 6px;border-radius:4px;font-size:11px;margin-left:6px;\">★ {rec.Rating.Value.ToString("0.0", ratingCulture)}</span>";
+                var ratingInner = $"<span style=\"display:inline-block;white-space:nowrap;margin:0 4px 4px 0;background:#334155;color:#fbbf24;padding:2px 6px;border-radius:4px;font-size:11px;\">★ {rec.Rating.Value.ToString("0.0", ratingCulture)}</span>";
                 ratingHtml = extUrl != null
                     ? $"<a href=\"{extUrl}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"text-decoration:none;\">{ratingInner}</a>"
                     : ratingInner;
@@ -379,7 +382,7 @@ internal static partial class NewsletterHtmlBuilder
                 : (string.Equals(rec.MediaType, "Series", StringComparison.OrdinalIgnoreCase)
                     ? (isDe ? "Serie" : "Series")
                     : (isDe ? "Film" : "Movie"));
-            var typeBadge = $"<span style=\"background:{badgeColor};color:#ffffff;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:bold;margin-right:6px;\">{typeLabel}</span>";
+            var typeBadge = $"<span style=\"display:inline-block;white-space:nowrap;margin:0 4px 4px 0;background:{badgeColor};color:#ffffff;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:bold;\">{typeLabel}</span>";
             var posterCell = !string.IsNullOrWhiteSpace(rec.PosterUrl)
                 ? $"<td width=\"76\" valign=\"top\" style=\"padding:12px 0 12px 12px;\"><a href=\"{link}\"><img src=\"{WebUtility.HtmlEncode(rec.PosterUrl)}\" alt=\"{WebUtility.HtmlEncode(rec.Title)}\" width=\"64\" height=\"96\" style=\"display:block;border-radius:6px;object-fit:cover;background:#1e293b;\" /></a></td>"
                 : string.Empty;

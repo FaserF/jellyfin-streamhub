@@ -254,7 +254,40 @@ internal static partial class NewsletterHtmlBuilder
         var movieCountLabel = isDe ? "neue Filme" : "new movies";
         var seriesCountLabel = isDe ? "neue Serien" : "new series";
 
-        sb.Append($"""
+        var hasPersonalDigest = weeklyDigest != null &&
+            (weeklyDigest.NewInJellyfinForYou.Count > 0 ||
+             weeklyDigest.NewEpisodesForYou.Count > 0 ||
+             weeklyDigest.WeekendGemsAndSeerr.Count > 0);
+
+        if (hasPersonalDigest)
+        {
+            var curatedCount = Math.Min(weeklyDigest!.NewInJellyfinForYou.Count, 8);
+            var catchUpCount = Math.Min(weeklyDigest.NewEpisodesForYou.Count, 6);
+            var leftLabel = isDe ? "für dich kuratiert" : "curated for you";
+            var rightLabel = isDe ? "Serien mit neuen Folgen" : "series with new episodes";
+            sb.Append($"""
+<tr><td style="padding:18px 24px 8px;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+    <tr>
+      <td width="50%" style="padding:6px;vertical-align:top;">
+        <div class="jf-item" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;text-align:center;">
+          <div style="font-size:20px;font-weight:bold;color:#059669;">{curatedCount} {leftLabel}</div>
+        </div>
+      </td>
+      <td width="50%" style="padding:6px;vertical-align:top;">
+        <div class="jf-item" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;text-align:center;">
+          <div style="font-size:20px;font-weight:bold;color:#0284c7;">{catchUpCount} {rightLabel}</div>
+        </div>
+      </td>
+    </tr>
+  </table>
+</td></tr>
+""");
+            AppendPersonalizedDigestSections(sb, weeklyDigest, config, jellyfinUrl, isDe);
+        }
+        else
+        {
+            sb.Append($"""
 <tr><td style="padding:18px 24px 8px;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
     <tr>
@@ -275,20 +308,17 @@ internal static partial class NewsletterHtmlBuilder
 </td></tr>
 """);
 
-        sb.Append(moviesSectionSb);
-        sb.Append(seriesSectionSb);
-        if (overflowMovies.Count > 0 || overflowSeries.Count > 0)
-        {
-            AppendMoreAdditionsSection(sb, overflowMovies, overflowSeries, isDe);
-        }
+            sb.Append(moviesSectionSb);
+            sb.Append(seriesSectionSb);
+            if (overflowMovies.Count > 0 || overflowSeries.Count > 0)
+            {
+                AppendMoreAdditionsSection(sb, overflowMovies.Take(10).ToList(), overflowSeries.Take(10).ToList(), isDe);
+            }
 
-        if (weeklyDigest != null)
-        {
-            AppendPersonalizedDigestSections(sb, weeklyDigest, config, isDe);
-        }
-        else if (recommendations is { Count: > 0 })
-        {
-            AppendRecommendationsSection(sb, recommendations, isDe);
+            if (recommendations is { Count: > 0 })
+            {
+                AppendRecommendationsSection(sb, recommendations, isDe);
+            }
         }
 
         AppendFooter(sb, jellyfinUrl, ctaText, resolvedFooter, config, selfServiceUrl, unsubscribeUrl, isDe);
