@@ -15,6 +15,15 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 
 internal static partial class MkvRemuxHelper
 {
+    private static readonly HttpClient SharedResolveHttpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+        AutomaticDecompression = System.Net.DecompressionMethods.All
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(25)
+    };
     private static async Task<(string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers, string? ProxyUrl)?> ResolveFfmpegInputsAsync(
         string consumetBaseUrl,
         string provider,
@@ -57,7 +66,7 @@ internal static partial class MkvRemuxHelper
             var baseUrl = consumetBaseUrl.TrimEnd('/');
             var watchUrl = $"{baseUrl}/anime/{Uri.EscapeDataString(provider)}/watch/{Uri.EscapeDataString(episodeId)}?category={cat}";
 
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+            var http = SharedResolveHttpClient;
             string? json = null;
             for (var attempt = 0; attempt < 2; attempt++)
             {

@@ -11,6 +11,15 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 /// </summary>
 internal static class ConsumetFallbackHelper
 {
+    private static readonly HttpClient SharedHttpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+        AutomaticDecompression = System.Net.DecompressionMethods.All
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(12)
+    };
     internal static async Task<string?> ResolveEpisodeIdAsync(
         string consumetBaseUrl,
         string provider,
@@ -34,7 +43,7 @@ internal static class ConsumetFallbackHelper
 
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+            var http = SharedHttpClient;
             foreach (var title in anime.Aliases.Prepend(anime.Title).Where(t => !string.IsNullOrWhiteSpace(t)).Distinct().Take(2))
             {
                 var searchUrl = $"{baseUrl}/anime/{Uri.EscapeDataString(prov)}/{Uri.EscapeDataString(title)}";

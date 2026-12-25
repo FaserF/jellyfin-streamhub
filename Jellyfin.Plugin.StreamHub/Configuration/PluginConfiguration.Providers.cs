@@ -254,7 +254,7 @@ public partial class PluginConfiguration
     public string VpnMode { get; set; } = "Off";
 
     /// <summary>
-    /// Gets or sets the HTTP/SOCKS5 proxy URL exposed by the VPN container (e.g. http://172.17.0.1:18888).
+    /// Gets or sets the HTTP/SOCKS5 proxy URL exposed by the VPN container (e.g. http://vpn-proxy:8888).
     /// </summary>
     public string VpnProxyUrl { get; set; } = string.Empty;
 

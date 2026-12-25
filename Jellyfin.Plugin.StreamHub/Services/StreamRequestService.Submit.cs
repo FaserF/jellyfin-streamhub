@@ -120,7 +120,7 @@ public partial class StreamRequestService
                 {
                     if (string.Equals(user, "Seerr-Rescue", StringComparison.OrdinalIgnoreCase))
                     {
-                        await _seerrBridge.TriggerSeerrAvailabilityScanAsync(config, CancellationToken.None, force: true).ConfigureAwait(false);
+                        await _seerrBridge.TriggerSeerrAvailabilityScanAsync(config, CancellationToken.None, force: false).ConfigureAwait(false);
                     }
                     else
                     {

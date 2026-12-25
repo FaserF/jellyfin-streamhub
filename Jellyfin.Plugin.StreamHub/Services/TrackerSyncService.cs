@@ -27,6 +27,9 @@ public class TrackerSyncService : IHostedService
     private readonly HttpClient _httpClient;
     private readonly ILogger<TrackerSyncService> _logger;
 
+    private readonly object _shutdownLock = new();
+    private CancellationTokenSource? _shutdownCts;
+
     public TrackerSyncService(
         ISessionManager sessionManager,
         HttpClient httpClient,
@@ -39,36 +42,84 @@ public class TrackerSyncService : IHostedService
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        lock (_shutdownLock)
+        {
+            _shutdownCts?.Dispose();
+            _shutdownCts = new CancellationTokenSource();
+        }
+
         _sessionManager.PlaybackStopped += OnPlaybackStopped;
         return Task.CompletedTask;
     }
 
-    public Task StopAsync(CancellationToken cancellationToken)
+    public async Task StopAsync(CancellationToken cancellationToken)
     {
         _sessionManager.PlaybackStopped -= OnPlaybackStopped;
-        return Task.CompletedTask;
+        CancellationTokenSource? cts;
+        lock (_shutdownLock)
+        {
+            cts = _shutdownCts;
+            _shutdownCts = null;
+        }
+
+        if (cts is not null)
+        {
+            try
+            {
+                await cts.CancelAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                cts.Dispose();
+            }
+        }
     }
 
     private async void OnPlaybackStopped(object? sender, PlaybackStopEventArgs e)
     {
-        var cfg = Plugin.Instance?.Configuration;
-        if (cfg == null || !cfg.EnableTrackerSync || !e.PlayedToCompletion)
-        {
-            return;
-        }
-
-        if (e.Item is not Episode ep || string.IsNullOrWhiteSpace(ep.SeriesName) || !ep.IndexNumber.HasValue)
-        {
-            return;
-        }
-
+        string? seriesName = null;
+        int? epNumber = null;
+        CancellationTokenSource? linkedCts = null;
         try
         {
-            await ScrobbleEpisodeAsync(cfg, ep.SeriesName, ep.IndexNumber.Value, CancellationToken.None).ConfigureAwait(false);
+            var cfg = Plugin.Instance?.Configuration;
+            if (cfg == null || !cfg.EnableTrackerSync || !e.PlayedToCompletion)
+            {
+                return;
+            }
+
+            if (e.Item is not Episode ep || string.IsNullOrWhiteSpace(ep.SeriesName) || !ep.IndexNumber.HasValue)
+            {
+                return;
+            }
+
+            seriesName = ep.SeriesName;
+            epNumber = ep.IndexNumber.Value;
+
+            lock (_shutdownLock)
+            {
+                if (_shutdownCts is null || _shutdownCts.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
+            }
+
+            linkedCts.CancelAfter(TimeSpan.FromSeconds(30));
+            await ScrobbleEpisodeAsync(cfg, seriesName, epNumber.Value, linkedCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (linkedCts?.IsCancellationRequested == true)
+        {
+            _logger.LogDebug("Tracker scrobble canceled for {Series} Ep {Ep}", seriesName, epNumber);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Tracker scrobble failed for {Series} Ep {Ep}", ep.SeriesName, ep.IndexNumber);
+            _logger.LogWarning(ex, "Tracker scrobble failed for {Series} Ep {Ep}", seriesName, epNumber);
+        }
+        finally
+        {
+            linkedCts?.Dispose();
         }
     }
 

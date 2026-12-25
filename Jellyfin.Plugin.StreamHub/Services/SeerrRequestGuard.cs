@@ -47,15 +47,13 @@ internal static class SeerrRequestGuard
 
         var tmdb = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var tvdb = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var baseUrl = config.SeerrUrl.TrimEnd('/');
 
         try
         {
-            var candidates = new List<string> { baseUrl };
-            if (baseUrl.Contains("//jellyseerr:", StringComparison.OrdinalIgnoreCase) &&
-                !candidates.Contains("http://127.0.0.1:5055", StringComparer.OrdinalIgnoreCase))
+            var candidates = SeerrBridgeService.ResolveSeerrCandidateBaseUrls(config.SeerrUrl);
+            if (candidates.Count == 0)
             {
-                candidates.Add("http://127.0.0.1:5055");
+                return (tmdb, tvdb);
             }
 
             string? workingBaseUrl = null;

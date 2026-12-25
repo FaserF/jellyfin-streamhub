@@ -349,8 +349,6 @@ public class DirectChatClient
         var candidateUrls = new List<string> { url };
         if (url.Contains("omniroute", StringComparison.OrdinalIgnoreCase))
         {
-            candidateUrls.Add(url.Replace("omniroute", "172.17.0.1", StringComparison.OrdinalIgnoreCase));
-            candidateUrls.Add(url.Replace("omniroute", "172.17.0.1", StringComparison.OrdinalIgnoreCase));
             candidateUrls.Add(url.Replace("omniroute", "127.0.0.1", StringComparison.OrdinalIgnoreCase));
         }
 

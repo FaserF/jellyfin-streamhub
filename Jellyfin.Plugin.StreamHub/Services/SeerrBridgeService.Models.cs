@@ -223,10 +223,20 @@ public partial class SeerrBridgeService
         }
     }
 
+    internal static readonly TimeSpan RecentlyAddedScanCooldown = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan AvailabilitySyncCooldown = TimeSpan.FromMinutes(15);
     private static readonly object AvailabilityScanLock = new();
-    private static DateTime _lastAvailabilityScanUtc = DateTime.MinValue;
     private static DateTimeOffset _lastLibraryRecentSyncUtc = DateTimeOffset.MinValue;
     private static DateTimeOffset _lastLibraryAvailabilitySyncUtc = DateTimeOffset.MinValue;
+
+    internal static void ResetSyncCooldownsForTests()
+    {
+        lock (AvailabilityScanLock)
+        {
+            _lastLibraryRecentSyncUtc = DateTimeOffset.MinValue;
+            _lastLibraryAvailabilitySyncUtc = DateTimeOffset.MinValue;
+        }
+    }
 
     /// <summary>
     /// Returns candidate Seerr base URLs (configured URL plus local fallback when targeting the jellyseerr Docker alias).
@@ -333,6 +343,47 @@ public partial class SeerrBridgeService
         }
     }
 
+    internal async Task<bool> TriggerRecentlyAddedScanAsync(PluginConfiguration config, CancellationToken cancellationToken = default, bool force = false)
+    {
+        if (string.IsNullOrWhiteSpace(config.SeerrUrl) || string.IsNullOrWhiteSpace(config.SeerrApiKey))
+        {
+            return true;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        lock (AvailabilityScanLock)
+        {
+            if (!force && (now - _lastLibraryRecentSyncUtc) < RecentlyAddedScanCooldown)
+            {
+                _logger.LogDebug("Skipped Seerr jellyfin-recently-added-scan (cooldown active).");
+                return true;
+            }
+
+            _lastLibraryRecentSyncUtc = now;
+        }
+
+        try
+        {
+            using var resp = await SendSeerrRequestAsync(
+                baseUrl => new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/jellyfin-recently-added-scan/run"),
+                config,
+                cancellationToken).ConfigureAwait(false);
+            if (resp is not null && resp.IsSuccessStatusCode)
+            {
+                _logger.LogInformation("Triggered Seerr jellyfin-recently-added-scan: HTTP {Status}", (int)resp.StatusCode);
+                return true;
+            }
+
+            _logger.LogWarning("Seerr returned HTTP {Status} for jellyfin-recently-added-scan", resp is null ? 0 : (int)resp.StatusCode);
+            return false;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not trigger Seerr job jellyfin-recently-added-scan");
+            return false;
+        }
+    }
+
     internal async Task TriggerSeerrAvailabilityScanAsync(PluginConfiguration config, CancellationToken cancellationToken = default, bool force = false)
     {
         if (string.IsNullOrWhiteSpace(config.SeerrUrl) || string.IsNullOrWhiteSpace(config.SeerrApiKey))
@@ -340,17 +391,33 @@ public partial class SeerrBridgeService
             return;
         }
 
+        bool runRecent;
+        bool runAvailability;
+        var now = DateTimeOffset.UtcNow;
         lock (AvailabilityScanLock)
         {
-            if (!force && (DateTime.UtcNow - _lastAvailabilityScanUtc) < TimeSpan.FromMinutes(2))
+            runRecent = force || (now - _lastLibraryRecentSyncUtc) >= RecentlyAddedScanCooldown;
+            runAvailability = force || (now - _lastLibraryAvailabilitySyncUtc) >= AvailabilitySyncCooldown;
+            if (runRecent)
             {
-                return;
+                _lastLibraryRecentSyncUtc = now;
             }
 
-            _lastAvailabilityScanUtc = DateTime.UtcNow;
+            if (runAvailability)
+            {
+                _lastLibraryAvailabilitySyncUtc = now;
+            }
         }
 
-        foreach (var job in new[] { "jellyfin-recently-added-scan", "availability-sync" })
+        if (!runRecent && !runAvailability)
+        {
+            return;
+        }
+
+        var jobs = new List<string>(2);
+        if (runRecent) jobs.Add("jellyfin-recently-added-scan");
+        if (runAvailability) jobs.Add("availability-sync");
+        foreach (var job in jobs)
         {
             try
             {
@@ -358,10 +425,7 @@ public partial class SeerrBridgeService
                     baseUrl => new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/{job}/run"),
                     config,
                     cancellationToken).ConfigureAwait(false);
-                if (resp is not null)
-                {
-                    _logger.LogInformation("Triggered Seerr {Job}: HTTP {Status}", job, (int)resp.StatusCode);
-                }
+                if (resp is not null) _logger.LogInformation("Triggered Seerr {Job}: HTTP {Status}", job, (int)resp.StatusCode);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -383,12 +447,21 @@ public partial class SeerrBridgeService
             return;
         }
 
+        bool runRecent;
+        bool runFullAndAvailability;
         var now = DateTimeOffset.UtcNow;
+        lock (AvailabilityScanLock)
+        {
+            runRecent = (now - _lastLibraryRecentSyncUtc) >= RecentlyAddedScanCooldown;
+            runFullAndAvailability = includeFullAndAvailability && (now - _lastLibraryAvailabilitySyncUtc) >= AvailabilitySyncCooldown;
+            if (runRecent) _lastLibraryRecentSyncUtc = now;
+            if (runFullAndAvailability) _lastLibraryAvailabilitySyncUtc = now;
+        }
+
         try
         {
-            if ((now - _lastLibraryRecentSyncUtc) >= TimeSpan.FromMinutes(3))
+            if (runRecent)
             {
-                _lastLibraryRecentSyncUtc = now;
                 using var recentResp = await SendSeerrRequestAsync(
                     baseUrl => new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/jellyfin-recently-added-scan/run"),
                     config,
@@ -399,9 +472,8 @@ public partial class SeerrBridgeService
                 }
             }
 
-            if (includeFullAndAvailability && (now - _lastLibraryAvailabilitySyncUtc) >= TimeSpan.FromMinutes(15))
+            if (runFullAndAvailability)
             {
-                _lastLibraryAvailabilitySyncUtc = now;
                 using var fullResp = await SendSeerrRequestAsync(
                     baseUrl => new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/jellyfin-full-scan/run"),
                     config,

@@ -208,12 +208,15 @@ public class AnimeDownloadEmulationService
             {
                 var root = !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai";
                 var specificEp = payload.Episode > 0 ? payload.Episode : (int?)null;
-                var (targetDir, _) = await DirectArrHelper.FulfillDirectAnimeAsync(
+                var (targetDir, epsWritten) = await DirectArrHelper.FulfillDirectAnimeAsync(
                     aniListId, payload.ShowTitle, payload.Season, specificEp, root, _aniListCatalog, _sourceRegistry, config, _logger, CancellationToken.None, payload.TmdbId, payload.TvdbId).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(targetDir))
                 {
                     TriggerTargetedScan(targetDir);
-                    NotifySeerrScan(config);
+                    if (epsWritten > 0)
+                    {
+                        NotifySeerrScan(config);
+                    }
                     job.StoragePath = targetDir;
                     job.Status = "Completed";
                 }
@@ -338,13 +341,15 @@ public class AnimeDownloadEmulationService
 
             var storageRoot = !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai";
             var consumetProvider = _providers?.FirstOrDefault(p => string.Equals(p.ProviderId, "consumet", StringComparison.OrdinalIgnoreCase));
+            int syncedEpisodes;
             if (consumetProvider != null && !string.IsNullOrWhiteSpace(payload.ShowSlug))
             {
                 var singleConfig = config.Clone();
                 singleConfig.EnableConsumet = true;
                 singleConfig.EnableConsumetTrending = false;
                 singleConfig.ConsumetSubscribedShows = payload.ShowSlug;
-                await consumetProvider.SyncEpisodesAsync(new SyncContext(singleConfig, storageRoot, config.EnableSymlink), null, CancellationToken.None).ConfigureAwait(false);
+                var syncRes = await consumetProvider.SyncEpisodesAsync(new SyncContext(singleConfig, storageRoot, config.EnableSymlink), null, CancellationToken.None).ConfigureAwait(false);
+                syncedEpisodes = syncRes.EpisodesSynced;
                 var scanRoot = payload.IsMovie
                     ? AnimeStorageLinker.ResolveMoviesStorageRoot(storageRoot)
                     : AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
@@ -352,7 +357,8 @@ public class AnimeDownloadEmulationService
             }
             else
             {
-                await _syncService.SyncAllAsync("consumet", CancellationToken.None).ConfigureAwait(false);
+                var allRes = await _syncService.SyncAllAsync("consumet", CancellationToken.None).ConfigureAwait(false);
+                syncedEpisodes = allRes.TotalEpisodesSynced;
             }
             var typedRoot = payload.IsMovie
                 ? AnimeStorageLinker.ResolveMoviesStorageRoot(storageRoot)
@@ -360,7 +366,10 @@ public class AnimeDownloadEmulationService
             job.StoragePath = ResolveShowDirectory(typedRoot, payload.ShowTitle, payload.ShowSlug);
             job.Status = "Completed";
             job.CompletedUtc = DateTime.UtcNow;
-            NotifySeerrScan(config);
+            if (syncedEpisodes > 0)
+            {
+                NotifySeerrScan(config);
+            }
         }
         catch (Exception ex)
         {

@@ -276,7 +276,7 @@ public partial class StreamRequestService
 
         if (fulfilled > 0 && !string.IsNullOrWhiteSpace(config.SeerrUrl) && !string.IsNullOrWhiteSpace(config.SeerrApiKey))
         {
-            await _seerrBridge.TriggerSeerrAvailabilityScanAsync(config, cancellationToken, force: true).ConfigureAwait(false);
+            await _seerrBridge.TriggerSeerrAvailabilityScanAsync(config, cancellationToken, force: false).ConfigureAwait(false);
         }
 
         if (!string.IsNullOrWhiteSpace(config.SeerrUrl) && !string.IsNullOrWhiteSpace(config.SeerrApiKey) && _httpClientFactory != null)

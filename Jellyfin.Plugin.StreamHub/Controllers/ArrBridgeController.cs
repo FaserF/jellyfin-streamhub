@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,6 +21,27 @@ namespace Jellyfin.Plugin.StreamHub.Controllers;
 [Route("AnimeKai")]
 public class ArrBridgeController : ControllerBase
 {
+    private static readonly HttpClient SharedLocalNzbHttpClient = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        ConnectTimeout = TimeSpan.FromSeconds(10)
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(15)
+    };
+
+    private static readonly HttpClient SharedExternalNzbHttpClient = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+        ConnectCallback = AnimeController.SafePublicConnectCallbackAsync
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(15)
+    };
+
     private readonly NewznabIndexerService _newznab;
     private readonly AnimeDownloadEmulationService _downloadService;
 
@@ -61,16 +83,44 @@ public class ArrBridgeController : ControllerBase
         return null;
     }
 
-    private bool IsAuthorized(string? apikey, PluginConfiguration cfg)
+    internal static bool IsApiKeyAuthorized(string? apikey, PluginConfiguration cfg)
     {
-        if (!cfg.EnableArrIndexer)
+        if (!cfg.EnableArrIndexer || string.IsNullOrWhiteSpace(cfg.ArrApiKey) || string.IsNullOrWhiteSpace(apikey))
         {
             return false;
         }
 
-        return !string.IsNullOrWhiteSpace(cfg.ArrApiKey) &&
-               string.Equals(apikey?.Trim(), cfg.ArrApiKey, StringComparison.Ordinal);
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(apikey.Trim()),
+            Encoding.UTF8.GetBytes(cfg.ArrApiKey.Trim()));
     }
+
+    internal static bool IsSameHostNewznabUri(Uri uri, HostString requestHost)
+    {
+        if ((uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !requestHost.HasValue)
+        {
+            return false;
+        }
+
+        if (!string.Equals(uri.Host, requestHost.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (requestHost.Port.HasValue ? uri.Port != requestHost.Port.Value : !uri.IsDefaultPort)
+        {
+            return false;
+        }
+
+        var path = uri.AbsolutePath.TrimEnd('/');
+        return string.Equals(path, "/StreamHub/Newznab", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(path, "/AnimeKai/Newznab", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsAuthorized(string? apikey, PluginConfiguration cfg) =>
+        IsApiKeyAuthorized(apikey, cfg);
 
     /// <summary>
     /// Newznab-compatible endpoint (?t=caps|tvsearch|movie|search|get).
@@ -176,13 +226,32 @@ public class ArrBridgeController : ControllerBase
             case "addurl":
             {
                 var url = name ?? (Request.HasFormContentType ? Request.Form["name"].ToString() : null);
-                if (string.IsNullOrWhiteSpace(url))
+                if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var nzbUri))
                 {
-                    return BadRequest(new { status = false, error = "Missing URL" });
+                    return BadRequest(new { status = false, error = "Invalid or missing URL" });
                 }
 
-                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-                var nzbXml = await http.GetStringAsync(url, cancellationToken).ConfigureAwait(false);
+                HttpClient client;
+                if (IsSameHostNewznabUri(nzbUri, Request.Host))
+                {
+                    client = SharedLocalNzbHttpClient;
+                }
+                else if (await AnimeController.IsSafePublicHttpsUriAsync(nzbUri, cancellationToken).ConfigureAwait(false))
+                {
+                    client = SharedExternalNzbHttpClient;
+                }
+                else
+                {
+                    return BadRequest(new { status = false, error = "Disallowed NZB URL" });
+                }
+
+                using var resp = await client.GetAsync(nzbUri, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    return StatusCode((int)resp.StatusCode, new { status = false, error = "Failed to fetch NZB URL" });
+                }
+
+                var nzbXml = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 var nzoId = _downloadService.EnqueueNzb(nzbXml, cat, cfg);
                 return Ok(new { status = true, nzo_ids = new[] { nzoId } });
             }

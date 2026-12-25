@@ -37,7 +37,7 @@ public partial class PluginConfiguration
     /// <summary>
     /// Gets or sets the sender address for newsletter emails.
     /// </summary>
-    public string NewsletterSenderEmail { get; set; } = "Jellyfin <hermes@fabiseitz.de>";
+    public string NewsletterSenderEmail { get; set; } = "Jellyfin <noreply@example.com>";
 
     /// <summary>
     /// Gets or sets comma-separated recipient email addresses.

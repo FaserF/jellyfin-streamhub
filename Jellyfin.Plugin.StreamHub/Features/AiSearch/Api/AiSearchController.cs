@@ -296,8 +296,6 @@ public partial class AiSearchController : ControllerBase
             var candidateUrls = new List<string> { effectiveUrl };
             if (effectiveUrl.Contains("omniroute", StringComparison.OrdinalIgnoreCase))
             {
-                candidateUrls.Add(effectiveUrl.Replace("omniroute", "172.17.0.1", StringComparison.OrdinalIgnoreCase));
-                candidateUrls.Add(effectiveUrl.Replace("omniroute", "172.17.0.1", StringComparison.OrdinalIgnoreCase));
                 candidateUrls.Add(effectiveUrl.Replace("omniroute", "127.0.0.1", StringComparison.OrdinalIgnoreCase));
             }
 

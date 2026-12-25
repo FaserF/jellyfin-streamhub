@@ -93,13 +93,10 @@ public class EmbeddingsClient
 
         if (target.BaseUrl.Contains("omniroute", StringComparison.OrdinalIgnoreCase))
         {
-            foreach (var host in new[] { "172.17.0.1", "127.0.0.1" })
+            var alt = target.BaseUrl.Replace("omniroute", "127.0.0.1", StringComparison.OrdinalIgnoreCase);
+            if (!candidateUrls.Contains(alt, StringComparer.OrdinalIgnoreCase))
             {
-                var alt = target.BaseUrl.Replace("omniroute", host, StringComparison.OrdinalIgnoreCase);
-                if (!candidateUrls.Contains(alt, StringComparer.OrdinalIgnoreCase))
-                {
-                    candidateUrls.Add(alt);
-                }
+                candidateUrls.Add(alt);
             }
         }
 

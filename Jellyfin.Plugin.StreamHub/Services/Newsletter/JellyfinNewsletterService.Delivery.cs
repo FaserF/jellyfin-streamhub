@@ -104,7 +104,7 @@ public sealed partial class JellyfinNewsletterService
     {
         using var message = new MailMessage
         {
-            From = new MailAddress(string.IsNullOrWhiteSpace(config.NewsletterSenderEmail) ? "hermes@fabiseitz.de" : config.NewsletterSenderEmail),
+            From = new MailAddress(string.IsNullOrWhiteSpace(config.NewsletterSenderEmail) ? "noreply@example.com" : config.NewsletterSenderEmail),
             Subject = subject,
             SubjectEncoding = Encoding.UTF8,
             Body = htmlBody,

@@ -93,7 +93,17 @@ public sealed partial class DirectStreamController
                 MkvDualAudioHelper.Touch(cachePath);
                 if (onAfterCached is not null)
                 {
-                    _ = Task.Run(onAfterCached);
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await onAfterCached().ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogWarning(ex, "Post-cache callback failed for {CacheKey}", cacheKey);
+                        }
+                    });
                 }
                 return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
             }
@@ -219,7 +229,14 @@ public sealed partial class DirectStreamController
                 {
                     if (t.Status == TaskStatus.RanToCompletion && !string.IsNullOrWhiteSpace(t.Result))
                     {
-                        await onAfterCached().ConfigureAwait(false);
+                        try
+                        {
+                            await onAfterCached().ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogWarning(ex, "Post-cache callback failed for {CacheKey}", cacheKey);
+                        }
                     }
                 }, TaskScheduler.Default).Unwrap();
             }

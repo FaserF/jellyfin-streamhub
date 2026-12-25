@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Api;
@@ -18,7 +21,161 @@ namespace Jellyfin.Plugin.StreamHub.Controllers;
 
 public partial class AnimeController
 {
+    private const int MaxSubtitleRedirects = 5;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Net.Http.HttpClient> ProxyClientCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HttpClient SubtitleProxyHttpClient = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+        ConnectCallback = SafePublicConnectCallbackAsync
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(20)
+    };
+
+    internal static async ValueTask<Stream> SafePublicConnectCallbackAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    {
+        var host = context.DnsEndPoint.Host.Trim('[', ']');
+        IPAddress[] addresses;
+        if (IPAddress.TryParse(host, out var literalIp))
+        {
+            addresses = new[] { literalIp };
+        }
+        else
+        {
+            addresses = await Dns.GetHostAddressesAsync(host, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (addresses.Length == 0 || addresses.Any(IsBlockedIpAddress))
+        {
+            throw new HttpRequestException($"Blocked non-public destination host '{host}'.");
+        }
+
+        Exception? lastError = null;
+        foreach (var address in addresses)
+        {
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(address, context.DnsEndPoint.Port, cancellationToken).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                lastError = ex;
+                socket.Dispose();
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+
+        throw lastError ?? new HttpRequestException($"Could not connect to '{host}'.");
+    }
+
+    internal static bool IsBlockedIpAddress(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        var bytes = address.GetAddressBytes();
+        if (address.AddressFamily == AddressFamily.InterNetwork && bytes.Length == 4)
+        {
+            var (b0, b1) = (bytes[0], bytes[1]);
+            return b0 == 0 || b0 == 10 || (b0 == 100 && b1 is >= 64 and <= 127)
+                || b0 == 127 || (b0 == 169 && b1 == 254) || (b0 == 172 && b1 is >= 16 and <= 31)
+                || (b0 == 192 && b1 == 0 && bytes[2] == 0) || (b0 == 192 && b1 == 168)
+                || (b0 == 198 && (b1 is 18 or 19)) || b0 >= 224;
+        }
+        if (address.AddressFamily == AddressFamily.InterNetworkV6 && bytes.Length == 16)
+        {
+            return IPAddress.IsLoopback(address) || address.Equals(IPAddress.IPv6Any)
+                || address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast
+                || address.IsIPv6Teredo || (bytes[0] & 0xFE) == 0xFC;
+        }
+
+        return true;
+    }
+
+    internal static async Task<bool> IsSafePublicHttpsUriAsync(
+        Uri? uri,
+        CancellationToken cancellationToken,
+        Func<string, CancellationToken, Task<IPAddress[]>>? dnsResolver = null)
+    {
+        if (uri is null || !uri.IsAbsoluteUri || uri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return false;
+        }
+
+        var host = uri.Host.Trim().TrimEnd('.').Trim('[', ']');
+        if (string.IsNullOrWhiteSpace(host) ||
+            string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (IPAddress.TryParse(host, out var literalIp))
+        {
+            return !IsBlockedIpAddress(literalIp);
+        }
+
+        try
+        {
+            var resolver = dnsResolver ?? ((h, ct) => Dns.GetHostAddressesAsync(h, ct));
+            var addresses = await resolver(host, cancellationToken).ConfigureAwait(false);
+            return addresses.Length > 0 && !addresses.Any(IsBlockedIpAddress);
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool TryResolveRezeroHlsUri(string? path, string? queryString, out Uri? resolvedUri)
+    {
+        resolvedUri = null;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        var decoded = path;
+        for (var i = 0; i < 4; i++)
+        {
+            var next = Uri.UnescapeDataString(decoded);
+            if (string.Equals(next, decoded, StringComparison.Ordinal)) break;
+            decoded = next;
+        }
+        if (decoded.Contains('\0') || decoded.Contains('\\') || decoded.StartsWith("//", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        var segments = decoded.Split('/');
+        if (segments.Any(s => string.Equals(s, "..", StringComparison.Ordinal)) || (segments.Length > 0 && segments[0].Contains(':')))
+        {
+            return false;
+        }
+        var baseUri = new Uri("https://media.rezeroperfect.run/", UriKind.Absolute);
+        if (!Uri.TryCreate(baseUri, path.TrimStart('/') + (queryString ?? string.Empty), out var candidate)
+            || candidate.Scheme != Uri.UriSchemeHttps
+            || !string.Equals(candidate.Host, "media.rezeroperfect.run", StringComparison.OrdinalIgnoreCase)
+            || !candidate.IsDefaultPort
+            || !string.IsNullOrEmpty(candidate.UserInfo))
+        {
+            return false;
+        }
+        resolvedUri = candidate;
+        return true;
+    }
 
     private static System.Net.Http.HttpClient GetPooledProxyHttpClient(string? proxyUrl)
     {
@@ -173,25 +330,65 @@ public partial class AnimeController
     /// Proxies Consumet VTT subtitle tracks through Jellyfin so clients never hit CORS or CDN blocks.
     /// </summary>
     [HttpGet("ConsumetSub")]
-    [AllowAnonymous]
+    [Authorize]
     public async Task<IActionResult> ProxyConsumetSubtitle([FromQuery] string url, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(url) ||
-            !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+            !Uri.TryCreate(url, UriKind.Absolute, out var currentUri) ||
+            !await IsSafePublicHttpsUriAsync(currentUri, cancellationToken).ConfigureAwait(false))
         {
             return BadRequest();
         }
 
-        using var resp = await SharedProxyHttpClient.GetAsync(uri, cancellationToken).ConfigureAwait(false);
-        if (!resp.IsSuccessStatusCode)
+        HttpResponseMessage? resp = null;
+        try
         {
-            return StatusCode((int)resp.StatusCode);
+            for (var hop = 0; hop <= MaxSubtitleRedirects; hop++)
+            {
+                resp = await SubtitleProxyHttpClient.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                var status = (int)resp.StatusCode;
+                if (status is >= 300 and < 400 && resp.Headers.Location is { } location)
+                {
+                    if (hop == MaxSubtitleRedirects ||
+                        !Uri.TryCreate(currentUri, location, out var nextUri) ||
+                        !await IsSafePublicHttpsUriAsync(nextUri, cancellationToken).ConfigureAwait(false))
+                    {
+                        resp.Dispose();
+                        return BadRequest();
+                    }
+
+                    resp.Dispose();
+                    resp = null;
+                    currentUri = nextUri;
+                    continue;
+                }
+
+                break;
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            resp?.Dispose();
+            _logger.LogWarning(ex, "ConsumetSub blocked or failed upstream fetch for {Host}", currentUri.Host);
+            return BadRequest();
         }
 
-        var bytes = await resp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-        Response.Headers["Access-Control-Allow-Origin"] = "*";
-        return File(bytes, "text/vtt; charset=utf-8");
+        if (resp is null)
+        {
+            return BadRequest();
+        }
+
+        using (resp)
+        {
+            if (!resp.IsSuccessStatusCode)
+            {
+                return StatusCode((int)resp.StatusCode);
+            }
+
+            var bytes = await resp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            Response.Headers["Access-Control-Allow-Origin"] = "*";
+            return File(bytes, "text/vtt; charset=utf-8");
+        }
     }
 
     /// <summary>
@@ -201,13 +398,12 @@ public partial class AnimeController
     [AllowAnonymous]
     public async Task<IActionResult> ProxyRezeroHls(string path, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(path) || path.Contains("..", StringComparison.Ordinal))
+        if (!TryResolveRezeroHlsUri(path, Request.QueryString.Value, out var upstreamUri) || upstreamUri is null)
         {
             return BadRequest();
         }
 
-        var upstreamUrl = $"https://media.rezeroperfect.run/{path.TrimStart('/')}{Request.QueryString}";
-        using var resp = await SharedProxyHttpClient.GetAsync(upstreamUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        using var resp = await SharedProxyHttpClient.GetAsync(upstreamUri, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
         {
             return StatusCode((int)resp.StatusCode);

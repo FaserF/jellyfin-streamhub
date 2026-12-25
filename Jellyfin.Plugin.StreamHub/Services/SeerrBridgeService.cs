@@ -253,7 +253,7 @@ public partial class SeerrBridgeService
 
         if (string.Equals(username, "Seerr-Rescue", StringComparison.OrdinalIgnoreCase))
         {
-            await TriggerSeerrAvailabilityScanAsync(config, cancellationToken, force: true).ConfigureAwait(false);
+            await TriggerSeerrAvailabilityScanAsync(config, cancellationToken, force: false).ConfigureAwait(false);
             return true;
         }
 
@@ -282,7 +282,7 @@ public partial class SeerrBridgeService
             _logger.LogInformation("Seerr request notification for {Title} ({User}): {Status}", title, username, resp.StatusCode);
             if (resp.IsSuccessStatusCode)
             {
-                await TriggerSeerrAvailabilityScanAsync(config, cancellationToken, force: true).ConfigureAwait(false);
+                await TriggerSeerrAvailabilityScanAsync(config, cancellationToken, force: false).ConfigureAwait(false);
             }
 
             return resp.IsSuccessStatusCode;

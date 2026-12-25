@@ -3,18 +3,21 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Providers.Mediathek.Configuration;
+using Jellyfin.Plugin.StreamHub.Services;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Mediathek.Services.Integration;
 
 /// <summary>
-/// Implements Seerr / Jellyseerr background notification.
+/// Implements Seerr / Jellyseerr background notification routed through <see cref="SeerrBridgeService"/> cooldowns.
 /// </summary>
 public class SeerrNotificationService : ISeerrNotificationService
 {
     private readonly ILogger<SeerrNotificationService> _logger;
     private readonly IConfigurationProvider _configurationProvider;
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly SeerrBridgeService? _seerrBridge;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SeerrNotificationService"/> class.
@@ -22,14 +25,17 @@ public class SeerrNotificationService : ISeerrNotificationService
     /// <param name="logger">The logger instance.</param>
     /// <param name="configurationProvider">The configuration provider.</param>
     /// <param name="httpClientFactory">The HTTP client factory.</param>
+    /// <param name="seerrBridge">Optional shared Seerr bridge service.</param>
     public SeerrNotificationService(
         ILogger<SeerrNotificationService> logger,
         IConfigurationProvider configurationProvider,
-        IHttpClientFactory httpClientFactory)
+        IHttpClientFactory httpClientFactory,
+        SeerrBridgeService? seerrBridge = null)
     {
         _logger = logger;
         _configurationProvider = configurationProvider;
         _httpClientFactory = httpClientFactory;
+        _seerrBridge = seerrBridge;
     }
 
     /// <inheritdoc />
@@ -52,22 +58,26 @@ public class SeerrNotificationService : ISeerrNotificationService
             return true;
         }
 
+        var bridgeConfig = new Jellyfin.Plugin.StreamHub.Configuration.PluginConfiguration
+        {
+            SeerrUrl = baseUrl.Trim(),
+            SeerrApiKey = apiKey.Trim()
+        };
+
         try
         {
-            var url = $"{baseUrl.TrimEnd('/')}/api/v1/settings/jobs/jellyfin-recently-added-scan/run";
-            using var client = _httpClientFactory.CreateClient();
-            using var req = new HttpRequestMessage(HttpMethod.Post, url);
-            req.Headers.TryAddWithoutValidation("X-Api-Key", apiKey.Trim());
-
-            using var resp = await client.SendAsync(req, cancellationToken).ConfigureAwait(false);
-            if (resp.IsSuccessStatusCode)
+            if (_seerrBridge is not null)
             {
-                _logger.LogInformation("Successfully triggered Seerr / Jellyseerr recently-added scan (HTTP {StatusCode})", (int)resp.StatusCode);
-                return true;
+                return await _seerrBridge.TriggerRecentlyAddedScanAsync(bridgeConfig, cancellationToken).ConfigureAwait(false);
             }
 
-            _logger.LogWarning("Seerr returned status {StatusCode} when triggering recently-added scan", (int)resp.StatusCode);
-            return false;
+            using var client = _httpClientFactory.CreateClient();
+            var fallbackBridge = new SeerrBridgeService(client, NullLogger<SeerrBridgeService>.Instance);
+            return await fallbackBridge.TriggerRecentlyAddedScanAsync(bridgeConfig, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
