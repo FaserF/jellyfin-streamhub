@@ -1,13 +1,16 @@
 const crypto = require('crypto');
-const http = require('http');
 const https = require('https');
 const { URL } = require('url');
-const { httpAgent, httpsAgent } = require('./security');
+const { BoundedMap, httpsAgent, assertSafeHttpsUrl } = require('./security');
 const vpnClient = require('./vpnClient');
 
-const episodeCache = new Map();
-const animeInfoCache = new Map();
-const trendingCache = new Map();
+const MAX_REDIRECTS = 5;
+const MAX_FETCH_BYTES = 16 * 1024 * 1024;
+const MAX_SEGMENT_BYTES = 64 * 1024 * 1024;
+
+const episodeCache = new BoundedMap(500, (v) => !v || Date.now() - v.fetchedAt >= 4 * 3600 * 1000);
+const animeInfoCache = new BoundedMap(500);
+const trendingCache = new BoundedMap(200, (v) => !v || Date.now() - v.ts >= 30 * 60 * 1000);
 
 // Naruto Kai Volume to Episode mapping (Vol 1-27: Naruto 1335, Vol 28-72: Shippuden 600)
 const NARUTO_KAI_STARTS = [1, 6, 11, 16, 21, 26, 31, 37, 42, 46, 51, 56, 61, 67, 72, 77, 82, 87, 92, 97, 102, 107, 112, 118, 123, 128, 133];
@@ -31,12 +34,39 @@ for (let v = 1; v <= 36; v++) {
     BLEACH_KAI_MAP[v] = { anime: 'bleach-1369', epNum: epNum };
 }
 
-function fetchUrl(targetUrl, headers = {}, retriesLeft = 2, provider = 'hianime') {
+function fetchUrl(targetUrl, headers = {}, retriesLeft = 2, provider = 'hianime', redirectsLeft = MAX_REDIRECTS) {
     return new Promise((resolve, reject) => {
-        const u = new URL(targetUrl);
-        const client = u.protocol === 'https:' ? https : http;
-        const agent = u.protocol === 'https:' ? (vpnClient.getHttpsAgent(provider) || httpsAgent) : httpAgent;
-        const req = client.get(targetUrl, {
+        let u;
+        try {
+            u = assertSafeHttpsUrl(targetUrl);
+        } catch (err) {
+            return reject(err);
+        }
+        let settled = false;
+        const resolveOnce = (val) => {
+            if (settled) return;
+            settled = true;
+            resolve(val);
+        };
+        const rejectOnce = (err) => {
+            if (settled) return;
+            settled = true;
+            reject(err);
+        };
+        const scheduleRetry = (err, delayMs = 600) => {
+            if (settled) return;
+            settled = true;
+            if (retriesLeft > 0) {
+                setTimeout(() => {
+                    fetchUrl(targetUrl, headers, retriesLeft - 1, provider, redirectsLeft).then(resolve, reject);
+                }, delayMs);
+                return;
+            }
+            reject(err);
+        };
+
+        const agent = vpnClient.getHttpsAgent(provider) || httpsAgent;
+        const req = https.get(u.toString(), {
             agent,
             timeout: 20000,
             headers: {
@@ -46,42 +76,52 @@ function fetchUrl(targetUrl, headers = {}, retriesLeft = 2, provider = 'hianime'
         }, (res) => {
             if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
                 res.resume();
-                const nextUrl = new URL(res.headers.location, targetUrl).toString();
-                return resolve(fetchUrl(nextUrl, headers, retriesLeft, provider));
+                if (redirectsLeft <= 0) return rejectOnce(new Error('Too many redirects'));
+                try {
+                    const nextUrl = new URL(res.headers.location, u.toString()).toString();
+                    const nextParsed = new URL(nextUrl);
+                    if (u.protocol === 'https:' && nextParsed.protocol === 'http:' && vpnClient.isUncertainProvider(provider)) {
+                        return rejectOnce(new Error(`Blocked insecure HTTP downgrade redirect for provider ${provider}`));
+                    }
+                    assertSafeHttpsUrl(nextUrl);
+                    settled = true;
+                    return fetchUrl(nextUrl, headers, retriesLeft, provider, redirectsLeft - 1).then(resolve, reject);
+                } catch (err) {
+                    return rejectOnce(err);
+                }
             }
             const data = [];
-            res.on('data', chunk => data.push(chunk));
+            let received = 0;
+            res.on('data', (chunk) => {
+                if (settled) return;
+                received += chunk.length;
+                if (received > MAX_FETCH_BYTES) {
+                    res.destroy();
+                    req.destroy();
+                    return rejectOnce(new Error(`Upstream response exceeded ${MAX_FETCH_BYTES} byte limit`));
+                }
+                data.push(chunk);
+            });
             res.on('end', () => {
+                if (settled) return;
                 if ((res.statusCode === 429 || res.statusCode >= 500) && retriesLeft > 0) {
                     const retrySec = res.statusCode === 429
                         ? Math.min(15, Math.max(2, parseInt(res.headers['retry-after'] || '5', 10) || 5))
                         : 1;
-                    return setTimeout(() => {
-                        fetchUrl(targetUrl, headers, retriesLeft - 1, provider).then(resolve, reject);
-                    }, retrySec * 1000);
+                    return scheduleRetry(new Error(`Upstream HTTP ${res.statusCode}`), retrySec * 1000);
                 }
                 const buf = Buffer.concat(data);
-                resolve({
+                resolveOnce({
                     status: res.statusCode,
                     headers: res.headers,
                     body: buf.toString('utf-8'),
                     buffer: buf
                 });
             });
-            res.on('error', (err) => {
-                if (retriesLeft > 0) {
-                    return setTimeout(() => fetchUrl(targetUrl, headers, retriesLeft - 1, provider).then(resolve, reject), 600);
-                }
-                reject(err);
-            });
+            res.on('error', (err) => scheduleRetry(err));
         });
         req.on('timeout', () => req.destroy(new Error('Request timeout')));
-        req.on('error', (err) => {
-            if (retriesLeft > 0) {
-                return setTimeout(() => fetchUrl(targetUrl, headers, retriesLeft - 1, provider).then(resolve, reject), 600);
-            }
-            reject(err);
-        });
+        req.on('error', (err) => scheduleRetry(err));
     });
 }
 
@@ -252,7 +292,8 @@ async function resolveEpisodeStream(episodeId, category = 'sub') {
     const entry = {
         upstreamM3u8,
         referer: embedUrl,
-        segments: new Map(),
+        segments: new BoundedMap(5000),
+        segIds: new BoundedMap(5000),
         subtitles: (streamData.subtitles || []).map(s => ({ url: s.src, lang: s.label || s.lang })),
         intro: streamData.intro || null,
         outro: streamData.outro || null,
@@ -273,18 +314,30 @@ async function resolveKaiVolume(map, volumeNumber) {
     return { episodeId: target.id, anime: mapping.anime, epNum: target.number };
 }
 
-function fetchSegmentBuffer(segUrl, referer, retriesLeft = 3, provider = 'hianime') {
+function fetchSegmentBuffer(segUrl, referer, retriesLeft = 3, provider = 'hianime', redirectsLeft = MAX_REDIRECTS) {
     return new Promise((resolve, reject) => {
-        const u = new URL(segUrl);
-        const client = u.protocol === 'https:' ? https : http;
-        const agent = u.protocol === 'https:' ? (vpnClient.getHttpsAgent(provider) || httpsAgent) : httpAgent;
+        let u;
+        try {
+            u = assertSafeHttpsUrl(segUrl);
+        } catch (err) {
+            return reject(err);
+        }
+        let settled = false;
+        const rejectOnce = (err) => {
+            if (settled) return;
+            settled = true;
+            reject(err);
+        };
         const retryOrFail = (err) => {
+            if (settled) return;
+            settled = true;
             if (retriesLeft > 0) {
                 const delay = 300 * (4 - retriesLeft);
-                return setTimeout(() => fetchSegmentBuffer(segUrl, referer, retriesLeft - 1, provider).then(resolve, reject), delay);
+                return setTimeout(() => fetchSegmentBuffer(segUrl, referer, retriesLeft - 1, provider, redirectsLeft).then(resolve, reject), delay);
             }
             reject(err);
         };
+        const agent = vpnClient.getHttpsAgent(provider) || httpsAgent;
         let origin = '';
         try { origin = referer ? new URL(referer).origin : ''; } catch (_) {}
         const reqHeaders = {
@@ -292,24 +345,57 @@ function fetchSegmentBuffer(segUrl, referer, retriesLeft = 3, provider = 'hianim
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
         };
         if (origin) reqHeaders['Origin'] = origin;
-        const upstreamReq = client.get(segUrl, {
+        const upstreamReq = https.get(u.toString(), {
             agent,
             timeout: 15000,
             headers: reqHeaders
         }, (upstreamRes) => {
             const code = upstreamRes.statusCode || 502;
+            if (code >= 300 && code < 400 && upstreamRes.headers.location) {
+                upstreamRes.resume();
+                if (redirectsLeft <= 0) return rejectOnce(new Error('Too many segment redirects'));
+                try {
+                    const nextUrl = new URL(upstreamRes.headers.location, u.toString()).toString();
+                    const nextParsed = new URL(nextUrl);
+                    if (u.protocol === 'https:' && nextParsed.protocol === 'http:' && vpnClient.isUncertainProvider(provider)) {
+                        return rejectOnce(new Error(`Blocked insecure HTTP downgrade redirect for provider ${provider}`));
+                    }
+                    assertSafeHttpsUrl(nextUrl);
+                    settled = true;
+                    return fetchSegmentBuffer(nextUrl, referer, retriesLeft, provider, redirectsLeft - 1).then(resolve, reject);
+                } catch (err) {
+                    return rejectOnce(err);
+                }
+            }
             if (code === 408 || code === 429 || code >= 500) {
                 upstreamRes.resume();
                 return retryOrFail(new Error(`Upstream HTTP ${code}`));
             }
+            const declaredLength = parseInt(upstreamRes.headers['content-length'] || '0', 10);
+            if (declaredLength > MAX_SEGMENT_BYTES) {
+                upstreamRes.destroy();
+                upstreamReq.destroy();
+                return rejectOnce(new Error(`Segment exceeds ${MAX_SEGMENT_BYTES} byte limit`));
+            }
             const chunks = [];
             let received = 0;
-            upstreamRes.on('data', (c) => { chunks.push(c); received += c.length; });
+            upstreamRes.on('data', (c) => {
+                if (settled) return;
+                received += c.length;
+                if (received > MAX_SEGMENT_BYTES) {
+                    upstreamRes.destroy();
+                    upstreamReq.destroy();
+                    return rejectOnce(new Error(`Segment exceeded ${MAX_SEGMENT_BYTES} byte limit`));
+                }
+                chunks.push(c);
+            });
             upstreamRes.on('end', () => {
-                const expected = parseInt(upstreamRes.headers['content-length'] || '0', 10);
+                if (settled) return;
+                const expected = declaredLength;
                 if (expected > 0 && received < expected) {
                     return retryOrFail(new Error(`Incomplete segment ${received}/${expected}`));
                 }
+                settled = true;
                 resolve({ status: code, body: Buffer.concat(chunks) });
             });
             upstreamRes.on('error', retryOrFail);
@@ -322,6 +408,8 @@ function fetchSegmentBuffer(segUrl, referer, retriesLeft = 3, provider = 'hianim
 module.exports = {
     NARUTO_KAI_MAP,
     BLEACH_KAI_MAP,
+    episodeCache,
+    animeInfoCache,
     trendingCache,
     fetchUrl,
     getAnimeInfo,

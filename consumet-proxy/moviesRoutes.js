@@ -1,13 +1,13 @@
 const express = require('express');
 const { MOVIES, META } = require('@consumet/extensions');
-const { httpsAgent, assertSafeHttpsUrl, fetchHttpsUrl, signStreamPath } = require('./security');
+const { BoundedMap, httpsAgent, assertSafeHttpsUrl, fetchHttpsUrl, signStreamPath, getSafeBaseUrl } = require('./security');
 const vpnClient = require('./vpnClient');
 const fmhyRegistry = require('./fmhyExtractors');
 
 const DEFAULT_MOVIE_PROVIDERS = ['flixhq', 'sflix', 'himovies', 'goku', 'dramacool'];
-const movieStreamCache = new Map();
-const movieInfoCache = new Map();
-const movieTrendingCache = new Map();
+const movieStreamCache = new BoundedMap(500, (v) => !v || Date.now() - v.fetchedAt >= 4 * 3600 * 1000);
+const movieInfoCache = new BoundedMap(500, (v) => !v || Date.now() - v.fetchedAt >= 30 * 60 * 1000);
+const movieTrendingCache = new BoundedMap(200, (v) => !v || Date.now() - v.fetchedAt >= 60 * 60 * 1000);
 
 function createProviderInstance(name) {
     let inst = null;
@@ -77,7 +77,7 @@ async function resolveMovieEpisodeStream(providerName, episodeId, mediaId) {
         referer,
         sources: safe.sources,
         subtitles: safe.subtitles,
-        segments: new Map(),
+        segments: new BoundedMap(5000),
         nextSegId: 1,
         fetchedAt: Date.now()
     };
@@ -85,7 +85,7 @@ async function resolveMovieEpisodeStream(providerName, episodeId, mediaId) {
     return entry;
 }
 
-function rewriteMoviePlaylist(body, baseUrl, provider, episodeId, mediaId, reqHost, entry) {
+function rewriteMoviePlaylist(body, baseUrl, provider, episodeId, mediaId, reqBaseUrl, entry) {
     const lines = body.split('\n');
     const encodedEp = encodeURIComponent(episodeId);
     const mediaQuery = mediaId ? `mediaId=${encodeURIComponent(mediaId)}` : '';
@@ -95,7 +95,7 @@ function rewriteMoviePlaylist(body, baseUrl, provider, episodeId, mediaId, reqHo
         const sig = signStreamPath(pathPart, exp);
         const authQ = sig ? `sig=${sig}&exp=${exp}` : '';
         const q = [mediaQuery, extraQuery, authQ].filter(Boolean).join('&');
-        return `http://${reqHost}${pathPart}${q ? `?${q}` : ''}`;
+        return `${reqBaseUrl}${pathPart}${q ? `?${q}` : ''}`;
     };
 
     const resolveAbs = (ref) => assertSafeHttpsUrl(new URL(ref, baseUrl).toString()).toString();
@@ -303,7 +303,7 @@ function createMoviesRouter(port) {
 
         try {
             const entry = await resolveMovieEpisodeStream(providerName, episodeId, mediaId);
-            const reqHost = req.get('host') || `127.0.0.1:${port}`;
+            const reqBaseUrl = getSafeBaseUrl(req, port);
             const exp = Math.floor(Date.now() / 1000) + 6 * 3600;
             const encodedEp = encodeURIComponent(episodeId);
             const masterPath = `/movies/${providerName}/stream/${encodedEp}/master.m3u8`;
@@ -319,14 +319,14 @@ function createMoviesRouter(port) {
                 const subQ = [mediaId ? `mediaId=${encodeURIComponent(mediaId)}` : '', subSig ? `sig=${subSig}&exp=${exp}` : ''].filter(Boolean).join('&');
                 return {
                     lang: s.lang || 'Unknown',
-                    url: `http://${reqHost}${subPath}${subQ ? `?${subQ}` : ''}`
+                    url: `${reqBaseUrl}${subPath}${subQ ? `?${subQ}` : ''}`
                 };
             });
 
             return res.json({
                 headers: { Referer: entry.referer },
                 sources: entry.isM3U8
-                    ? [{ url: `http://${reqHost}${masterPath}${qParts ? `?${qParts}` : ''}`, quality: 'auto', isM3U8: true }]
+                    ? [{ url: `${reqBaseUrl}${masterPath}${qParts ? `?${qParts}` : ''}`, quality: 'auto', isM3U8: true }]
                     : entry.sources,
                 directSources: entry.sources,
                 subtitles
@@ -342,8 +342,8 @@ function createMoviesRouter(port) {
         try {
             const entry = await resolveMovieEpisodeStream(provider, episodeId, mediaId);
             const resp = await fetchHttpsUrl(entry.masterUrl, { Referer: entry.referer }, 5, provider);
-            const reqHost = req.get('host') || `127.0.0.1:${port}`;
-            const rewritten = rewriteMoviePlaylist(resp.body, entry.masterUrl, provider, episodeId, mediaId, reqHost, entry);
+            const reqBaseUrl = getSafeBaseUrl(req, port);
+            const rewritten = rewriteMoviePlaylist(resp.body, entry.masterUrl, provider, episodeId, mediaId, reqBaseUrl, entry);
             res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
             res.setHeader('Access-Control-Allow-Origin', '*');
             return res.send(rewritten);
@@ -359,10 +359,11 @@ function createMoviesRouter(port) {
         if (!variantUrl) return res.status(400).send('Missing variant URL parameter');
 
         try {
+            const safeVariantUrl = assertSafeHttpsUrl(variantUrl).toString();
             const entry = await resolveMovieEpisodeStream(provider, episodeId, mediaId);
-            const resp = await fetchHttpsUrl(variantUrl, { Referer: entry.referer }, 5, provider);
-            const reqHost = req.get('host') || `127.0.0.1:${port}`;
-            const rewritten = rewriteMoviePlaylist(resp.body, variantUrl, provider, episodeId, mediaId, reqHost, entry);
+            const resp = await fetchHttpsUrl(safeVariantUrl, { Referer: entry.referer }, 5, provider);
+            const reqBaseUrl = getSafeBaseUrl(req, port);
+            const rewritten = rewriteMoviePlaylist(resp.body, safeVariantUrl, provider, episodeId, mediaId, reqBaseUrl, entry);
             res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
             res.setHeader('Access-Control-Allow-Origin', '*');
             return res.send(rewritten);
@@ -379,8 +380,9 @@ function createMoviesRouter(port) {
             const segUrl = entry.segments.get(parseInt(id, 10));
             if (!segUrl) return res.status(404).send('Segment not found');
             const safeUrl = assertSafeHttpsUrl(segUrl).toString();
+            const agent = vpnClient.getHttpsAgent(provider) || httpsAgent;
             const upstreamReq = require('https').get(safeUrl, {
-                agent: httpsAgent,
+                agent,
                 headers: { Referer: entry.referer, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
             }, (upstreamRes) => {
                 res.writeHead(upstreamRes.statusCode, {

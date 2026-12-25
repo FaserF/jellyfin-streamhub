@@ -1,5 +1,5 @@
 const express = require('express');
-const { authMiddleware } = require('./security');
+const { authMiddleware, assertSafeHttpsUrl, getSafeBaseUrl } = require('./security');
 const vpnClient = require('./vpnClient');
 const createMoviesRouter = require('./moviesRoutes');
 const { createCloudStreamRouter } = require('./providers/cloudstreamRegistry');
@@ -100,8 +100,8 @@ app.get('/anime/:provider/watch/:episodeId', async (req, res) => {
     const cat = req.query.category === 'dub' ? 'dub' : 'sub';
     try {
         const entry = await resolveEpisodeStream(episodeId, cat);
-        const reqHost = req.get('host') || `127.0.0.1:${PORT}`;
-        const streamUrl = `http://${reqHost}/anime/${provider}/stream/${episodeId}/master.m3u8?category=${cat}`;
+        const baseUrl = getSafeBaseUrl(req, PORT);
+        const streamUrl = `${baseUrl}/anime/${provider}/stream/${episodeId}/master.m3u8?category=${cat}`;
 
         res.json({
             sources: [
@@ -111,12 +111,12 @@ app.get('/anime/:provider/watch/:episodeId', async (req, res) => {
                     quality: 'default'
                 }
             ],
-            dubUrl: entry.hasDub ? `http://${reqHost}/anime/${provider}/stream/${episodeId}/master.m3u8?category=dub` : null,
+            dubUrl: entry.hasDub ? `${baseUrl}/anime/${provider}/stream/${episodeId}/master.m3u8?category=dub` : null,
             durationSeconds: entry.durationSeconds || null,
             intro: entry.intro || null,
             outro: entry.outro || null,
             subtitles: (entry.subtitles || []).map((s, idx) => ({
-                url: `http://${reqHost}/anime/${provider}/stream/${episodeId}/sub_${idx}.vtt?category=${cat}`,
+                url: `${baseUrl}/anime/${provider}/stream/${episodeId}/sub_${idx}.vtt?category=${cat}`,
                 lang: s.lang
             }))
         });
@@ -131,9 +131,9 @@ app.get('/anime/narutokai/stream/:volumeNumber/master.m3u8', async (req, res) =>
         const vol = parseInt(req.params.volumeNumber, 10);
         const { episodeId } = await resolveKaiVolume(NARUTO_KAI_MAP, vol);
         const entry = await resolveEpisodeStream(episodeId);
-        const resp = await fetchUrl(entry.upstreamM3u8, { 'Referer': entry.referer });
-        const reqHost = req.get('host') || `127.0.0.1:${PORT}`;
-        const rewritten = rewritePlaylist(resp.body, entry.upstreamM3u8, episodeId, 'hianime', reqHost, entry);
+        const resp = await fetchUrl(entry.upstreamM3u8, { 'Referer': entry.referer }, 2, 'hianime');
+        const baseUrl = getSafeBaseUrl(req, PORT);
+        const rewritten = rewritePlaylist(resp.body, entry.upstreamM3u8, episodeId, 'hianime', baseUrl, entry);
 
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
         res.setHeader('Access-Control-Allow-Origin', '*');
@@ -149,9 +149,9 @@ app.get('/anime/bleachkai/stream/:volumeNumber/master.m3u8', async (req, res) =>
         const vol = parseInt(req.params.volumeNumber, 10);
         const { episodeId } = await resolveKaiVolume(BLEACH_KAI_MAP, vol);
         const entry = await resolveEpisodeStream(episodeId);
-        const resp = await fetchUrl(entry.upstreamM3u8, { 'Referer': entry.referer });
-        const reqHost = req.get('host') || `127.0.0.1:${PORT}`;
-        const rewritten = rewritePlaylist(resp.body, entry.upstreamM3u8, episodeId, 'hianime', reqHost, entry);
+        const resp = await fetchUrl(entry.upstreamM3u8, { 'Referer': entry.referer }, 2, 'hianime');
+        const baseUrl = getSafeBaseUrl(req, PORT);
+        const rewritten = rewritePlaylist(resp.body, entry.upstreamM3u8, episodeId, 'hianime', baseUrl, entry);
 
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
         res.setHeader('Access-Control-Allow-Origin', '*');
@@ -205,9 +205,9 @@ app.get('/anime/:provider/stream/:episodeId/master.m3u8', async (req, res) => {
     const cat = req.query.category === 'dub' ? 'dub' : 'sub';
     try {
         const entry = await resolveEpisodeStream(episodeId, cat);
-        const resp = await fetchUrl(entry.upstreamM3u8, { 'Referer': entry.referer });
-        const reqHost = req.get('host') || `127.0.0.1:${PORT}`;
-        const rewritten = rewritePlaylist(resp.body, entry.upstreamM3u8, episodeId, provider, reqHost, entry, cat);
+        const resp = await fetchUrl(entry.upstreamM3u8, { 'Referer': entry.referer }, 2, provider);
+        const baseUrl = getSafeBaseUrl(req, PORT);
+        const rewritten = rewritePlaylist(resp.body, entry.upstreamM3u8, episodeId, provider, baseUrl, entry, cat);
 
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
         res.setHeader('Access-Control-Allow-Origin', '*');
@@ -221,14 +221,21 @@ app.get('/anime/:provider/stream/:episodeId/master.m3u8', async (req, res) => {
 app.get('/anime/:provider/stream/:episodeId/variant.m3u8', async (req, res) => {
     const { episodeId, provider } = req.params;
     const cat = req.query.category === 'dub' ? 'dub' : 'sub';
-    const variantUrl = req.query.u;
+    const variantUrl = String(req.query.u || '').trim();
     if (!variantUrl) return res.status(400).send('Missing variant URL parameter');
+
+    let safeVariantUrl;
+    try {
+        safeVariantUrl = assertSafeHttpsUrl(variantUrl).toString();
+    } catch (err) {
+        return res.status(400).send(`Invalid or blocked variant URL: ${err.message}`);
+    }
 
     try {
         const entry = await resolveEpisodeStream(episodeId, cat);
-        const resp = await fetchUrl(variantUrl, { 'Referer': entry.referer });
-        const reqHost = req.get('host') || `127.0.0.1:${PORT}`;
-        const rewritten = rewritePlaylist(resp.body, variantUrl, episodeId, provider, reqHost, entry, cat);
+        const resp = await fetchUrl(safeVariantUrl, { 'Referer': entry.referer }, 2, provider);
+        const baseUrl = getSafeBaseUrl(req, PORT);
+        const rewritten = rewritePlaylist(resp.body, safeVariantUrl, episodeId, provider, baseUrl, entry, cat);
 
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
         res.setHeader('Access-Control-Allow-Origin', '*');
@@ -240,14 +247,14 @@ app.get('/anime/:provider/stream/:episodeId/variant.m3u8', async (req, res) => {
 
 // Chunk segment streaming proxy (buffers complete segment with retries to prevent truncated TS streams)
 app.get('/anime/:provider/stream/:episodeId/seg_:id.ts', async (req, res) => {
-    const { episodeId } = req.params;
+    const { episodeId, provider } = req.params;
     const cat = req.query.category === 'dub' ? 'dub' : 'sub';
     try {
         const entry = await resolveEpisodeStream(episodeId, cat);
         const id = parseInt(req.params.id, 10);
         const segUrl = entry.segments ? entry.segments.get(id) : null;
         if (!segUrl) return res.status(404).send('Segment not found');
-        const { status, body } = await fetchSegmentBuffer(segUrl, entry.referer, 3);
+        const { status, body } = await fetchSegmentBuffer(segUrl, entry.referer, 3, provider);
         res.writeHead(status, {
             'Content-Type': 'video/mp2t',
             'Content-Length': body.length,
@@ -261,7 +268,7 @@ app.get('/anime/:provider/stream/:episodeId/seg_:id.ts', async (req, res) => {
 });
 
 app.get('/anime/:provider/stream/:episodeId/sub_:idx.vtt', async (req, res) => {
-    const { episodeId, idx } = req.params;
+    const { episodeId, idx, provider } = req.params;
     const cat = req.query.category === 'dub' ? 'dub' : 'sub';
     const subIdx = parseInt(idx, 10);
     try {
@@ -275,7 +282,7 @@ app.get('/anime/:provider/stream/:episodeId/sub_:idx.vtt', async (req, res) => {
             return res.status(404).send('Subtitle not found');
         }
 
-        const resp = await fetchUrl(sub.url, { 'Referer': entry.referer });
+        const resp = await fetchUrl(sub.url, { 'Referer': entry.referer }, 2, provider);
         res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Cache-Control', 'public, max-age=3600');
@@ -285,6 +292,7 @@ app.get('/anime/:provider/stream/:episodeId/sub_:idx.vtt', async (req, res) => {
     }
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Consumet-Proxy listening on port ${PORT}`);
+const HOST = process.env.HOST || '127.0.0.1';
+app.listen(PORT, HOST, () => {
+    console.log(`Consumet-Proxy listening on ${HOST}:${PORT}`);
 });
