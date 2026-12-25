@@ -21,6 +21,7 @@ public class AnimeSyncTask : IScheduledTask
     private readonly AiRecommendationService? _recommendationService;
     private readonly StreamRequestService? _requestService;
     private readonly DirectStrmMigrationService? _migrationService;
+    private readonly MediaBrowser.Controller.Library.ILibraryManager? _libraryManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AnimeSyncTask"/> class.
@@ -30,13 +31,15 @@ public class AnimeSyncTask : IScheduledTask
         ILogger<AnimeSyncTask> logger,
         AiRecommendationService? recommendationService = null,
         StreamRequestService? requestService = null,
-        DirectStrmMigrationService? migrationService = null)
+        DirectStrmMigrationService? migrationService = null,
+        MediaBrowser.Controller.Library.ILibraryManager? libraryManager = null)
     {
         _syncService = syncService;
         _logger = logger;
         _recommendationService = recommendationService;
         _requestService = requestService;
         _migrationService = migrationService;
+        _libraryManager = libraryManager;
     }
 
     /// <inheritdoc />
@@ -91,6 +94,10 @@ public class AnimeSyncTask : IScheduledTask
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localTvRoots, _logger);
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.RepairStubEpisodeNfos(localTvRoots, _logger);
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.RemoveOrphanEpisodeSidecars(localTvRoots, _logger);
+            if (_libraryManager != null)
+            {
+                await Jellyfin.Plugin.StreamHub.Providers.Consumet.EpisodeNumberRepairHelper.RepairMissingEpisodeNumbersInDbAsync(_libraryManager, _logger, cancellationToken).ConfigureAwait(false);
+            }
 
             if (_requestService != null)
             {
