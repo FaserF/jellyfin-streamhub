@@ -245,12 +245,20 @@ public partial class AnimeController : ControllerBase
         }
 
         Directory.CreateDirectory(RezeroCacheDir);
-        var safeKey = $"{arc}_{ep}".Replace('/', '_').Replace('\\', '_').Replace(' ', '_');
-        var cachePath = Path.Combine(RezeroCacheDir, $"{safeKey}.mkv");
+        var fullCacheDir = Path.GetFullPath(RezeroCacheDir);
+        var safeKey = SanitizeCacheToken($"{arc}_{ep}");
+        var cachePath = Path.GetFullPath(Path.Combine(fullCacheDir, $"{safeKey}.mkv"));
+        var dirPrefix = fullCacheDir.EndsWith(Path.DirectorySeparatorChar) ? fullCacheDir : fullCacheDir + Path.DirectorySeparatorChar;
+        if (!cachePath.StartsWith(dirPrefix, StringComparison.Ordinal))
+        {
+            return BadRequest();
+        }
+
         var partPath = $"{cachePath}.part";
 
         if (!System.IO.File.Exists(cachePath))
         {
+            PruneRezeroLocks(safeKey);
             var gate = RezeroRemuxLocks.GetOrAdd(safeKey, _ => new SemaphoreSlim(1, 1));
             await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -355,6 +363,7 @@ public partial class AnimeController : ControllerBase
             finally
             {
                 gate.Release();
+                PruneRezeroLocks(safeKey);
             }
         }
 

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Providers.CloudStream;
 using Jellyfin.Plugin.StreamHub.Services;
 using Jellyfin.Plugin.StreamHub.Virtual;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Querying;
 using Microsoft.AspNetCore.Authorization;
@@ -50,6 +51,7 @@ public class CloudStreamController : ControllerBase
     }
 
     [HttpPost("Download")]
+    [Authorize(Policy = Policies.RequiresElevation)]
     public async Task<IActionResult> Download([FromBody] OnDemandDownloadRequest request, CancellationToken ct = default)
     {
         var cfg = Plugin.Instance?.Configuration;
@@ -65,32 +67,71 @@ public class CloudStreamController : ControllerBase
 
         var watch = await _gateway.WatchEpisodeAsync(request.Provider, request.EpisodeId, request.MediaId, ct).ConfigureAwait(false);
         var source = watch?.Sources.FirstOrDefault();
-        if (source == null || !Uri.TryCreate(source.Url, UriKind.Absolute, out var srcUri) || srcUri.Scheme != Uri.UriSchemeHttps)
+        if (source == null || !Uri.TryCreate(source.Url, UriKind.Absolute, out var srcUri) ||
+            !await AnimeController.IsSafePublicHttpsUriAsync(srcUri, ct).ConfigureAwait(false))
         {
-            return NotFound(new { error = "No valid HTTPS stream source found." });
+            return NotFound(new { error = "No valid public HTTPS stream source found." });
         }
 
         var baseDir = !string.IsNullOrWhiteSpace(cfg.OnDemandDownloadPath)
             ? cfg.OnDemandDownloadPath
             : Path.Combine(Path.GetTempPath(), "animekai-downloads");
-        Directory.CreateDirectory(baseDir);
+        var fullBaseDir = Path.GetFullPath(baseDir);
+        Directory.CreateDirectory(fullBaseDir);
 
-        var safeName = string.Concat(request.Title.Where(c => !Path.GetInvalidFileNameChars().Contains(c))).Trim();
-        if (string.IsNullOrWhiteSpace(safeName)) safeName = "download";
-        var outputPath = Path.Combine(baseDir, $"{safeName}.mkv");
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = string.Concat(request.Title.Where(c => !invalid.Contains(c) && c is not ('"' or '\'' or '/' or '\\' or '\0') && !char.IsControl(c)))
+            .Replace("..", string.Empty, StringComparison.Ordinal)
+            .Trim()
+            .Trim('.');
+        var safeName = string.IsNullOrWhiteSpace(cleaned) ? "download" : cleaned;
+        var outputPath = Path.GetFullPath(Path.Combine(fullBaseDir, $"{safeName}.mkv"));
+        var basePrefix = fullBaseDir.EndsWith(Path.DirectorySeparatorChar) ? fullBaseDir : fullBaseDir + Path.DirectorySeparatorChar;
+        if (!outputPath.StartsWith(basePrefix, StringComparison.Ordinal))
+        {
+            return BadRequest(new { error = "Invalid download title." });
+        }
 
-        var args = $"-y -i \"{srcUri}\" -c copy -f matroska \"{outputPath}\"";
-        using var proc = Process.Start(new ProcessStartInfo("ffmpeg", args)
+        var psi = new ProcessStartInfo("ffmpeg")
         {
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true
-        });
+        };
+        psi.ArgumentList.Add("-y");
+        psi.ArgumentList.Add("-i");
+        psi.ArgumentList.Add(srcUri.AbsoluteUri);
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("copy");
+        psi.ArgumentList.Add("-f");
+        psi.ArgumentList.Add("matroska");
+        psi.ArgumentList.Add(outputPath);
+
+        using var proc = Process.Start(psi);
         if (proc == null) return StatusCode(500, new { error = "Failed to start ffmpeg" });
-        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+        var stderrTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
+        try
+        {
+            await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (!proc.HasExited)
+            {
+                try
+                {
+                    proc.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                    // Already exited
+                }
+            }
+        }
+
+        var err = await stderrTask.ConfigureAwait(false);
         if (proc.ExitCode != 0)
         {
-            var err = await proc.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
             _logger.LogWarning("ffmpeg download failed ({Code}): {Err}", proc.ExitCode, err);
             return StatusCode(502, new { error = "ffmpeg remux failed", exitCode = proc.ExitCode });
         }

@@ -103,33 +103,45 @@ public class EmbeddingsClient
         HttpResponseMessage? response = null;
         string? body = null;
         Exception? lastEx = null;
+        var isSuccess = false;
+        var statusCode = (int)System.Net.HttpStatusCode.BadGateway;
 
-        foreach (var url in candidateUrls)
+        try
         {
-            try
+            foreach (var url in candidateUrls)
             {
-                response?.Dispose();
-                response = await client
-                    .PostAsJsonAsync(url, new { model = target.Model, input = inputs }, cancellationToken)
-                    .ConfigureAwait(false);
-                body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                if (response.IsSuccessStatusCode)
+                try
                 {
-                    _stickyUrl = url;
-                    _stickyUrlExpiresUtc = DateTime.UtcNow.Add(StickyUrlDuration);
-                    _consecutiveUnreachable = 0;
-                    _circuitOpenUntilUtc = DateTime.MinValue;
-                    lastEx = null;
-                    break;
+                    response?.Dispose();
+                    response = null;
+                    response = await client
+                        .PostAsJsonAsync(url, new { model = target.Model, input = inputs }, cancellationToken)
+                        .ConfigureAwait(false);
+                    body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    isSuccess = response.IsSuccessStatusCode;
+                    statusCode = (int)response.StatusCode;
+                    if (isSuccess)
+                    {
+                        _stickyUrl = url;
+                        _stickyUrlExpiresUtc = DateTime.UtcNow.Add(StickyUrlDuration);
+                        _consecutiveUnreachable = 0;
+                        _circuitOpenUntilUtc = DateTime.MinValue;
+                        lastEx = null;
+                        break;
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    lastEx = ex;
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            {
-                lastEx = ex;
-            }
+        }
+        finally
+        {
+            response?.Dispose();
         }
 
-        if (response == null || !response.IsSuccessStatusCode)
+        if (!isSuccess)
         {
             if (lastEx != null)
             {
@@ -141,7 +153,7 @@ public class EmbeddingsClient
                 throw new EmbeddingsException($"Embeddings request failed: {lastEx.Message}", lastEx);
             }
 
-            throw new EmbeddingsException($"Embeddings request failed ({(int)(response?.StatusCode ?? System.Net.HttpStatusCode.BadGateway)}): {Truncate(body ?? string.Empty, 300)}");
+            throw new EmbeddingsException($"Embeddings request failed ({statusCode}): {Truncate(body ?? string.Empty, 300)}");
         }
 
         return Parse(body!, inputs.Count);

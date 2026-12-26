@@ -229,7 +229,7 @@ public class RecommendationsController : ControllerBase
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "EveningFeed failed for user {UserId}", userId);
-            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = "Recommendation service temporarily unavailable." });
         }
     }
 
@@ -347,7 +347,7 @@ public class RecommendationsController : ControllerBase
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "AI recommendation generation failed for user {UserId}", request.UserId);
-            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = "Recommendation service temporarily unavailable." });
         }
     }
 

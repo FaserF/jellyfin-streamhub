@@ -73,8 +73,9 @@ public sealed partial class DirectStreamController
 
     internal static string SignPayload(PluginConfiguration config, string provider, string episodeId, string mediaId, long exp)
     {
+        var secret = MovieTvController.EnsureSigningSecret(config);
         var payload = $"{provider}:{episodeId}:{mediaId}:{exp}";
-        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(config.StreamSigningSecret));
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
         return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
     }
 

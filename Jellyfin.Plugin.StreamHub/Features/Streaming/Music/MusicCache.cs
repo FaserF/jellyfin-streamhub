@@ -194,7 +194,7 @@ public sealed class MusicCache(SafeHttp http, ILogger<MusicCache> logger)
         if (Holding(trackId, container) is not { Complete: true } entry) return null;
         try
         {
-            entry.Used = DateTime.UtcNow;
+            lock (Gate) { entry.Used = DateTime.UtcNow; }
             return new FileStream(entry.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, useAsync: true);
         }
         catch (IOException) { return null; }
@@ -246,7 +246,7 @@ public sealed class MusicCache(SafeHttp http, ILogger<MusicCache> logger)
             response.Headers.AcceptRanges = "bytes";
             response.ContentLength = last - first + 1;
             if (range.Length > 0) response.Headers.ContentRange = $"bytes {first}-{last}/{size}";
-            entry.Used = DateTime.UtcNow;
+            lock (Gate) { entry.Used = DateTime.UtcNow; }
             if (HttpMethods.IsHead(context.Request.Method)) return true;
             var ct = context.RequestAborted;
             file.Position = first;
@@ -257,7 +257,7 @@ public sealed class MusicCache(SafeHttp http, ILogger<MusicCache> logger)
             {
                 while (remaining > 0)
                 {
-                    entry.Used = DateTime.UtcNow;
+                    lock (Gate) { entry.Used = DateTime.UtcNow; }
                     var available = entry.Complete ? size : Volatile.Read(ref entry.Written);
                     if (file.Position >= available)
                     {

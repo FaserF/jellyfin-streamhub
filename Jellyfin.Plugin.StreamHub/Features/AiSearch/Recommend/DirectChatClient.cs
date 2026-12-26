@@ -354,26 +354,38 @@ public class DirectChatClient
 
         HttpResponseMessage? response = null;
         string body = string.Empty;
+        var isSuccess = false;
+        var statusCode = (int)System.Net.HttpStatusCode.BadGateway;
 
-        foreach (var targetUrl in candidateUrls)
+        try
         {
-            try
+            foreach (var targetUrl in candidateUrls)
             {
-                response?.Dispose();
-                response = await client.PostAsJsonAsync(targetUrl, payload, cancellationToken).ConfigureAwait(false);
-                body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                if (response.IsSuccessStatusCode)
+                try
                 {
-                    break;
+                    response?.Dispose();
+                    response = null;
+                    response = await client.PostAsJsonAsync(targetUrl, payload, cancellationToken).ConfigureAwait(false);
+                    body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    isSuccess = response.IsSuccessStatusCode;
+                    statusCode = (int)response.StatusCode;
+                    if (isSuccess)
+                    {
+                        break;
+                    }
+                }
+                catch (Exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // try next candidate URL
                 }
             }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
-            {
-                // try next candidate URL
-            }
+        }
+        finally
+        {
+            response?.Dispose();
         }
 
-        return (response?.IsSuccessStatusCode ?? false, (int)(response?.StatusCode ?? System.Net.HttpStatusCode.BadGateway), body);
+        return (isSuccess, statusCode, body);
     }
 
     private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];

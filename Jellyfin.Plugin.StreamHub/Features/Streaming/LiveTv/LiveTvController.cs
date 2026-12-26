@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Features.Streaming.Configuration;
@@ -17,6 +18,7 @@ namespace Jellyfin.Plugin.StreamHub.Features.Streaming;
 public sealed class LiveTvController(LiveTvPlaylistService playlistService) : ControllerBase
 {
     [HttpGet("playlist.m3u")]
+    [AllowAnonymous]
     [Produces("audio/x-mpegurl")]
     public async Task<IActionResult> GetPlaylist(
         [FromQuery] string? sources = null,
@@ -24,6 +26,13 @@ public sealed class LiveTvController(LiveTvPlaylistService playlistService) : Co
         [FromQuery] string? group = null,
         CancellationToken ct = default)
     {
+        var remoteIp = HttpContext.Connection.RemoteIpAddress;
+        var isLoopback = remoteIp is not null && IPAddress.IsLoopback(remoteIp);
+        if (User?.Identity?.IsAuthenticated != true && !isLoopback)
+        {
+            return Unauthorized();
+        }
+
         var sourceList = string.IsNullOrWhiteSpace(sources)
             ? null
             : sources.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

@@ -257,14 +257,17 @@ public class AiMatchesController : ControllerBase
             return _userManager.GetUserById(id);
         }
 
-        if (Request.Query.TryGetValue("userId", out var qId) && Guid.TryParse(qId.ToString(), out var queryGuid) && queryGuid != Guid.Empty)
+        if (User.IsInRole("Administrator"))
         {
-            return _userManager.GetUserById(queryGuid);
-        }
+            if (Request.Query.TryGetValue("userId", out var qId) && Guid.TryParse(qId.ToString(), out var queryGuid) && queryGuid != Guid.Empty)
+            {
+                return _userManager.GetUserById(queryGuid);
+            }
 
-        if (Request.Headers.TryGetValue("X-Emby-UserId", out var hId) && Guid.TryParse(hId.ToString(), out var headerGuid) && headerGuid != Guid.Empty)
-        {
-            return _userManager.GetUserById(headerGuid);
+            if (Request.Headers.TryGetValue("X-Emby-UserId", out var hId) && Guid.TryParse(hId.ToString(), out var headerGuid) && headerGuid != Guid.Empty)
+            {
+                return _userManager.GetUserById(headerGuid);
+            }
         }
 
         return null;

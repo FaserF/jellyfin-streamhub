@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Services;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Jellyfin.Plugin.StreamHub.Features.Streaming;
 
@@ -33,9 +34,21 @@ public sealed partial class SafeHttp
             return client;
         }
 
-        if (vpnRouting is not null && string.Equals(config.VpnMode, "KomodoOnDemand", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(config.VpnMode, "KomodoOnDemand", StringComparison.OrdinalIgnoreCase))
         {
-            await vpnRouting.EnsureStartedAsync(config, ct).ConfigureAwait(false);
+            if (vpnRouting is not null)
+            {
+                await vpnRouting.EnsureStartedAsync(config, ct).ConfigureAwait(false);
+            }
+            else if (scopeFactory is not null)
+            {
+                using var scope = scopeFactory.CreateScope();
+                var scopedVpn = scope.ServiceProvider.GetService<VpnRoutingService>();
+                if (scopedVpn is not null)
+                {
+                    await scopedVpn.EnsureStartedAsync(config, ct).ConfigureAwait(false);
+                }
+            }
         }
 
         var rawProxy = config.VpnProxyUrl.Trim();
@@ -130,7 +143,13 @@ public sealed partial class SafeHttp
                 request.Headers.Range = System.Net.Http.Headers.RangeHeaderValue.Parse(range);
             }
 
-            var response = await (await SelectClientAsync(uri, providerId: null, ct).ConfigureAwait(false)).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            var selectedClient = await SelectClientAsync(uri, providerId: null, ct).ConfigureAwait(false);
+            if (!ReferenceEquals(selectedClient, client))
+            {
+                await EnsurePublicHostAsync(uri, ct).ConfigureAwait(false);
+            }
+
+            var response = await selectedClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
             {
                 var next = new Uri(uri, location);
@@ -148,6 +167,27 @@ public sealed partial class SafeHttp
         }
 
         throw new ProviderException("Too many source redirects.");
+    }
+
+    private static async Task EnsurePublicHostAsync(Uri uri, CancellationToken ct)
+    {
+        var host = Host(uri).Trim().TrimEnd('.').Trim('[', ']');
+        IPAddress[] addresses;
+        try
+        {
+            addresses = IPAddress.TryParse(host, out var literal)
+                ? [literal]
+                : await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
+        }
+        catch (SocketException)
+        {
+            throw new ProviderException("Source host could not be resolved safely.");
+        }
+
+        if (addresses.Length == 0 || addresses.Any(a => !IsPublicAddress(a)))
+        {
+            throw new ProviderException("Source resolved to a non-public address.");
+        }
     }
 
     public async Task<string> TextAsync(

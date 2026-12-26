@@ -30,7 +30,8 @@ public sealed class IndexHtmlScriptMiddleware
     // version's format), so it can be stripped too when the script is unwanted.
     private static readonly Regex BareScriptTag = new(
         "<script\\b[^>]*\\bsrc\\s*=\\s*[\"'][^\"']*AiSearch/ClientScript[^\"']*[\"'][^>]*>\\s*</script>",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase,
+        TimeSpan.FromSeconds(1));
 
     private readonly RequestDelegate _next;
     private readonly ILogger<IndexHtmlScriptMiddleware> _logger;

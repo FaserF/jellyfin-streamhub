@@ -90,9 +90,12 @@ public sealed class AnimeVirtualActionFilter : IAsyncActionFilter
         // 1. Intercept virtual item lookups, hierarchy, artwork, playback, AniSkip segments, and scrobble
         if (hasTargetId && _store.TryGet(targetId, out var entry))
         {
-            if (path.Contains("/Images/", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(entry.ImageUrl))
+            if (path.Contains("/Images/", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(entry.ImageUrl) &&
+                Uri.TryCreate(entry.ImageUrl, UriKind.Absolute, out var imgUri) &&
+                (imgUri.Scheme == Uri.UriSchemeHttp || imgUri.Scheme == Uri.UriSchemeHttps))
             {
-                context.Result = new RedirectResult(entry.ImageUrl, permanent: false);
+                context.Result = new RedirectResult(imgUri.AbsoluteUri, permanent: false);
                 return;
             }
 
@@ -132,16 +135,19 @@ public sealed class AnimeVirtualActionFilter : IAsyncActionFilter
 
             if (path.EndsWith("/Episodes", StringComparison.OrdinalIgnoreCase) && entry.Kind is AnimeVirtualKind.Series or AnimeVirtualKind.Season)
             {
-                var showId = entry.Kind == AnimeVirtualKind.Season ? entry.ParentShowId! : entry.ExternalId;
-                var info = entry.Info ?? await _gateway.GetMediaInfoAsync(entry.Provider, showId, ct).ConfigureAwait(false);
-                if (info != null)
+                var showId = entry.Kind == AnimeVirtualKind.Season ? entry.ParentShowId : entry.ExternalId;
+                if (!string.IsNullOrWhiteSpace(showId))
                 {
-                    var eps = info.Episodes
-                        .Where(e => entry.Kind != AnimeVirtualKind.Season || e.Season == (entry.SeasonNumber ?? 1))
-                        .Select(e => AnimeVirtualStore.ToBaseItemDto(_store.RegisterEpisode(entry.Provider, showId, info.Title, e, info.Image, info.Description)))
-                        .ToArray();
-                    context.Result = new OkObjectResult(new QueryResult<BaseItemDto>(eps));
-                    return;
+                    var info = entry.Info ?? await _gateway.GetMediaInfoAsync(entry.Provider, showId, ct).ConfigureAwait(false);
+                    if (info != null)
+                    {
+                        var eps = info.Episodes
+                            .Where(e => entry.Kind != AnimeVirtualKind.Season || e.Season == (entry.SeasonNumber ?? 1))
+                            .Select(e => AnimeVirtualStore.ToBaseItemDto(_store.RegisterEpisode(entry.Provider, showId, info.Title, e, info.Image, info.Description)))
+                            .ToArray();
+                        context.Result = new OkObjectResult(new QueryResult<BaseItemDto>(eps));
+                        return;
+                    }
                 }
             }
 
@@ -179,7 +185,7 @@ public sealed class AnimeVirtualActionFilter : IAsyncActionFilter
             stoppedEntry.EpisodeNumber is > 0 &&
             !string.IsNullOrWhiteSpace(stoppedEntry.SeriesTitle))
         {
-            _ = _tracker.ScrobbleEpisodeAsync(config, stoppedEntry.SeriesTitle!, stoppedEntry.EpisodeNumber.Value, CancellationToken.None);
+            _ = ScrobbleInBackgroundAsync(config, stoppedEntry.SeriesTitle!, stoppedEntry.EpisodeNumber.Value);
         }
 
         // 2. Intercept global search (/Search/Hints or /Items?searchTerm=...) in parallel
@@ -348,12 +354,14 @@ public sealed class AnimeVirtualActionFilter : IAsyncActionFilter
             }
 
             var cooldownKey = (episode.Id, episode.RunTimeTicks ?? 0L);
-            if (SegmentCooldown.TryGetValue(cooldownKey, out var retryAfter) && DateTime.UtcNow < retryAfter)
+            var nowUtc = DateTime.UtcNow;
+            if (SegmentCooldown.TryGetValue(cooldownKey, out var retryAfter) && nowUtc < retryAfter)
             {
                 return;
             }
 
-            SegmentCooldown[cooldownKey] = DateTime.UtcNow.AddMinutes(15);
+            PruneSegmentCooldown(nowUtc);
+            SegmentCooldown[cooldownKey] = nowUtc.AddMinutes(15);
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(4));
@@ -431,9 +439,25 @@ public sealed class AnimeVirtualActionFilter : IAsyncActionFilter
         {
             Name = item.Title,
             IncludeItemTypes = new[] { isMovie ? BaseItemKind.Movie : BaseItemKind.Series },
+            OrderBy = [(ItemSortBy.SortName, SortOrder.Ascending)],
             Limit = 1
         });
         return matches.Count > 0;
+    }
+
+    private async Task ScrobbleInBackgroundAsync(PluginConfiguration config, string seriesTitle, int episodeNumber)
+    {
+        try { await _tracker.ScrobbleEpisodeAsync(config, seriesTitle, episodeNumber, CancellationToken.None).ConfigureAwait(false); }
+        catch (Exception ex) { _logger.LogDebug(ex, "Background scrobble failed for {Title} ep {Episode}", seriesTitle, episodeNumber); }
+    }
+
+    private static void PruneSegmentCooldown(DateTime nowUtc)
+    {
+        const int MaxEntries = 1000;
+        if (SegmentCooldown.Count <= MaxEntries) return;
+        foreach (var kvp in SegmentCooldown) { if (kvp.Value <= nowUtc) SegmentCooldown.TryRemove(kvp.Key, out _); }
+        if (SegmentCooldown.Count <= MaxEntries) return;
+        foreach (var kvp in SegmentCooldown) { if (SegmentCooldown.Count <= MaxEntries / 2) break; SegmentCooldown.TryRemove(kvp.Key, out _); }
     }
 
     private static bool IsYouTubeExplicitQuery(string term) =>

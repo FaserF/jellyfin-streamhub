@@ -187,6 +187,18 @@ public sealed class NewsletterSelfServiceController : ControllerBase
             return BadRequest(new { Message = "Frequency must be one of: weekly, biweekly, monthly." });
         }
 
+        string? language = string.IsNullOrWhiteSpace(request.Language) ? null : request.Language.Trim().ToLowerInvariant();
+        if (language is not (null or "de" or "en"))
+        {
+            return BadRequest(new { Message = "Language must be empty, 'de', or 'en'." });
+        }
+
+        string? emailOverride = string.IsNullOrWhiteSpace(request.EmailOverride) ? null : request.EmailOverride.Trim();
+        if (emailOverride != null && !IsValidEmail(emailOverride))
+        {
+            return BadRequest(new { Message = "Invalid email address format." });
+        }
+
         var saved = await _preferencesStore.UpsertAsync(new NewsletterUserPreference
         {
             UserId = userId,
@@ -196,8 +208,8 @@ public sealed class NewsletterSelfServiceController : ControllerBase
             IncludeWatchedOrInProgress = request.IncludeWatchedOrInProgress,
             ContentScope = scope,
             Frequency = frequency,
-            Language = string.IsNullOrWhiteSpace(request.Language) ? null : request.Language.Trim().ToLowerInvariant(),
-            EmailOverride = string.IsNullOrWhiteSpace(request.EmailOverride) ? null : request.EmailOverride.Trim()
+            Language = language,
+            EmailOverride = emailOverride
         }, cancellationToken).ConfigureAwait(false);
 
         return Ok(saved);

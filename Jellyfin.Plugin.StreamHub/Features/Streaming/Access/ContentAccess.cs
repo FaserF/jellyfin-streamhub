@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
@@ -6,7 +7,7 @@ namespace Jellyfin.Plugin.StreamHub.Features.Streaming;
 
 public sealed class ContentAccess(ILibraryManager library, AniListCatalog catalog)
 {
-    private readonly Dictionary<int, bool> decisions = new();
+    private readonly ConcurrentDictionary<int, bool> decisions = new();
 
     public Guid ChannelId => library.GetNewItemId("Channel " + AnimeChannel.ChannelName, typeof(MediaBrowser.Controller.Channels.Channel));
     public Guid FilmChannelId => library.GetNewItemId("Channel " + FilmChannel.ChannelName, typeof(MediaBrowser.Controller.Channels.Channel));

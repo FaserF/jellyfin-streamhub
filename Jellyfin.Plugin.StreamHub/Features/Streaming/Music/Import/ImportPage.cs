@@ -143,7 +143,7 @@ public static class ImportPage
           }
           async function render() {
             const data = await call('Playlists');
-            if (!data.EnableStreamingChannels) { $('app').hidden = true; $('off').hidden = false; $('offText').textContent = 'Playlist import is switched off on this server. An administrator can turn it on in the StreamHub settings.'; return; }
+            if (!data.Enabled) { $('app').hidden = true; $('off').hidden = false; $('offText').textContent = 'Playlist import is switched off on this server. An administrator can turn it on in the StreamHub settings.'; return; }
             $('ytHelp').textContent = data.YouTube ? 'Public playlists, matched by title, artist and length.' : 'Needs YouTube switched on in the StreamHub settings.';
             const list = $('lists'); list.replaceChildren();
             if (!data.Playlists.length) { const li = document.createElement('li'); li.className = 'muted'; li.textContent = 'No playlists yet.'; list.append(li); }

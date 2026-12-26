@@ -294,6 +294,7 @@ public partial class AiSearchController
             IsVirtualItem = false,
             IsFavorite = true,
             Limit = 60,
+            OrderBy = new[] { (ItemSortBy.SortName, SortOrder.Ascending) },
             DtoOptions = new DtoOptions(false)
         });
         var watched = _libraryManager.GetItemList(new InternalItemsQuery(user)
@@ -378,8 +379,13 @@ public partial class AiSearchController
         var secondary = new List<BaseItem>();
         var seen = new HashSet<Guid>();
 
-        foreach (var item in byId.Values)
+        foreach (var id in ids)
         {
+            if (!byId.TryGetValue(id, out var item))
+            {
+                continue;
+            }
+
             if (string.IsNullOrWhiteSpace(item.Name) || !item.IsVisibleStandalone(user))
             {
                 continue;

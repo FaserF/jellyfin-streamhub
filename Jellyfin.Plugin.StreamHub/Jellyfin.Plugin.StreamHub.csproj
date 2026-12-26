@@ -69,6 +69,7 @@
     <None Remove="Configuration\configPage.html" />
     <EmbeddedResource Include="Configuration\configPage.html" />
     <EmbeddedResource Include="Configuration\ui\*" />
+    <EmbeddedResource Include="Configuration\ui\fonts\*" />
     <None Remove="Web\animeRequestPage.html" />
     <EmbeddedResource Include="Web\animeRequestPage.html" />
     <None Remove="Web\newsletterSelfService.html" />

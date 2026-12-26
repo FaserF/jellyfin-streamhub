@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Services;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Jellyfin.Plugin.StreamHub.Features.Streaming;
 
@@ -14,6 +15,7 @@ public sealed partial class SafeHttp : IDisposable
     public const string UserAgent = "Mozilla/5.0 StreamHub/1.2";
     private readonly HttpClient client;
     private readonly VpnRoutingService? vpnRouting;
+    private readonly IServiceScopeFactory? scopeFactory;
     private readonly object proxyLock = new();
     private HttpClient? proxyClient;
     private string? activeProxyUrl;
@@ -34,13 +36,16 @@ public sealed partial class SafeHttp : IDisposable
         "cdn-images.dzcdn.net",
         "api.spotify.com",
         "iptv-org.github.io",
-        "raw.githubusercontent.com",
-        "127.0.0.1",
-        "localhost"
+        "raw.githubusercontent.com"
     };
 
     private sealed record Interfaces(DateTime At, IPAddress[] Addresses);
     private static Interfaces own = new(DateTime.MinValue, []);
+
+    public SafeHttp(IServiceScopeFactory scopeFactory) : this((VpnRoutingService?)null)
+    {
+        this.scopeFactory = scopeFactory;
+    }
 
     public SafeHttp(VpnRoutingService? vpnRouting = null)
     {
@@ -212,7 +217,24 @@ public sealed partial class SafeHttp : IDisposable
             throw new ProviderException("Source returned an unsupported destination.");
         }
 
-        if (IPAddress.TryParse(Host(uri).Trim('[', ']'), out var literal) && !IsPublicAddress(literal))
+        var host = Host(uri).Trim().TrimEnd('.').Trim('[', ']');
+        if (string.IsNullOrWhiteSpace(host)
+            || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ProviderException("Source returned an unsupported destination.");
+        }
+
+        if (IPAddress.TryParse(host, out var literal))
+        {
+            if (!IsPublicAddress(literal))
+            {
+                throw new ProviderException("Source returned an unsupported destination.");
+            }
+        }
+        else if (!host.Contains('.', StringComparison.Ordinal))
         {
             throw new ProviderException("Source returned an unsupported destination.");
         }

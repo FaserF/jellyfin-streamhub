@@ -196,7 +196,12 @@
             var img = '';
             var imgTargetId = it.primaryImageId || (it.hasImage ? it.id : null);
             if (imgTargetId) {
-                try { img = api().getImageUrl(imgTargetId, { type: 'Primary', maxHeight: wide ? 240 : 360, quality: 90 }); } catch (e) { /* no image */ }
+                try {
+                    var candidateImg = api().getImageUrl(imgTargetId, { type: 'Primary', maxHeight: wide ? 240 : 360, quality: 90 });
+                    if (typeof candidateImg === 'string' && /^(?:https?:\/\/|\/(?!\/))[^\s'"()\\<>]*$/i.test(candidateImg)) {
+                        img = candidateImg;
+                    }
+                } catch (e) { /* no image */ }
             }
             return '<div class="ais-rcard' + (wide ? ' wide' : '') + '" data-id="' + esc(it.id) + '" tabindex="0" title="' + esc(title) + '">' +
                 (img ? '<div class="ais-rimg" style="background-image:url(\'' + esc(img) + '\')"></div>' : '<div class="ais-rimg ais-noimg">' + IC.sparkle + '</div>') +

@@ -185,9 +185,8 @@ public partial class AnimeController
         string asset,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(episodeId) || string.IsNullOrWhiteSpace(asset) ||
-            provider.Contains("..", StringComparison.Ordinal) || episodeId.Contains("..", StringComparison.Ordinal) ||
-            asset.Contains("..", StringComparison.Ordinal))
+        if (!IsSafePathToken(provider) || !IsSafePathToken(episodeId) ||
+            !TryNormalizeRelativeAssetPath(asset, out var escapedAsset))
         {
             return BadRequest();
         }
@@ -202,7 +201,7 @@ public partial class AnimeController
             upstreamQs = $"{upstreamQs}{sep}category={Uri.EscapeDataString(normCat)}";
         }
 
-        var upstreamUrl = $"{consumetBase}/anime/{Uri.EscapeDataString(provider)}/stream/{Uri.EscapeDataString(episodeId)}/{asset.TrimStart('/')}{upstreamQs}";
+        var upstreamUrl = $"{consumetBase}/anime/{Uri.EscapeDataString(provider)}/stream/{Uri.EscapeDataString(episodeId)}/{escapedAsset}{upstreamQs}";
 
         Response.Headers["Access-Control-Allow-Origin"] = "*";
         Response.Headers["X-Accel-Buffering"] = "no";
@@ -245,7 +244,8 @@ public partial class AnimeController
                 using var cResp = await SharedProxyHttpClient.GetAsync(upstreamUrl, System.Net.Http.HttpCompletionOption.ResponseContentRead, cCts.Token).ConfigureAwait(false);
                 if (cResp.IsSuccessStatusCode)
                 {
-                    var cBody = await cResp.Content.ReadAsStringAsync(cCts.Token).ConfigureAwait(false);
+                    var cBytes = await ReadBytesCappedAsync(cResp.Content, MaxBufferedAssetBytes, cCts.Token).ConfigureAwait(false);
+                    var cBody = cBytes is not null ? System.Text.Encoding.UTF8.GetString(cBytes) : string.Empty;
                     if (cBody.Contains("#EXTM3U", StringComparison.Ordinal))
                     {
                         using var subCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -290,7 +290,8 @@ public partial class AnimeController
                     using var dResp = await dHttp.SendAsync(dReq, System.Net.Http.HttpCompletionOption.ResponseContentRead, dCts.Token).ConfigureAwait(false);
                     if (dResp.IsSuccessStatusCode)
                     {
-                        var dBody = await dResp.Content.ReadAsStringAsync(dCts.Token).ConfigureAwait(false);
+                        var dBytes = await ReadBytesCappedAsync(dResp.Content, MaxBufferedAssetBytes, dCts.Token).ConfigureAwait(false);
+                        var dBody = dBytes is not null ? System.Text.Encoding.UTF8.GetString(dBytes) : string.Empty;
                         if (dBody.Contains("#EXTM3U", StringComparison.Ordinal))
                         {
                             var refHdr = direct.Primary.Headers.TryGetValue("Referer", out var rv) ? rv : "https://zokoanime.video/";
@@ -357,7 +358,13 @@ public partial class AnimeController
             var isPlaylist = asset.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
             if (isPlaylist)
             {
-                var body = await resp.Content.ReadAsStringAsync(reqCts.Token).ConfigureAwait(false);
+                var pBytes = await ReadBytesCappedAsync(resp.Content, MaxBufferedAssetBytes, reqCts.Token).ConfigureAwait(false);
+                if (pBytes is null)
+                {
+                    return StatusCode(StatusCodes.Status502BadGateway);
+                }
+
+                var body = System.Text.Encoding.UTF8.GetString(pBytes);
                 var rewritten = MkvRemuxHelper.RewriteConsumetHlsPlaylist(body, consumetBase, provider, episodeId, reqCategory, preferGerman: true);
                 if (isMasterPlaylist && rewritten.Contains("#EXTM3U", StringComparison.Ordinal))
                 {

@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Features.AiSearch.History;
 using Jellyfin.Plugin.StreamHub.Features.AiSearch.Suggestarr;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
@@ -39,6 +41,7 @@ public class SuggestarrController : ControllerBase
 
     /// <summary>Tests connectivity to the configured Suggestarr / Jellyseerr instance.</summary>
     [HttpPost("Test")]
+    [Authorize(Policy = Policies.RequiresElevation)]
     public async Task<ActionResult<object>> TestConnection(CancellationToken cancellationToken)
     {
         var (success, message) = await _suggestarrClient.TestConnectionAsync(cancellationToken);
@@ -62,6 +65,16 @@ public class SuggestarrController : ControllerBase
             return BadRequest("userId parameter is required.");
         }
 
+        if (!User.IsInRole("Administrator"))
+        {
+            var claim = User.FindFirst("Jellyfin-UserId")?.Value ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!Guid.TryParse(claim, out var callerId) || callerId == Guid.Empty || callerId != userId)
+            {
+                return Forbid();
+            }
+        }
+
+        limit = Math.Clamp(limit, 1, 200);
         var ratedItems = _ratingStore.GetTopRated(userId, minStars, limit);
         var feedItems = new List<object>();
 

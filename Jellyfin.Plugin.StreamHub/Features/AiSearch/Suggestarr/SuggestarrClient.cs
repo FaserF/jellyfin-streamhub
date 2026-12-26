@@ -50,7 +50,7 @@ public sealed class SuggestarrClient
             return (false, "Suggestarr URL is not configured.");
         }
 
-        var client = _httpClientFactory.CreateClient();
+        using var client = _httpClientFactory.CreateClient();
         client.Timeout = TimeSpan.FromSeconds(10);
 
         try
@@ -111,7 +111,7 @@ public sealed class SuggestarrClient
         var isMovie = item is Movie;
         var mediaType = isMovie ? "movie" : "tv";
 
-        var client = _httpClientFactory.CreateClient();
+        using var client = _httpClientFactory.CreateClient();
         client.Timeout = TimeSpan.FromSeconds(15);
 
         try

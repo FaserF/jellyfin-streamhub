@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.StreamHub.Features.AiSearch.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
@@ -351,6 +352,7 @@ public sealed class SemanticSearchProvider : IInternalSearchProvider
                 SearchTerm = term,
                 IncludeItemTypes = kindsArray,
                 AncestorIds = query.ParentId is Guid pid && pid != Guid.Empty ? new[] { pid } : Array.Empty<Guid>(),
+                OrderBy = new[] { (ItemSortBy.SortName, SortOrder.Ascending) },
                 Limit = 1,
                 DtoOptions = new DtoOptions(false)
             };

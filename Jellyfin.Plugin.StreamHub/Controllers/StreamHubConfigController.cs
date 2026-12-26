@@ -77,8 +77,6 @@ public class StreamHubConfigController : ControllerBase
         }
 
         Plugin.Instance.UpdateConfiguration(updated);
-        Plugin.Instance.SaveConfiguration();
-        Plugin.RaiseConfigurationSaved();
         return Ok(Plugin.Instance.Configuration);
     }
 
@@ -209,6 +207,7 @@ public class StreamHubConfigController : ControllerBase
         return Ok(new { Sent = sent, Movies = movies, Series = series, Message = msg });
     }
 
+    private static readonly object UpdateCheckerLock = new();
     private static FaserF.Jellyfin.Common.Updates.GitHubReleaseChecker? _updateChecker;
 
     /// <summary>
@@ -223,7 +222,12 @@ public class StreamHubConfigController : ControllerBase
         var plugin = Plugin.Instance;
         var version = plugin?.Version.ToString() ?? typeof(StreamHubConfigController).Assembly.GetName().Version?.ToString() ?? "0.0.0";
         var cachePath = plugin is not null ? System.IO.Path.Combine(plugin.DataFolderPath, "update-cache.json") : null;
-        var checker = _updateChecker ??= new FaserF.Jellyfin.Common.Updates.GitHubReleaseChecker(cachePath: cachePath);
+        FaserF.Jellyfin.Common.Updates.GitHubReleaseChecker checker;
+        lock (UpdateCheckerLock)
+        {
+            checker = _updateChecker ??= new FaserF.Jellyfin.Common.Updates.GitHubReleaseChecker(cachePath: cachePath);
+        }
+
         var result = await checker.CheckAsync("FaserF/jellyfin-streamhub", version, channel, force, ct: cancellationToken).ConfigureAwait(false);
         return Ok(result);
     }

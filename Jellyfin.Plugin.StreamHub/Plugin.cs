@@ -21,6 +21,11 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
     {
         Instance = this;
         Features.Streaming.Configuration.StreamingConfigurationMigrator.EnsureMigrated(Configuration.Streaming);
+        if (string.IsNullOrWhiteSpace(Configuration.StreamSigningSecret))
+        {
+            Configuration.StreamSigningSecret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+            SaveConfiguration();
+        }
     }
 
     /// <summary>
@@ -60,6 +65,13 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
             if (migratingCfg.Streaming.ProvidersMigrated && migratingCfg.Streaming.EnabledProviders is { Length: > 0 })
             {
                 Features.Streaming.Configuration.StreamingConfigurationMigrator.SyncLegacyFlagsFromEnabledProviders(migratingCfg.Streaming);
+            }
+
+            if (string.IsNullOrWhiteSpace(migratingCfg.StreamSigningSecret))
+            {
+                migratingCfg.StreamSigningSecret = !string.IsNullOrWhiteSpace(Configuration.StreamSigningSecret)
+                    ? Configuration.StreamSigningSecret
+                    : Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
             }
         }
 

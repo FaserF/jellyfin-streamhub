@@ -89,12 +89,18 @@ public partial class AiSearchController
             return Unauthorized();
         }
 
-        if (_userManager.GetUserById(userId) is null)
+        var user = _userManager.GetUserById(userId);
+        if (user is null)
         {
             return Unauthorized();
         }
 
-        var ids = ParseGuids(request?.ItemIds).ToList();
+        var rawIds = ParseGuids(request?.ItemIds).Distinct().ToList();
+        var ids = rawIds
+            .Select(id => _libraryManager.GetItemById(id))
+            .Where(item => item is not null && item.IsVisibleStandalone(user))
+            .Select(item => item!.Id)
+            .ToList();
         if (ids.Count == 0)
         {
             return BadRequest(new { error = "No valid items." });

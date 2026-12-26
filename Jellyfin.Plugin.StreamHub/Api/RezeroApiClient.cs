@@ -65,7 +65,13 @@ public class RezeroApiClient : IRezeroApiClient
     private async Task<T?> FetchJsonWithCacheAsync<T>(string endpoint, string cacheKey, CancellationToken cancellationToken) where T : class
     {
         const string cacheDir = "/tmp/animekai-rezero-cache";
-        var cachePath = Path.Combine(cacheDir, $"{cacheKey}.json");
+        var safeKey = Regex.Replace(cacheKey ?? string.Empty, "[^A-Za-z0-9_-]", "_");
+        if (string.IsNullOrEmpty(safeKey))
+        {
+            safeKey = "default";
+        }
+
+        var cachePath = Path.Combine(cacheDir, $"{safeKey}.json");
 
         for (var attempt = 0; attempt < 2; attempt++)
         {
@@ -80,7 +86,9 @@ public class RezeroApiClient : IRezeroApiClient
                     try
                     {
                         Directory.CreateDirectory(cacheDir);
-                        await File.WriteAllTextAsync(cachePath, json, cancellationToken).ConfigureAwait(false);
+                        var tmpPath = $"{cachePath}.{Guid.NewGuid():N}.tmp";
+                        await File.WriteAllTextAsync(tmpPath, json, cancellationToken).ConfigureAwait(false);
+                        File.Move(tmpPath, cachePath, overwrite: true);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {

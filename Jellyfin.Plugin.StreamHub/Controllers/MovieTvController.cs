@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -19,9 +20,11 @@ namespace Jellyfin.Plugin.StreamHub.Controllers;
 /// Authenticated and HMAC-signed streaming controller for non-anime Movies and TV Shows.
 /// </summary>
 [ApiController]
+[Route("StreamHub/MovieTv")]
 [Route("MovieTv")]
 public class MovieTvController : ControllerBase
 {
+    private static readonly object SecretInitLock = new();
     private readonly MovieTvConsumetClient _client;
     private readonly ILogger<MovieTvController> _logger;
 
@@ -114,9 +117,11 @@ public class MovieTvController : ControllerBase
         }
 
         proc.Start();
+        var stderrTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
         try
         {
             await proc.StandardOutput.BaseStream.CopyToAsync(Response.Body, cancellationToken).ConfigureAwait(false);
+            await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -135,18 +140,52 @@ public class MovieTvController : ControllerBase
                     // Already exited
                 }
             }
+
+            try
+            {
+                var stderr = await stderrTask.ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(stderr) && !cancellationToken.IsCancellationRequested)
+                {
+                    _logger.LogDebug("MovieTv ffmpeg stderr: {Stderr}", stderr.Length > 1000 ? stderr[..1000] : stderr);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+            {
+                // Process torn down during disconnect
+            }
+        }
+    }
+
+    internal static string EnsureSigningSecret(PluginConfiguration config)
+    {
+        if (!string.IsNullOrWhiteSpace(config.StreamSigningSecret))
+        {
+            return config.StreamSigningSecret;
+        }
+
+        lock (SecretInitLock)
+        {
+            if (!string.IsNullOrWhiteSpace(config.StreamSigningSecret))
+            {
+                return config.StreamSigningSecret;
+            }
+
+            var generated = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+            config.StreamSigningSecret = generated;
+            if (Plugin.Instance is { } plugin && ReferenceEquals(plugin.Configuration, config))
+            {
+                plugin.SaveConfiguration();
+            }
+
+            return generated;
         }
     }
 
     internal static string CreateSignature(PluginConfiguration config, string provider, string episodeId, string mediaId, long exp)
     {
-        if (string.IsNullOrWhiteSpace(config.StreamSigningSecret))
-        {
-            return string.Empty;
-        }
-
+        var secret = EnsureSigningSecret(config);
         var payload = $"{provider}:{episodeId}:{mediaId}:{exp}";
-        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(config.StreamSigningSecret));
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
         return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
     }
 
@@ -154,7 +193,7 @@ public class MovieTvController : ControllerBase
     {
         if (string.IsNullOrWhiteSpace(config.StreamSigningSecret))
         {
-            return true;
+            return false;
         }
 
         if (exp <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() || string.IsNullOrWhiteSpace(sig))

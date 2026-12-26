@@ -278,8 +278,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddHostedService<SearchLogWriter>();
 
         // Direct Streaming Channels (Anime, Movies & TV, Lossless Music, OpenSubsonic, Playlist Import)
-        serviceCollection.AddHttpContextAccessor();
-        serviceCollection.AddSingleton<SafeHttp>(provider => new SafeHttp(provider.GetService<VpnRoutingService>()));
+        serviceCollection.AddSingleton<SafeHttp>(provider => new SafeHttp(provider.GetRequiredService<IServiceScopeFactory>()));
         serviceCollection.AddSingleton<AniListCatalog>();
         serviceCollection.AddSingleton<TmdbCatalog>();
         serviceCollection.AddSingleton<CatalogWarmer>();

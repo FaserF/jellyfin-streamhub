@@ -35,148 +35,6 @@ public partial class AnimeController
         Timeout = TimeSpan.FromSeconds(20)
     };
 
-    internal static async ValueTask<Stream> SafePublicConnectCallbackAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
-    {
-        var host = context.DnsEndPoint.Host.Trim('[', ']');
-        IPAddress[] addresses;
-        if (IPAddress.TryParse(host, out var literalIp))
-        {
-            addresses = new[] { literalIp };
-        }
-        else
-        {
-            addresses = await Dns.GetHostAddressesAsync(host, cancellationToken).ConfigureAwait(false);
-        }
-
-        if (addresses.Length == 0 || addresses.Any(IsBlockedIpAddress))
-        {
-            throw new HttpRequestException($"Blocked non-public destination host '{host}'.");
-        }
-
-        Exception? lastError = null;
-        foreach (var address in addresses)
-        {
-            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-            try
-            {
-                await socket.ConnectAsync(address, context.DnsEndPoint.Port, cancellationToken).ConfigureAwait(false);
-                return new NetworkStream(socket, ownsSocket: true);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                lastError = ex;
-                socket.Dispose();
-            }
-            catch
-            {
-                socket.Dispose();
-                throw;
-            }
-        }
-
-        throw lastError ?? new HttpRequestException($"Could not connect to '{host}'.");
-    }
-
-    internal static bool IsBlockedIpAddress(IPAddress address)
-    {
-        if (address.IsIPv4MappedToIPv6)
-        {
-            address = address.MapToIPv4();
-        }
-
-        var bytes = address.GetAddressBytes();
-        if (address.AddressFamily == AddressFamily.InterNetwork && bytes.Length == 4)
-        {
-            var (b0, b1) = (bytes[0], bytes[1]);
-            return b0 == 0 || b0 == 10 || (b0 == 100 && b1 is >= 64 and <= 127)
-                || b0 == 127 || (b0 == 169 && b1 == 254) || (b0 == 172 && b1 is >= 16 and <= 31)
-                || (b0 == 192 && b1 == 0 && bytes[2] == 0) || (b0 == 192 && b1 == 168)
-                || (b0 == 198 && (b1 is 18 or 19)) || b0 >= 224;
-        }
-        if (address.AddressFamily == AddressFamily.InterNetworkV6 && bytes.Length == 16)
-        {
-            return IPAddress.IsLoopback(address) || address.Equals(IPAddress.IPv6Any)
-                || address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast
-                || address.IsIPv6Teredo || (bytes[0] & 0xFE) == 0xFC;
-        }
-
-        return true;
-    }
-
-    internal static async Task<bool> IsSafePublicHttpsUriAsync(
-        Uri? uri,
-        CancellationToken cancellationToken,
-        Func<string, CancellationToken, Task<IPAddress[]>>? dnsResolver = null)
-    {
-        if (uri is null || !uri.IsAbsoluteUri || uri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo))
-        {
-            return false;
-        }
-
-        var host = uri.Host.Trim().TrimEnd('.').Trim('[', ']');
-        if (string.IsNullOrWhiteSpace(host) ||
-            string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (IPAddress.TryParse(host, out var literalIp))
-        {
-            return !IsBlockedIpAddress(literalIp);
-        }
-
-        try
-        {
-            var resolver = dnsResolver ?? ((h, ct) => Dns.GetHostAddressesAsync(h, ct));
-            var addresses = await resolver(host, cancellationToken).ConfigureAwait(false);
-            return addresses.Length > 0 && !addresses.Any(IsBlockedIpAddress);
-        }
-        catch (SocketException)
-        {
-            return false;
-        }
-    }
-
-    internal static bool TryResolveRezeroHlsUri(string? path, string? queryString, out Uri? resolvedUri)
-    {
-        resolvedUri = null;
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return false;
-        }
-
-        var decoded = path;
-        for (var i = 0; i < 4; i++)
-        {
-            var next = Uri.UnescapeDataString(decoded);
-            if (string.Equals(next, decoded, StringComparison.Ordinal)) break;
-            decoded = next;
-        }
-        if (decoded.Contains('\0') || decoded.Contains('\\') || decoded.StartsWith("//", StringComparison.Ordinal))
-        {
-            return false;
-        }
-        var segments = decoded.Split('/');
-        if (segments.Any(s => string.Equals(s, "..", StringComparison.Ordinal)) || (segments.Length > 0 && segments[0].Contains(':')))
-        {
-            return false;
-        }
-        var baseUri = new Uri("https://media.rezeroperfect.run/", UriKind.Absolute);
-        if (!Uri.TryCreate(baseUri, path.TrimStart('/') + (queryString ?? string.Empty), out var candidate)
-            || candidate.Scheme != Uri.UriSchemeHttps
-            || !string.Equals(candidate.Host, "media.rezeroperfect.run", StringComparison.OrdinalIgnoreCase)
-            || !candidate.IsDefaultPort
-            || !string.IsNullOrEmpty(candidate.UserInfo))
-        {
-            return false;
-        }
-        resolvedUri = candidate;
-        return true;
-    }
-
     private static System.Net.Http.HttpClient GetPooledProxyHttpClient(string? proxyUrl)
     {
         var key = string.IsNullOrWhiteSpace(proxyUrl) ? "__direct__" : proxyUrl.Trim();
@@ -186,14 +44,17 @@ public partial class AnimeController
             {
                 return new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler
                 {
+                    AllowAutoRedirect = false,
                     PooledConnectionLifetime = TimeSpan.FromMinutes(5),
                     ConnectTimeout = TimeSpan.FromSeconds(10),
-                    EnableMultipleHttp2Connections = true
+                    EnableMultipleHttp2Connections = true,
+                    ConnectCallback = SafePublicConnectCallbackAsync
                 }) { Timeout = TimeSpan.FromSeconds(20) };
             }
 
             return new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler
             {
+                AllowAutoRedirect = false,
                 Proxy = new System.Net.WebProxy(k),
                 UseProxy = true,
                 PooledConnectionLifetime = TimeSpan.FromMinutes(5),
@@ -245,39 +106,67 @@ public partial class AnimeController
         }
 
         var http = GetPooledProxyHttpClient(Config.VpnProxyUrl);
-        using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, uri);
-        req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
-        req.Headers.TryAddWithoutValidation("Referer", safeRef);
-
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(TimeSpan.FromSeconds(isPlaylist ? 8 : 15));
-        System.Net.Http.HttpResponseMessage resp;
+        HttpResponseMessage? resp = null;
+        var currentUri = uri;
         try
         {
-            resp = await http.SendAsync(req, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+            for (var hop = 0; hop <= MaxSubtitleRedirects; hop++)
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+                req.Headers.TryAddWithoutValidation("Referer", safeRef);
+                resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+                if ((int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location is { } location)
+                {
+                    if (hop == MaxSubtitleRedirects || !Uri.TryCreate(currentUri, location, out var nextUri)
+                        || nextUri.Scheme != Uri.UriSchemeHttps || !MkvRemuxHelper.IsAllowedDirectProxyHost(nextUri.Host))
+                    {
+                        resp.Dispose();
+                        return BadRequest();
+                    }
+
+                    resp.Dispose();
+                    resp = null;
+                    currentUri = nextUri;
+                    continue;
+                }
+
+                break;
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            resp?.Dispose();
             return new EmptyResult();
         }
         catch (OperationCanceledException)
         {
-            _logger.LogWarning("DirectProxy upstream timeout for {Host}{Path}", uri.Host, uri.AbsolutePath);
+            resp?.Dispose();
+            _logger.LogWarning("DirectProxy upstream timeout for {Host}{Path}", currentUri.Host, currentUri.AbsolutePath);
             return StatusCode(StatusCodes.Status504GatewayTimeout);
+        }
+
+        if (resp is null)
+        {
+            return BadRequest();
         }
 
         using (resp)
         {
             if (!resp.IsSuccessStatusCode)
             {
-                _logger.LogWarning("DirectProxy upstream HTTP {Status} for {Host}{Path}", (int)resp.StatusCode, uri.Host, uri.AbsolutePath);
+                _logger.LogWarning("DirectProxy upstream HTTP {Status} for {Host}{Path}", (int)resp.StatusCode, currentUri.Host, currentUri.AbsolutePath);
                 return StatusCode((int)resp.StatusCode);
             }
 
             if (isPlaylist)
             {
-                var body = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
-                var rewritten = MkvRemuxHelper.RewriteDirectHlsPlaylist(body, uri.ToString(), safeRef);
+                var pBytes = await ReadBytesCappedAsync(resp.Content, MaxBufferedAssetBytes, cts.Token).ConfigureAwait(false);
+                if (pBytes is null) return StatusCode(StatusCodes.Status502BadGateway);
+                var body = System.Text.Encoding.UTF8.GetString(pBytes);
+                var rewritten = MkvRemuxHelper.RewriteDirectHlsPlaylist(body, currentUri.ToString(), safeRef);
                 if (rewritten.Contains("#EXTM3U", StringComparison.Ordinal))
                 {
                     _directPlaylistCache[directCacheKey] = (DateTime.UtcNow.AddSeconds(120), rewritten);
@@ -385,7 +274,12 @@ public partial class AnimeController
                 return StatusCode((int)resp.StatusCode);
             }
 
-            var bytes = await resp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            var bytes = await ReadBytesCappedAsync(resp.Content, MaxBufferedAssetBytes, cancellationToken).ConfigureAwait(false);
+            if (bytes is null)
+            {
+                return StatusCode(StatusCodes.Status502BadGateway);
+            }
+
             Response.Headers["Access-Control-Allow-Origin"] = "*";
             return File(bytes, "text/vtt; charset=utf-8");
         }
@@ -411,7 +305,12 @@ public partial class AnimeController
 
         Response.Headers["Access-Control-Allow-Origin"] = "*";
         var contentType = resp.Content.Headers.ContentType?.ToString() ?? "application/octet-stream";
-        var bytes = await resp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadBytesCappedAsync(resp.Content, MaxBufferedAssetBytes, cancellationToken).ConfigureAwait(false);
+        if (bytes is null)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway);
+        }
+
         return File(bytes, contentType);
     }
 
@@ -471,8 +370,7 @@ public partial class AnimeController
             return StatusCode(StatusCodes.Status500InternalServerError, new
             {
                 Success = false,
-                Message = $"Sync failed: {ex.Message}",
-                Error = ex.ToString()
+                Message = "Sync failed. Check server logs for details."
             });
         }
     }

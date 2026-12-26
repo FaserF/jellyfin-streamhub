@@ -243,7 +243,6 @@ public partial class AiSearchController : ControllerBase
     /// <summary>Proxies the model-alias list for the admin config dropdown (admin only; only the config page calls this).</summary>
     [HttpGet("Models")]
     [Authorize(AuthenticationSchemes = "CustomAuthentication")]
-    [AiPopupEndpoint]
     public async Task<ActionResult> Models(CancellationToken cancellationToken)
     {
         if (!User.IsInRole("Administrator"))

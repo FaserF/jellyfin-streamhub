@@ -98,7 +98,10 @@ public sealed class LiveTvPlaylistService(SafeHttp http, ILogger<LiveTvPlaylistS
         var deduped = DeduplicateChannels(filtered);
         var m3u = FormatM3u(deduped, epgUrls);
 
-        if (!string.IsNullOrWhiteSpace(config.LiveTvExportPath))
+        var isUnfiltered = (sources is null || sources.Count == 0)
+            && (countries is null || countries.Count == 0)
+            && string.IsNullOrWhiteSpace(groupFilter);
+        if (isUnfiltered && !string.IsNullOrWhiteSpace(config.LiveTvExportPath))
         {
             TryWriteAtomicExport(config.LiveTvExportPath, m3u);
         }
@@ -359,7 +362,7 @@ public sealed class LiveTvPlaylistService(SafeHttp http, ILogger<LiveTvPlaylistS
         {
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            var tmp = path + ".tmp";
+            var tmp = $"{path}.{Guid.NewGuid():N}.tmp";
             File.WriteAllText(tmp, content, Encoding.UTF8);
             File.Move(tmp, path, overwrite: true);
         }
