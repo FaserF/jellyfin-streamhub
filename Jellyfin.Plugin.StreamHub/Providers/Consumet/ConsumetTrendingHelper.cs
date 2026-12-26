@@ -39,7 +39,11 @@ public static class ConsumetTrendingHelper
         var url = $"{baseUrl}anime/{Uri.EscapeDataString(provider)}/trending?feed={Uri.EscapeDataString(safeFeed)}&limit={clampedLimit}";
         try
         {
-            using var resp = await httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            using var resp = await Jellyfin.Plugin.StreamHub.Services.ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                httpClient,
+                url,
+                HttpCompletionOption.ResponseContentRead,
+                cancellationToken).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
                 logger.LogWarning("Consumet trending feed {Feed} returned {Status} at {Url}", safeFeed, resp.StatusCode, url);

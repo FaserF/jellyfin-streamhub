@@ -50,11 +50,11 @@ internal static partial class ConsumetLibraryHygieneHelper
 
     private static void DeleteWithSidecars(string path)
     {
-        try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { }
+        try { if (File.Exists(path)) File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         var nfo = Path.ChangeExtension(path, ".nfo");
-        try { if (File.Exists(nfo)) File.Delete(nfo); } catch (IOException) { }
+        try { if (File.Exists(nfo)) File.Delete(nfo); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         var thumb = Path.ChangeExtension(path, null) + "-thumb.jpg";
-        try { if (File.Exists(thumb)) File.Delete(thumb); } catch (IOException) { }
+        try { if (File.Exists(thumb)) File.Delete(thumb); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     internal static int CollapseDuplicateSpecialStrms(string specialsDir, string? showName, ILogger? logger = null)
@@ -114,7 +114,15 @@ internal static partial class ConsumetLibraryHygieneHelper
                             else if (name.EndsWith("-thumb.jpg", StringComparison.OrdinalIgnoreCase))
                                 stem = name[..^"-thumb.jpg".Length];
                             if (stem == null || mediaStems.Contains(stem)) continue;
-                            try { File.Delete(file); removed++; } catch (IOException) { }
+                            try
+                            {
+                                File.Delete(file);
+                                removed++;
+                            }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                            {
+                                logger?.LogDebug(ex, "Skipped orphan sidecar {File} due to I/O or permission error.", file);
+                            }
                         }
                     }
                 }

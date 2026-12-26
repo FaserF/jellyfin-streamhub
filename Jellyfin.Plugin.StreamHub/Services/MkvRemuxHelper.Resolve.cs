@@ -72,7 +72,11 @@ internal static partial class MkvRemuxHelper
             {
                 try
                 {
-                    using var resp = await http.GetAsync(watchUrl, cancellationToken).ConfigureAwait(false);
+                    using var resp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                        http,
+                        watchUrl,
+                        HttpCompletionOption.ResponseContentRead,
+                        cancellationToken).ConfigureAwait(false);
                     if (resp.IsSuccessStatusCode)
                     {
                         json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);

@@ -15,7 +15,7 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 
 internal static partial class MkvRemuxHelper
 {
-    internal static async Task StreamConsumetLiveMkvAsync(
+    internal static async Task<bool> StreamConsumetLiveMkvAsync(
         string consumetBaseUrl,
         string provider,
         string episodeId,
@@ -34,7 +34,7 @@ internal static partial class MkvRemuxHelper
             var resolved = await ResolveFfmpegInputsAsync(consumetBaseUrl, provider, episodeId, sourceCat, cancellationToken, dynamicResolver, logger).ConfigureAwait(false);
             if (resolved == null)
             {
-                return;
+                return false;
             }
 
             var (streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat, headers, proxyUrl) = resolved.Value;
@@ -47,7 +47,7 @@ internal static partial class MkvRemuxHelper
             using var proc = Process.Start(psi);
             if (proc == null)
             {
-                return;
+                return false;
             }
 
             var stderrTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
@@ -113,7 +113,7 @@ internal static partial class MkvRemuxHelper
                         continue;
                     }
 
-                    return;
+                    return false;
                 }
 
                 MarkLiveStreamed(provider, episodeId, preferredCat);
@@ -128,7 +128,7 @@ internal static partial class MkvRemuxHelper
                     logger.LogWarning("Consumet live MKV stream exited with {Code} for {Provider}/{Ep}: {Err}", proc.ExitCode, provider, episodeId, err);
                 }
 
-                return;
+                return true;
             }
             catch (OperationCanceledException)
             {
@@ -137,13 +137,15 @@ internal static partial class MkvRemuxHelper
             }
             catch (IOException)
             {
-                return;
+                return true;
             }
             finally
             {
                 try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { /* already exited */ }
             }
         }
+
+        return false;
     }
 
     internal static Task<string?> EnsureConsumetMkvAsync(
