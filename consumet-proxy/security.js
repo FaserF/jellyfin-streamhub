@@ -59,6 +59,7 @@ const DOH_ENDPOINTS = [
     'https://dns.google/resolve'
 ];
 const DNS_TTL_MS = 5 * 60 * 1000;
+const MAX_FETCH_BYTES = 16 * 1024 * 1024;
 const dnsCache = new BoundedMap(200, (v) => !v || Date.now() - v.ts >= DNS_TTL_MS);
 
 function isBlockedIpv4(ip) {
@@ -67,14 +68,11 @@ function isBlockedIpv4(ip) {
         return true;
     }
     const [a, b] = parts;
-    if (a === 0) return true; // Unspecified / this network (0.0.0.0/8)
-    if (a === 10) return true; // RFC1918
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT shared address space (/10)
-    if (a === 127) return true; // Loopback (127.0.0.0/8)
-    if (a === 169 && b === 254) return true; // Link-local / metadata (169.254.0.0/16)
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return true; // 0/8, RFC1918, loopback, multicast+
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT /10
+    if (a === 169 && b === 254) return true; // Link-local / metadata
     if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
     if (a === 192 && b === 168) return true; // RFC1918
-    if (a >= 224) return true; // Multicast & reserved (224.0.0.0/4+)
     return false;
 }
 
@@ -108,30 +106,20 @@ function isBlockedIp(rawIp) {
     if (zoneIdx !== -1) ip = ip.slice(0, zoneIdx);
     const family = net.isIP(ip);
     if (family === 4) return isBlockedIpv4(ip);
-    if (family !== 6) return false;
+    if (family !== 6) return true;
 
     const words = expandIpv6ToWords(ip);
     if (!words) return true;
 
     const allZeroPrefix = words.slice(0, 5).every((w) => w === 0);
-    // Unspecified (::) and loopback (::1)
-    if (allZeroPrefix && words[5] === 0 && words[6] === 0 && (words[7] === 0 || words[7] === 1)) {
-        return true;
-    }
-    // IPv4-mapped IPv6 (::ffff:a.b.c.d) — block non-public mapped targets, and block ::ffff:* conservatively
-    if (allZeroPrefix && words[5] === 0xffff) {
-        return true;
-    }
-    // IPv4-compatible IPv6 (::a.b.c.d)
-    if (allZeroPrefix && words[5] === 0) {
-        return true;
-    }
-    // ULA fc00::/7
-    if ((words[0] & 0xfe00) === 0xfc00) return true;
-    // Link-local fe80::/10
-    if ((words[0] & 0xffc0) === 0xfe80) return true;
-    // Multicast ff00::/8
-    if ((words[0] & 0xff00) === 0xff00) return true;
+    // Unspecified (::), loopback (::1), IPv4-mapped (::ffff:*), IPv4-compatible (::a.b.c.d)
+    if (allZeroPrefix && (words[5] === 0 || words[5] === 0xffff)) return true;
+    // NAT64 (64:ff9b::/96 and local-use 64:ff9b:1::/48)
+    if (words[0] === 0x0064 && words[1] === 0xff9b && ((words[2] === 0 && words[3] === 0 && words[4] === 0 && words[5] === 0) || words[2] === 0x0001)) return true;
+    // Teredo (2001::/32) and 6to4 (2002::/16)
+    if ((words[0] === 0x2001 && words[1] === 0x0000) || words[0] === 0x2002) return true;
+    // ULA fc00::/7, link-local fe80::/10, multicast ff00::/8
+    if ((words[0] & 0xfe00) === 0xfc00 || (words[0] & 0xffc0) === 0xfe80 || (words[0] & 0xff00) === 0xff00) return true;
     return false;
 }
 
@@ -141,20 +129,13 @@ function isValidHostHeader(rawHost) {
     const ipv6Match = host.match(/^\[([0-9a-fA-F:]+)\](?::(\d{1,5}))?$/);
     if (ipv6Match) {
         if (net.isIP(ipv6Match[1]) !== 6) return false;
-        if (ipv6Match[2] !== undefined) {
-            const p = Number(ipv6Match[2]);
-            if (p < 1 || p > 65535) return false;
-        }
-        return true;
+        const p = ipv6Match[2] !== undefined ? Number(ipv6Match[2]) : 1;
+        return p >= 1 && p <= 65535;
     }
     const match = host.match(/^([a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?)(?::(\d{1,5}))?$/);
-    if (!match) return false;
-    if (match[1].includes('..')) return false;
-    if (match[2] !== undefined) {
-        const p = Number(match[2]);
-        if (p < 1 || p > 65535) return false;
-    }
-    return true;
+    if (!match || match[1].includes('..')) return false;
+    const p = match[2] !== undefined ? Number(match[2]) : 1;
+    return p >= 1 && p <= 65535;
 }
 
 function normalizeBaseUrl(reqHostOrBaseUrl, fallbackPort = process.env.PORT || 3000) {
@@ -193,12 +174,9 @@ function getSafeBaseUrl(req, fallbackPort = process.env.PORT || 3000) {
     };
     const forwardedProto = getHeader('x-forwarded-proto').split(',')[0].trim().toLowerCase();
     const reqProto = String((req && req.protocol) || '').trim().toLowerCase();
-    const scheme = (forwardedProto === 'https' || forwardedProto === 'http')
-        ? forwardedProto
-        : ((reqProto === 'https' || reqProto === 'http') ? reqProto : 'http');
+    const scheme = (forwardedProto === 'https' || forwardedProto === 'http') ? forwardedProto : ((reqProto === 'https' || reqProto === 'http') ? reqProto : 'http');
     const rawHost = getHeader('host').trim();
-    const host = isValidHostHeader(rawHost) ? rawHost : `127.0.0.1:${fallbackPort}`;
-    return `${scheme}://${host}`;
+    return `${scheme}://${isValidHostHeader(rawHost) ? rawHost : `127.0.0.1:${fallbackPort}`}`;
 }
 
 /**
@@ -217,9 +195,26 @@ function resolveOverDoH(hostname) {
         const endpoint = `${DOH_ENDPOINTS[idx]}?name=${encodeURIComponent(hostname)}&type=A`;
         return new Promise((resolve, reject) => {
             const req = https.get(endpoint, { headers: { Accept: 'application/dns-json' }, timeout: 4000 }, (res) => {
+                if (res.statusCode >= 400) {
+                    res.resume();
+                    return reject(new Error(`DoH HTTP ${res.statusCode}`));
+                }
                 const chunks = [];
-                res.on('data', (c) => chunks.push(c));
+                let received = 0;
+                let failed = false;
+                res.on('data', (c) => {
+                    if (failed) return;
+                    received += c.length;
+                    if (received > MAX_FETCH_BYTES) {
+                        failed = true;
+                        res.destroy();
+                        req.destroy();
+                        return reject(new Error(`DoH response exceeded ${MAX_FETCH_BYTES} byte limit`));
+                    }
+                    chunks.push(c);
+                });
                 res.on('end', () => {
+                    if (failed) return;
                     try {
                         const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
                         const answer = (parsed.Answer || []).find((a) => a.type === 1 && a.data);
@@ -235,6 +230,7 @@ function resolveOverDoH(hostname) {
                         return reject(err);
                     }
                 });
+                res.on('error', reject);
             });
             req.on('timeout', () => req.destroy(new Error('DoH timeout')));
             req.on('error', reject);
@@ -299,7 +295,31 @@ function assertSafeHttpsUrl(rawUrl, allowLocalHttp = false) {
     if (net.isIP(bareHost) !== 0 && isBlockedIp(bareHost)) {
         throw new Error(`Blocked private/reserved upstream IP: ${u.hostname}`);
     }
+    if (net.isIP(bareHost) === 0 && !bareHost.includes('.')) {
+        throw new Error(`Blocked single-label internal hostname: ${u.hostname}`);
+    }
     return u;
+}
+
+function isSameOriginUrl(candidateUrl, baseUrl) {
+    try {
+        const c = new URL(candidateUrl);
+        const b = new URL(baseUrl);
+        return c.protocol === 'https:' && b.protocol === 'https:' && c.origin === b.origin;
+    } catch {
+        return false;
+    }
+}
+
+function stripCrossOriginHeaders(headers, fromUrl, toUrl) {
+    if (!headers || typeof headers !== 'object') return {};
+    try {
+        if (new URL(fromUrl).origin === new URL(toUrl).origin) return headers;
+    } catch {
+        // Treat invalid URLs as cross-origin
+    }
+    const sensitive = new Set(['referer', 'origin', 'x-requested-with', 'authorization', 'cookie']);
+    return Object.fromEntries(Object.entries(headers).filter(([k]) => !sensitive.has(k.toLowerCase())));
 }
 
 /**
@@ -329,14 +349,34 @@ function fetchHttpsUrl(targetUrl, headers = {}, redirectsLeft = 5, provider = nu
                 try {
                     const nextUrl = new URL(res.headers.location, u.toString()).toString();
                     assertSafeHttpsUrl(nextUrl);
-                    return fetchHttpsUrl(nextUrl, headers, redirectsLeft - 1, provider).then(resolve, reject);
+                    const nextHeaders = stripCrossOriginHeaders(headers, u.toString(), nextUrl);
+                    return fetchHttpsUrl(nextUrl, nextHeaders, redirectsLeft - 1, provider).then(resolve, reject);
                 } catch (err) {
                     return reject(err);
                 }
             }
+            const declared = parseInt(res.headers['content-length'] || '0', 10);
+            if (declared > MAX_FETCH_BYTES) {
+                res.destroy();
+                req.destroy();
+                return reject(new Error(`Upstream response exceeds ${MAX_FETCH_BYTES} byte limit`));
+            }
             const data = [];
-            res.on('data', (chunk) => data.push(chunk));
+            let received = 0;
+            let failed = false;
+            res.on('data', (chunk) => {
+                if (failed) return;
+                received += chunk.length;
+                if (received > MAX_FETCH_BYTES) {
+                    failed = true;
+                    res.destroy();
+                    req.destroy();
+                    return reject(new Error(`Upstream response exceeded ${MAX_FETCH_BYTES} byte limit`));
+                }
+                data.push(chunk);
+            });
             res.on('end', () => {
+                if (failed) return;
                 const buffer = Buffer.concat(data);
                 resolve({ status: res.statusCode, headers: res.headers, body: buffer.toString('utf-8'), buffer });
             });
@@ -354,22 +394,58 @@ function timingSafeEquals(a, b) {
     return crypto.timingSafeEqual(bufA, bufB);
 }
 
+const SIGNED_QUERY_KEYS = ['mediaId', 'u'];
+function canonicalizeStreamQuery(query) {
+    if (!query || typeof query !== 'object') return '';
+    const params = [];
+    for (const key of SIGNED_QUERY_KEYS) {
+        const raw = query[key];
+        if (raw === undefined || raw === null) continue;
+        const val = String(Array.isArray(raw) ? raw[0] : raw);
+        if (val !== '') params.push(`${key}=${encodeURIComponent(val)}`);
+    }
+    return params.join('&');
+}
+
 /**
- * Signs a stream path with HMAC-SHA256 for short-lived Jellyfin/FFmpeg playback access.
+ * Signs a stream path (and canonicalized u/mediaId query params) with HMAC-SHA256.
  */
-function signStreamPath(pathOnly, expiresUnix) {
+function signStreamPath(pathOnly, expiresUnix, query = null) {
     const secret = process.env.CONSUMET_STREAM_SECRET || process.env.CONSUMET_PROXY_API_KEY || '';
     if (!secret) return '';
-    return crypto.createHmac('sha256', secret).update(`${pathOnly}:${expiresUnix}`).digest('hex');
+    const canon = canonicalizeStreamQuery(query);
+    const payload = canon ? `${pathOnly}?${canon}:${expiresUnix}` : `${pathOnly}:${expiresUnix}`;
+    return crypto.createHmac('sha256', secret).update(payload).digest('hex');
 }
 
 function verifyStreamSignature(req) {
-    const sig = req.query.sig;
-    const exp = parseInt(req.query.exp, 10);
+    const q = (req && req.query) || {};
+    const sig = q.sig;
+    const exp = parseInt(q.exp, 10);
     if (!sig || !exp || Number.isNaN(exp)) return false;
     if (Math.floor(Date.now() / 1000) > exp) return false;
-    const expected = signStreamPath(req.path, exp);
+    const expected = signStreamPath(req.path, exp, q);
     return timingSafeEquals(sig, expected);
+}
+
+function createRateLimiter({ maxRequests = 10, windowMs = 60000, maxKeys = 500 } = {}) {
+    const buckets = new BoundedMap(maxKeys, (v) => !v || Date.now() >= v.resetAt);
+    return (req, res, next) => {
+        const ip = String((req && (req.ip || (req.socket && req.socket.remoteAddress))) || 'unknown');
+        const now = Date.now();
+        let entry = buckets.get(ip);
+        if (!entry || now >= entry.resetAt) {
+            entry = { count: 0, resetAt: now + windowMs };
+        }
+        if (entry.count >= maxRequests) {
+            const retrySec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+            if (typeof res.setHeader === 'function') res.setHeader('Retry-After', String(retrySec));
+            return res.status(429).json({ error: 'Too many requests' });
+        }
+        entry.count += 1;
+        buckets.set(ip, entry);
+        return next();
+    };
 }
 
 /**
@@ -378,14 +454,14 @@ function verifyStreamSignature(req) {
  */
 function authMiddleware(req, res, next) {
     if (req.path === '/health') return next();
+    const corsHeader = res && typeof res.getHeader === 'function' ? res.getHeader('access-control-allow-origin') : '';
+    if (req.method === 'OPTIONS' && (process.env.CORS_ALLOWED_ORIGINS || corsHeader)) {
+        return next();
+    }
     const configuredKey = process.env.CONSUMET_PROXY_API_KEY || '';
     if (!configuredKey) {
-        if (String(process.env.CONSUMET_PROXY_ALLOW_UNAUTHENTICATED || '').toLowerCase() === 'true') {
-            return next();
-        }
-        return res.status(503).json({
-            error: 'Service unavailable: CONSUMET_PROXY_API_KEY is not configured'
-        });
+        if (String(process.env.CONSUMET_PROXY_ALLOW_UNAUTHENTICATED || '').toLowerCase() === 'true') return next();
+        return res.status(503).json({ error: 'Service unavailable: CONSUMET_PROXY_API_KEY is not configured' });
     }
 
     const headerKey = req.get('x-proxy-api-key') || (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
@@ -397,14 +473,20 @@ function authMiddleware(req, res, next) {
 
 module.exports = {
     BoundedMap,
+    MAX_FETCH_BYTES,
     httpAgent,
     httpsAgent,
+    dohFallbackLookup,
     isBlockedIp,
     isValidHostHeader,
     normalizeBaseUrl,
     getSafeBaseUrl,
     assertSafeHttpsUrl,
+    isSameOriginUrl,
+    stripCrossOriginHeaders,
     fetchHttpsUrl,
     signStreamPath,
+    verifyStreamSignature,
+    createRateLimiter,
     authMiddleware
 };

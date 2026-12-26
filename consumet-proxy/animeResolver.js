@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const https = require('https');
 const { URL } = require('url');
-const { BoundedMap, httpsAgent, assertSafeHttpsUrl } = require('./security');
+const { BoundedMap, httpsAgent, assertSafeHttpsUrl, stripCrossOriginHeaders } = require('./security');
 const vpnClient = require('./vpnClient');
 
 const MAX_REDIRECTS = 5;
@@ -84,8 +84,9 @@ function fetchUrl(targetUrl, headers = {}, retriesLeft = 2, provider = 'hianime'
                         return rejectOnce(new Error(`Blocked insecure HTTP downgrade redirect for provider ${provider}`));
                     }
                     assertSafeHttpsUrl(nextUrl);
+                    const nextHeaders = stripCrossOriginHeaders(headers, u.toString(), nextUrl);
                     settled = true;
-                    return fetchUrl(nextUrl, headers, retriesLeft, provider, redirectsLeft - 1).then(resolve, reject);
+                    return fetchUrl(nextUrl, nextHeaders, retriesLeft, provider, redirectsLeft - 1).then(resolve, reject);
                 } catch (err) {
                     return rejectOnce(err);
                 }
@@ -155,17 +156,21 @@ function deobfuscate(blob) {
     return out.toString('utf-8');
 }
 
-let infoQueue = Promise.resolve();
+const infoInFlight = new Map();
 async function getAnimeInfo(animeId) {
     if (animeInfoCache.has(animeId)) return animeInfoCache.get(animeId);
-    const rawId = animeId.split('-').pop();
-    const run = async () => {
-        if (animeInfoCache.has(animeId)) return animeInfoCache.get(animeId);
+    if (infoInFlight.has(animeId)) return infoInFlight.get(animeId);
+    const rawId = String(animeId || '').split('-').pop();
+    if (!/^\d+$/.test(rawId)) {
+        return Promise.reject(new Error(`Invalid anime ID: ${animeId}`));
+    }
+    const p = (async () => {
         let listData = null;
         for (let attempt = 0; attempt < 3; attempt++) {
             try {
-                await new Promise(r => setTimeout(r, attempt === 0 ? 250 : 800 * attempt));
-                const resp = await fetchUrl(`https://hianime.fm/api/theme/episode/list/${rawId}`);
+                if (attempt > 0) await new Promise(r => setTimeout(r, 800 * attempt));
+                const resp = await fetchUrl(`https://hianime.fm/api/theme/episode/list/${encodeURIComponent(rawId)}`);
+                if (resp.status >= 400) throw new Error(`Upstream HTTP ${resp.status}`);
                 listData = JSON.parse(resp.body);
                 break;
             } catch (e) {
@@ -185,22 +190,26 @@ async function getAnimeInfo(animeId) {
         }
         animeInfoCache.set(animeId, episodes);
         return episodes;
-    };
-    const p = infoQueue.then(run, run);
-    infoQueue = p.catch(() => {});
+    })().finally(() => {
+        infoInFlight.delete(animeId);
+    });
+    infoInFlight.set(animeId, p);
     return p;
 }
 
 async function computePlaylistDuration(m3u8Url, referer) {
     try {
         const res = await fetchUrl(m3u8Url, { 'Referer': referer });
+        if (res.status >= 400) return null;
         let body = res.body || '';
         let base = m3u8Url;
         if (!body.includes('#EXTINF:')) {
             const firstVariant = body.split('\n').map(l => l.trim()).find(l => l && !l.startsWith('#'));
             if (!firstVariant) return null;
             base = new URL(firstVariant, m3u8Url).toString();
-            body = (await fetchUrl(base, { 'Referer': referer })).body || '';
+            const varRes = await fetchUrl(base, { 'Referer': referer });
+            if (varRes.status >= 400) return null;
+            body = varRes.body || '';
         }
         let total = 0;
         for (const m of body.matchAll(/#EXTINF:\s*([\d.]+)/g)) {
@@ -213,14 +222,20 @@ async function computePlaylistDuration(m3u8Url, referer) {
 }
 
 async function resolveEpisodeStream(episodeId, category = 'sub') {
+    const safeEpId = String(episodeId || '').trim();
+    if (!/^[a-zA-Z0-9_-]+$/.test(safeEpId)) {
+        throw new Error(`Invalid episode ID: ${episodeId}`);
+    }
     const cat = category === 'dub' ? 'dub' : 'sub';
-    const cacheKey = `${episodeId}:${cat}`;
+    const cacheKey = `${safeEpId}:${cat}`;
     const existing = episodeCache.get(cacheKey);
     if (existing && (Date.now() - existing.fetchedAt < 4 * 3600 * 1000)) {
         return existing;
     }
 
-    const srvData = JSON.parse((await fetchUrl(`https://hianime.fm/api/theme/episode/servers?episodeId=${episodeId}`)).body);
+    const srvResp = await fetchUrl(`https://hianime.fm/api/theme/episode/servers?episodeId=${encodeURIComponent(safeEpId)}`);
+    if (srvResp.status >= 400) throw new Error(`Upstream server list HTTP ${srvResp.status}`);
+    const srvData = JSON.parse(srvResp.body);
     const srvHtml = srvData.html || '';
     const hasDub = /data-type="dub"/i.test(srvHtml);
 
@@ -248,15 +263,24 @@ async function resolveEpisodeStream(episodeId, category = 'sub') {
     for (const h of hashes) {
         try {
             const candidateEmbed = Buffer.from(h, 'base64').toString('utf-8');
-            if (/megaplay\.buzz/i.test(candidateEmbed)) {
-                const mpHtml = (await fetchUrl(candidateEmbed, { 'Referer': 'https://hianime.fm/' })).body;
-                const idMatch = mpHtml.match(/data-id="(\d+)"/);
+            let candidateUrl;
+            try {
+                candidateUrl = assertSafeHttpsUrl(candidateEmbed);
+            } catch {
+                continue;
+            }
+            const candidateHost = candidateUrl.hostname.toLowerCase();
+            if (candidateHost === 'megaplay.buzz' || candidateHost.endsWith('.megaplay.buzz')) {
+                const mpResp = await fetchUrl(candidateUrl.toString(), { 'Referer': 'https://hianime.fm/' });
+                if (mpResp.status >= 400) continue;
+                const idMatch = mpResp.body.match(/data-id="(\d+)"/);
                 if (!idMatch) continue;
-                const srcRaw = (await fetchUrl(`https://megaplay.buzz/stream/getSources?id=${idMatch[1]}`, {
-                    'Referer': candidateEmbed,
+                const srcResp = await fetchUrl(`https://megaplay.buzz/stream/getSources?id=${encodeURIComponent(idMatch[1])}`, {
+                    'Referer': candidateUrl.toString(),
                     'X-Requested-With': 'XMLHttpRequest'
-                })).body;
-                const srcJson = JSON.parse(srcRaw);
+                });
+                if (srcResp.status >= 400) continue;
+                const srcJson = JSON.parse(srcResp.body);
                 let fileUrl = srcJson.sources?.[0]?.file || srcJson.sources?.[0]?.url || null;
                 if (!fileUrl && srcJson.enc) {
                     const key = Buffer.alloc(32);
@@ -284,7 +308,8 @@ async function resolveEpisodeStream(episodeId, category = 'sub') {
                 }
                 continue;
             }
-            const embedRes = await fetchUrl(candidateEmbed, { 'Referer': 'https://hianime.fm/' });
+            const embedRes = await fetchUrl(candidateUrl.toString(), { 'Referer': 'https://hianime.fm/' });
+            if (embedRes.status >= 400) continue;
             const blobMatch = embedRes.body.match(/window\.__P\s*=\s*"([^"]+)"/);
             if (!blobMatch) continue;
             const parsed = JSON.parse(deobfuscate(blobMatch[1]));
@@ -383,8 +408,12 @@ function fetchSegmentBuffer(segUrl, referer, retriesLeft = 3, provider = 'hianim
                         return rejectOnce(new Error(`Blocked insecure HTTP downgrade redirect for provider ${provider}`));
                     }
                     assertSafeHttpsUrl(nextUrl);
+                    const nextReferer = (() => {
+                        try { return new URL(u.toString()).origin === new URL(nextUrl).origin ? referer : ''; }
+                        catch { return ''; }
+                    })();
                     settled = true;
-                    return fetchSegmentBuffer(nextUrl, referer, retriesLeft, provider, redirectsLeft - 1).then(resolve, reject);
+                    return fetchSegmentBuffer(nextUrl, nextReferer, retriesLeft, provider, redirectsLeft - 1).then(resolve, reject);
                 } catch (err) {
                     return rejectOnce(err);
                 }

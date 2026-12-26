@@ -3,7 +3,7 @@ const { ANIME, MOVIES } = require('@consumet/extensions');
 const { createDefaultExtractorRegistry } = require('../extractors/hosterExtractors');
 const fmhyRegistry = require('../fmhyExtractors');
 const vpnClient = require('../vpnClient');
-const { assertSafeHttpsUrl } = require('../security');
+const { BoundedMap, httpAgent, httpsAgent, assertSafeHttpsUrl } = require('../security');
 
 const DEFAULT_ANIME_PROVIDERS = ['hianime'];
 const DEFAULT_MOVIE_PROVIDERS = ['flixhq', 'sflix', 'himovies', 'goku', 'dramacool'];
@@ -43,8 +43,10 @@ function createConsumetProvider(name) {
             return null;
     }
     const agent = vpnClient.getHttpsAgent(name);
-    if (agent && inst.client && inst.client.defaults) {
-        inst.client.defaults.httpsAgent = agent;
+    if (inst.client && inst.client.defaults) {
+        inst.client.defaults.httpsAgent = agent || httpsAgent;
+        if (!agent) inst.client.defaults.httpAgent = httpAgent;
+        inst.client.defaults.timeout = 15000;
     }
     return inst;
 }
@@ -52,7 +54,7 @@ function createConsumetProvider(name) {
 class CloudStreamRegistry {
     constructor(extractorRegistry = createDefaultExtractorRegistry()) {
         this.extractorRegistry = extractorRegistry;
-        this.feedCache = new Map();
+        this.feedCache = new BoundedMap(200, (v) => !v || Date.now() - v.ts >= 30 * 60 * 1000);
     }
 
     getConfig(query = {}) {

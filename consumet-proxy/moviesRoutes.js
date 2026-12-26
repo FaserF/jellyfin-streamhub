@@ -1,6 +1,7 @@
+const https = require('https');
 const express = require('express');
 const { MOVIES, META } = require('@consumet/extensions');
-const { BoundedMap, httpsAgent, assertSafeHttpsUrl, fetchHttpsUrl, signStreamPath, getSafeBaseUrl } = require('./security');
+const { BoundedMap, httpAgent, httpsAgent, assertSafeHttpsUrl, isSameOriginUrl, fetchHttpsUrl, signStreamPath, getSafeBaseUrl } = require('./security');
 const vpnClient = require('./vpnClient');
 const fmhyRegistry = require('./fmhyExtractors');
 
@@ -20,8 +21,10 @@ function createProviderInstance(name) {
         default: return null;
     }
     const agent = vpnClient.getHttpsAgent(name);
-    if (agent && inst.client && inst.client.defaults) {
-        inst.client.defaults.httpsAgent = agent;
+    if (inst.client && inst.client.defaults) {
+        inst.client.defaults.httpsAgent = agent || httpsAgent;
+        if (!agent) inst.client.defaults.httpAgent = httpAgent;
+        inst.client.defaults.timeout = 15000;
     }
     return inst;
 }
@@ -91,10 +94,16 @@ function rewriteMoviePlaylist(body, baseUrl, provider, episodeId, mediaId, reqBa
     const mediaQuery = mediaId ? `mediaId=${encodeURIComponent(mediaId)}` : '';
     const exp = Math.floor(Date.now() / 1000) + 6 * 3600;
 
-    const buildSignedUrl = (pathPart, extraQuery = '') => {
-        const sig = signStreamPath(pathPart, exp);
-        const authQ = sig ? `sig=${sig}&exp=${exp}` : '';
-        const q = [mediaQuery, extraQuery, authQ].filter(Boolean).join('&');
+    const buildSignedUrl = (pathPart, extraParams = {}) => {
+        const signParams = { ...(mediaId ? { mediaId } : {}), ...extraParams };
+        const sig = signStreamPath(pathPart, exp, signParams);
+        const parts = [];
+        if (mediaQuery) parts.push(mediaQuery);
+        for (const [k, v] of Object.entries(extraParams)) {
+            if (v !== undefined && v !== null && v !== '') parts.push(`${k}=${encodeURIComponent(v)}`);
+        }
+        if (sig) parts.push(`sig=${sig}&exp=${exp}`);
+        const q = parts.join('&');
         return `${reqBaseUrl}${pathPart}${q ? `?${q}` : ''}`;
     };
 
@@ -108,7 +117,7 @@ function rewriteMoviePlaylist(body, baseUrl, provider, episodeId, mediaId, reqBa
                 return trimmed.replace(/URI="([^"]+)"/, (_, uri) => {
                     const abs = resolveAbs(uri);
                     const pathPart = `/movies/${provider}/stream/${encodedEp}/variant.m3u8`;
-                    return `URI="${buildSignedUrl(pathPart, `u=${encodeURIComponent(abs)}`)}"`;
+                    return `URI="${buildSignedUrl(pathPart, { u: abs })}"`;
                 });
             }
             return line;
@@ -117,7 +126,7 @@ function rewriteMoviePlaylist(body, baseUrl, provider, episodeId, mediaId, reqBa
         const absUrl = resolveAbs(trimmed);
         if (trimmed.includes('.m3u8') || absUrl.includes('.m3u8')) {
             const pathPart = `/movies/${provider}/stream/${encodedEp}/variant.m3u8`;
-            return buildSignedUrl(pathPart, `u=${encodeURIComponent(absUrl)}`);
+            return buildSignedUrl(pathPart, { u: absUrl });
         }
 
         const segId = entry.nextSegId++;
@@ -129,6 +138,7 @@ function rewriteMoviePlaylist(body, baseUrl, provider, episodeId, mediaId, reqBa
 
 async function fetchCinemetaJson(path) {
     const resp = await fetchHttpsUrl(`https://v3-cinemeta.strem.io${path}`);
+    if (resp.status >= 400) throw new Error(`Cinemeta HTTP ${resp.status}`);
     return JSON.parse(resp.body);
 }
 
@@ -307,7 +317,8 @@ function createMoviesRouter(port) {
             const exp = Math.floor(Date.now() / 1000) + 6 * 3600;
             const encodedEp = encodeURIComponent(episodeId);
             const masterPath = `/movies/${providerName}/stream/${encodedEp}/master.m3u8`;
-            const sig = signStreamPath(masterPath, exp);
+            const mediaParam = mediaId ? { mediaId } : null;
+            const sig = signStreamPath(masterPath, exp, mediaParam);
             const qParts = [
                 mediaId ? `mediaId=${encodeURIComponent(mediaId)}` : '',
                 sig ? `sig=${sig}&exp=${exp}` : ''
@@ -315,7 +326,7 @@ function createMoviesRouter(port) {
 
             const subtitles = (entry.subtitles || []).map((s, idx) => {
                 const subPath = `/movies/${providerName}/stream/${encodedEp}/sub_${idx}.vtt`;
-                const subSig = signStreamPath(subPath, exp);
+                const subSig = signStreamPath(subPath, exp, mediaParam);
                 const subQ = [mediaId ? `mediaId=${encodeURIComponent(mediaId)}` : '', subSig ? `sig=${subSig}&exp=${exp}` : ''].filter(Boolean).join('&');
                 return {
                     lang: s.lang || 'Unknown',
@@ -342,6 +353,7 @@ function createMoviesRouter(port) {
         try {
             const entry = await resolveMovieEpisodeStream(provider, episodeId, mediaId);
             const resp = await fetchHttpsUrl(entry.masterUrl, { Referer: entry.referer }, 5, provider);
+            if (resp.status >= 400) return res.status(resp.status).send(`Upstream HTTP ${resp.status}`);
             const reqBaseUrl = getSafeBaseUrl(req, port);
             const rewritten = rewriteMoviePlaylist(resp.body, entry.masterUrl, provider, episodeId, mediaId, reqBaseUrl, entry);
             res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
@@ -358,10 +370,19 @@ function createMoviesRouter(port) {
         const variantUrl = String(req.query.u || '').trim();
         if (!variantUrl) return res.status(400).send('Missing variant URL parameter');
 
+        let safeVariantUrl;
         try {
-            const safeVariantUrl = assertSafeHttpsUrl(variantUrl).toString();
+            safeVariantUrl = assertSafeHttpsUrl(variantUrl).toString();
+        } catch (err) {
+            return res.status(400).send(`Invalid or blocked variant URL: ${err.message}`);
+        }
+        try {
             const entry = await resolveMovieEpisodeStream(provider, episodeId, mediaId);
+            if (!isSameOriginUrl(safeVariantUrl, entry.masterUrl)) {
+                return res.status(403).send('Variant URL origin does not match master playlist');
+            }
             const resp = await fetchHttpsUrl(safeVariantUrl, { Referer: entry.referer }, 5, provider);
+            if (resp.status >= 400) return res.status(resp.status).send(`Upstream HTTP ${resp.status}`);
             const reqBaseUrl = getSafeBaseUrl(req, port);
             const rewritten = rewriteMoviePlaylist(resp.body, safeVariantUrl, provider, episodeId, mediaId, reqBaseUrl, entry);
             res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
@@ -381,19 +402,35 @@ function createMoviesRouter(port) {
             if (!segUrl) return res.status(404).send('Segment not found');
             const safeUrl = assertSafeHttpsUrl(segUrl).toString();
             const agent = vpnClient.getHttpsAgent(provider) || httpsAgent;
-            const upstreamReq = require('https').get(safeUrl, {
+            const upstreamReq = https.get(safeUrl, {
                 agent,
+                timeout: 15000,
                 headers: { Referer: entry.referer, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
             }, (upstreamRes) => {
-                res.writeHead(upstreamRes.statusCode, {
+                const status = upstreamRes.statusCode || 502;
+                if (status >= 400) {
+                    upstreamRes.resume();
+                    if (!res.headersSent) res.status(status).send(`Upstream segment HTTP ${status}`);
+                    return;
+                }
+                upstreamRes.on('error', () => {
+                    if (!res.headersSent) res.status(502).send('Upstream segment stream error');
+                    else if (!res.writableEnded) res.destroy();
+                });
+                res.writeHead(status, {
                     'Content-Type': 'video/mp2t',
                     'Access-Control-Allow-Origin': '*',
                     'Cache-Control': 'public, max-age=3600'
                 });
                 upstreamRes.pipe(res);
             });
+            upstreamReq.on('timeout', () => upstreamReq.destroy(new Error('Segment request timed out')));
             upstreamReq.on('error', (e) => {
                 if (!res.headersSent) res.status(502).send(e.message);
+                else if (!res.writableEnded) res.destroy();
+            });
+            req.on('close', () => {
+                if (!res.writableEnded) upstreamReq.destroy();
             });
         } catch (err) {
             if (!res.headersSent) res.status(500).send(err.message);
@@ -408,6 +445,7 @@ function createMoviesRouter(port) {
             const sub = (entry.subtitles || [])[parseInt(idx, 10)];
             if (!sub || !sub.url) return res.status(404).send('Subtitle not found');
             const resp = await fetchHttpsUrl(sub.url, { Referer: entry.referer }, 5, provider);
+            if (resp.status >= 400) return res.status(resp.status).send(`Upstream HTTP ${resp.status}`);
             res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
             res.setHeader('Access-Control-Allow-Origin', '*');
             res.setHeader('Cache-Control', 'public, max-age=3600');

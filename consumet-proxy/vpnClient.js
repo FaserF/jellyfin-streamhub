@@ -3,6 +3,9 @@ const https = require('https');
 const net = require('net');
 const tls = require('tls');
 const { URL } = require('url');
+const { dohFallbackLookup, isBlockedIp } = require('./security');
+
+const MAX_CONNECT_HEADER_BYTES = 64 * 1024;
 
 const UNCERTAIN_PROVIDERS = new Set([
     'hianime', 'gogoanime', 'zoro', 'animepahe', 'animekai', 'zoko', 'animegg', 'animeheaven',
@@ -15,17 +18,20 @@ const UNCERTAIN_PROVIDERS = new Set([
 
 class HttpProxyHttpsAgent extends https.Agent {
     constructor(proxyUrl, options = {}) {
-        super({ keepAlive: true, minVersion: 'TLSv1.2', ...options });
+        const { lookupFn, connectFn, ...agentOpts } = options;
+        super({ keepAlive: true, minVersion: 'TLSv1.2', ...agentOpts });
         this.proxy = new URL(proxyUrl);
+        this.lookupFn = typeof lookupFn === 'function' ? lookupFn : dohFallbackLookup;
+        this.connectFn = typeof connectFn === 'function' ? connectFn : net.connect;
     }
 
     createConnection(options, callback) {
         const proxyHost = this.proxy.hostname;
         const proxyPort = parseInt(this.proxy.port || '8888', 10);
-        const targetHost = options.host || options.hostname;
-        const targetPort = options.port || 443;
+        const targetHost = String(options.host || options.hostname || '').trim();
+        const bareTarget = targetHost.replace(/^\[|\]$/g, '').toLowerCase();
+        const targetPort = parseInt(options.port || 443, 10);
 
-        const socket = net.connect(proxyPort, proxyHost);
         let settled = false;
         const done = (err, res) => {
             if (settled) return;
@@ -33,40 +39,88 @@ class HttpProxyHttpsAgent extends https.Agent {
             if (callback) callback(err, res);
         };
 
-        socket.setTimeout(15000, () => {
-            socket.destroy(new Error('VPN proxy CONNECT timeout'));
-        });
-        socket.on('error', (err) => done(err));
-        socket.on('connect', () => {
-            const authHeader = (this.proxy.username || this.proxy.password)
-                ? `Proxy-Authorization: Basic ${Buffer.from(`${decodeURIComponent(this.proxy.username)}:${decodeURIComponent(this.proxy.password)}`).toString('base64')}\r\n`
-                : '';
-            socket.write(`CONNECT ${targetHost}:${targetPort} HTTP/1.1\r\nHost: ${targetHost}:${targetPort}\r\n${authHeader}Connection: Keep-Alive\r\n\r\n`);
-        });
+        if (!bareTarget || /[\r\n\s]/.test(bareTarget)) {
+            process.nextTick(() => done(new Error(`Invalid VPN proxy CONNECT target host: ${targetHost}`)));
+            return;
+        }
+        if (net.isIP(bareTarget) === 0 && !bareTarget.includes('.')) {
+            process.nextTick(() => done(new Error(`Blocked single-label CONNECT target hostname: ${targetHost}`)));
+            return;
+        }
 
-        let buffer = Buffer.alloc(0);
-        const onData = (chunk) => {
-            buffer = Buffer.concat([buffer, chunk]);
-            const headerEnd = buffer.indexOf('\r\n\r\n');
-            if (headerEnd === -1) return;
-
-            socket.removeListener('data', onData);
-            const head = buffer.slice(0, headerEnd).toString('utf8');
-            const statusLine = head.split('\r\n')[0] || '';
-            if (!statusLine.includes(' 200 ')) {
-                socket.destroy();
-                return done(new Error(`VPN proxy CONNECT failed: ${statusLine}`));
-            }
-
-            const tlsSocket = tls.connect({
-                socket,
-                servername: options.servername || targetHost,
-                minVersion: 'TLSv1.2'
+        const openTunnel = () => {
+            const socket = this.connectFn(proxyPort, proxyHost);
+            socket.setTimeout(15000, () => {
+                socket.destroy(new Error('VPN proxy CONNECT timeout'));
             });
-            tlsSocket.on('error', (err) => done(err));
-            done(null, tlsSocket);
+            socket.on('error', (err) => done(err));
+            socket.on('connect', () => {
+                const authHeader = (this.proxy.username || this.proxy.password)
+                    ? `Proxy-Authorization: Basic ${Buffer.from(`${decodeURIComponent(this.proxy.username)}:${decodeURIComponent(this.proxy.password)}`).toString('base64')}\r\n`
+                    : '';
+                socket.write(`CONNECT ${targetHost}:${targetPort} HTTP/1.1\r\nHost: ${targetHost}:${targetPort}\r\n${authHeader}Connection: Keep-Alive\r\n\r\n`);
+            });
+
+            let buffer = Buffer.alloc(0);
+            const onData = (chunk) => {
+                if (buffer.length + chunk.length > MAX_CONNECT_HEADER_BYTES) {
+                    const candidate = Buffer.concat([buffer, chunk]);
+                    const end = candidate.indexOf('\r\n\r\n');
+                    if (end === -1 || end > MAX_CONNECT_HEADER_BYTES) {
+                        socket.removeListener('data', onData);
+                        socket.destroy();
+                        return done(new Error('VPN proxy CONNECT response headers exceeded 64KB limit'));
+                    }
+                    buffer = candidate;
+                } else {
+                    buffer = Buffer.concat([buffer, chunk]);
+                }
+                const headerEnd = buffer.indexOf('\r\n\r\n');
+                if (headerEnd === -1) return;
+
+                socket.removeListener('data', onData);
+                const head = buffer.slice(0, headerEnd).toString('utf8');
+                const statusLine = head.split('\r\n')[0] || '';
+                if (!/^HTTP\/1\.[01]\s+200(?:\s|$)/.test(statusLine)) {
+                    socket.destroy();
+                    return done(new Error(`VPN proxy CONNECT failed: ${statusLine}`));
+                }
+
+                socket.setTimeout(0);
+                const remainder = buffer.slice(headerEnd + 4);
+                if (remainder.length > 0) {
+                    socket.unshift(remainder);
+                }
+
+                const servername = options.servername || (net.isIP(bareTarget) === 0 ? bareTarget : undefined);
+                const tlsSocket = tls.connect({
+                    socket,
+                    servername,
+                    minVersion: 'TLSv1.2'
+                });
+                tlsSocket.on('error', (err) => done(err));
+                done(null, tlsSocket);
+            };
+            socket.on('data', onData);
         };
-        socket.on('data', onData);
+
+        if (net.isIP(bareTarget) !== 0) {
+            if (isBlockedIp(bareTarget)) {
+                process.nextTick(() => done(new Error(`Blocked private/reserved CONNECT target IP: ${targetHost}`)));
+                return;
+            }
+            openTunnel();
+            return;
+        }
+
+        this.lookupFn(bareTarget, (err, address) => {
+            if (err) return done(err);
+            const resolved = typeof address === 'string' ? address : (address && address.address);
+            if (!resolved || isBlockedIp(resolved)) {
+                return done(new Error(`Blocked non-public resolved CONNECT target IP for ${targetHost}`));
+            }
+            openTunnel();
+        });
     }
 }
 
@@ -204,11 +258,22 @@ async function getVpnStatus() {
     };
 }
 
+function destroyAgents() {
+    if (cachedHttpsAgent) {
+        cachedHttpsAgent.destroy();
+        cachedHttpsAgent = null;
+        cachedProxyUrl = '';
+    }
+}
+
 module.exports = {
+    HttpProxyHttpsAgent,
+    MAX_CONNECT_HEADER_BYTES,
     getVpnConfig,
     isUncertainProvider,
     shouldUseVpn,
     ensureVpnStarted,
     getHttpsAgent,
+    destroyAgents,
     getVpnStatus
 };

@@ -53,6 +53,7 @@ registry.register('archive', {
     async search(query) {
         const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(query)}+AND+mediatype%3Amovies+AND+format%3A%22MPEG4%22&fl[]=identifier,title,year&rows=8&output=json`;
         const resp = await fetchHttpsUrl(url);
+        if (resp.status >= 400) throw new Error(`Archive.org HTTP ${resp.status}`);
         const data = JSON.parse(resp.body);
         return ((data.response && data.response.docs) || []).map((d) => ({
             id: d.identifier,
@@ -66,6 +67,7 @@ registry.register('archive', {
     },
     async fetchMediaInfo(id) {
         const resp = await fetchHttpsUrl(`https://archive.org/metadata/${encodeURIComponent(id)}`);
+        if (resp.status >= 400) throw new Error(`Archive.org HTTP ${resp.status}`);
         const data = JSON.parse(resp.body);
         const meta = data.metadata || {};
         return {
@@ -78,6 +80,7 @@ registry.register('archive', {
     },
     async fetchEpisodeSources(episodeId) {
         const resp = await fetchHttpsUrl(`https://archive.org/metadata/${encodeURIComponent(episodeId)}`);
+        if (resp.status >= 400) throw new Error(`Archive.org HTTP ${resp.status}`);
         const data = JSON.parse(resp.body);
         const files = data.files || [];
         const mp4 = files.find((f) => f.name && f.name.endsWith('.mp4') && (!f.format || f.format.includes('MPEG4')))
