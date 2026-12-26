@@ -47,11 +47,11 @@ public class ProgressiveFileStreamerTests
             var writer = Task.Run(async () =>
             {
                 await File.WriteAllBytesAsync(partPath, chunk1, TestContext.Current.CancellationToken);
-                await Task.Delay(150);
+                await Task.Delay(150, TestContext.Current.CancellationToken);
                 await using (var fs = new FileStream(partPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
                 {
-                    await fs.WriteAsync(chunk2);
-                    await fs.FlushAsync();
+                    await fs.WriteAsync(chunk2, TestContext.Current.CancellationToken);
+                    await fs.FlushAsync(TestContext.Current.CancellationToken);
                 }
 
                 await Task.Delay(100);

@@ -166,10 +166,12 @@ public sealed class HighRiskServicesCoverageTests
             var sourceFile = Path.Combine(tempRoot, "keep-me.mkv");
             await File.WriteAllTextAsync(sourceFile, "video-bytes", ct);
 
+            var libMock = new Mock<ILibraryManager>();
+            libMock.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns([]);
             var sync = new Mock<IAnimeSyncService>();
             sync.Setup(s => s.ResolveDedicatedStorageRoot()).Returns(Path.Combine(tempRoot, "target"));
             var svc = new AnimeRcloneMigrationService(
-                new Mock<ILibraryManager>().Object,
+                libMock.Object,
                 sync.Object,
                 new HttpClient(),
                 NullLogger<AnimeRcloneMigrationService>.Instance);

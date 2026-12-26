@@ -248,6 +248,10 @@ public partial class AnimeRcloneMigrationService
             IncludeItemTypes = new[] { BaseItemKind.Series, BaseItemKind.Movie },
             Recursive = true
         });
+        if (items is null || items.Count == 0)
+        {
+            return results;
+        }
 
         var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in items)

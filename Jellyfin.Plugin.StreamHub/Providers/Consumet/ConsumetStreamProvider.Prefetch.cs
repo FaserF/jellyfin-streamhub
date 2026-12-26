@@ -125,6 +125,12 @@ public partial class ConsumetStreamProvider
             return false;
         }
 
+        if (!Uri.TryCreate(streamUrl, UriKind.Absolute, out var parsed) ||
+            (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps))
+        {
+            return false;
+        }
+
         var match = System.Text.RegularExpressions.Regex.Match(
             streamUrl,
             @"consumet/[^/]+/(?<id>[^/?]+)\.mkv",
