@@ -20,7 +20,7 @@ jobs:
       contents: write
       pull-requests: write
       packages: read
-    uses: FaserF/repo-template/.github/workflows/reusable-ci.yml@v8
+    uses: FaserF/repo-template/.github/workflows/reusable-ci.yml@v11
     with:
       project_type: "jellyfin-plugin"
     secrets: inherit
