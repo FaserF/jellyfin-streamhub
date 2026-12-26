@@ -67,3 +67,7 @@ preflight:
   - package-lock.json
   - CHANGELOG.md
   - AGENTS.md
+line_limit:
+  exclude:
+  - path: Jellyfin.Plugin.StreamHub/Configuration/ui/ui-core.js
+    reason: Vendored shared UI bundle synced from FaserF/repo-template
