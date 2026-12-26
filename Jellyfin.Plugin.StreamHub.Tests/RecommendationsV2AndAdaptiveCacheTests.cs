@@ -302,7 +302,7 @@ public class RecommendationsV2AndAdaptiveCacheTests
                 UseCache = true,
                 IncludeCatchUpNewEpisodes = true,
                 Surface = "launcher_quick_picker"
-            }, config);
+            }, config, TestContext.Current.CancellationToken);
 
             Assert.True(feed.CacheHit);
             Assert.Equal(0, handler.RequestCount); // 0 live AI tokens!

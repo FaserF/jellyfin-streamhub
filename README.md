@@ -1,7 +1,7 @@
 <!-- readme:header-start -->
 <!-- ha-marketplace:exclude-start -->
 <p align="center">
-  <img src="https://capsule-render.vercel.app/api?type=waving&color=aa5cc3&height=200&section=header&text=jellyfin-streamhub&fontSize=44&fontColor=ffffff&fontAlignY=40&desc=Universal%20multi-platform%20streaming%20%26%20download%20hub%20for%20Jellyfin%3A%20AnimeKai%2C%20Live-Action%20M...&descAlignY=68&descSize=18" alt="jellyfin-streamhub Banner" width="100%">
+  <img src="https://capsule-render.vercel.app/api?type=waving&color=aa5cc3&height=200&section=header&text=jellyfin-streamhub&fontSize=44&fontColor=ffffff&fontAlignY=40&desc=Universal%20multi-platform%20streaming%20%26%20download%20hub%20for%20Jellyfin%3A%20Anime%2C%20Live-Action%20M...&descAlignY=68&descSize=18" alt="jellyfin-streamhub Banner" width="100%">
 </p>
 <!-- ha-marketplace:exclude-end -->
 
@@ -15,13 +15,13 @@
 [![Documentation](https://img.shields.io/badge/docs-Astro_Starlight-blue.svg?style=flat-square)](https://faserf.github.io/jellyfin-streamhub/)
 <!-- ha-marketplace:exclude-end -->
 
-Universal multi-platform streaming & download hub for Jellyfin: AnimeKai, Live-Action Movies/TV, CloudStream, and Mediathek (ARD, ZDF, ORF, SRF, KiKA, ARTE, 3sat).
+Universal multi-platform streaming & download hub for Jellyfin: Anime, Live-Action Movies/TV, CloudStream, and Mediathek (ARD, ZDF, ORF, SRF, KiKA, ARTE, 3sat).
 
 ## 🧭 Quick Links
 
 | | | | |
 | :--- | :--- | :--- | :--- |
-| [📖 Docs](https://faserf.github.io/jellyfin-streamhub/) | [✨ Features](#-features) | [📦 Installation](#-installation) | [🐛 Issues](https://github.com/FaserF/jellyfin-streamhub/issues) |
+| [📖 Docs](https://faserf.github.io/jellyfin-streamhub/) | [✨ Features](docs/features.md) | [📦 Installation](#-installation) | [🐛 Issues](https://github.com/FaserF/jellyfin-streamhub/issues) |
 | [🛡️ Security](SECURITY.md) | [🤝 Contributing](#-contributing) | [❤️ Support](#-support-this-project) | [📄 License](#-license) |
 <!-- readme:header-end -->
 
@@ -30,18 +30,18 @@ Universal multi-platform streaming & download hub for Jellyfin: AnimeKai, Live-A
 
 > Explore the website & interactive documentation at **[https://faserf.github.io/jellyfin-streamhub/](https://faserf.github.io/jellyfin-streamhub/)** — featuring full-text search, dark/light mode, configuration guides, and FAQ.
 
-[⚙️ Configuration](https://faserf.github.io/jellyfin-streamhub/configuration/) · [✨ Features](https://faserf.github.io/jellyfin-streamhub/features/) · [🛡️ Security](https://faserf.github.io/jellyfin-streamhub/security/) · [📄 Consumet Setup](https://faserf.github.io/jellyfin-streamhub/consumet-setup/) · [📄 Credits And Legal](https://faserf.github.io/jellyfin-streamhub/credits-and-legal/) · [📄 Newsletter](https://faserf.github.io/jellyfin-streamhub/newsletter/) · [📄 Providers](https://faserf.github.io/jellyfin-streamhub/providers/) · [📄 Seerr And Arr](https://faserf.github.io/jellyfin-streamhub/seerr-and-arr/)
+[⚙️ Configuration](https://faserf.github.io/jellyfin-streamhub/configuration/) · [✨ Features](https://faserf.github.io/jellyfin-streamhub/features/) · [🛡️ Security](SECURITY.md) · [📄 Consumet Setup](https://faserf.github.io/jellyfin-streamhub/consumet-setup/) · [📄 Credits And Legal](https://faserf.github.io/jellyfin-streamhub/credits-and-legal/) · [📄 Newsletter](https://faserf.github.io/jellyfin-streamhub/newsletter/) · [📄 Providers](https://faserf.github.io/jellyfin-streamhub/providers/) · [📄 Seerr And Arr](https://faserf.github.io/jellyfin-streamhub/seerr-and-arr/)
 <!-- readme:docs-end -->
 
 <!-- readme:auto-start -->
 
 ## 🏗️ Architecture Overview
 
-Universal multi-platform streaming & download hub for Jellyfin: AnimeKai, Live-Action Movies/TV, CloudStream, and Mediathek (ARD, ZDF, ORF, SRF, KiKA, ARTE, 3sat). (`v1.0.1-dev0`)
+Universal multi-platform streaming & download hub for Jellyfin: Anime, Live-Action Movies/TV, CloudStream, and Mediathek (ARD, ZDF, ORF, SRF, KiKA, ARTE, 3sat). (`v1.0.1-dev0`)
 
 - **Type:** `jellyfin-plugin`
 - **Repository:** `https://github.com/FaserF/jellyfin-streamhub`
-- **Detected CLI Flags:** 17 option(s)
+- **Configuration:** Managed in **Jellyfin Dashboard → Plugins → StreamHub** (see [docs/configuration.md](docs/configuration.md))
 
 ## 📋 Prerequisites
 
@@ -57,25 +57,8 @@ cd jellyfin-streamhub
 
 ## ⚙️ Configuration
 
-| Flag | Scope | Type | Description |
-| :--- | :--- | :--- | :--- |
-| `--captions` | `cli` | `option` | Detected CLI option |
-| `--changelog-file` | `cli` | `option` | Detected CLI option |
-| `--channel` | `cli` | `option` | Detected CLI option |
-| `--format` | `cli` | `option` | Detected CLI option |
-| `--language` | `cli` | `option` | Detected CLI option |
-| `--manifest-path` | `cli` | `option` | Detected CLI option |
-| `--out-dir` | `cli` | `option` | Detected CLI option |
-| `--quality` | `cli` | `option` | Detected CLI option |
-| `--rclone-target` | `cli` | `option` | Detected CLI option |
-| `--remove` | `cli` | `option` | Detected CLI option |
-| `--repo` | `cli` | `option` | Detected CLI option |
-| `--season` | `cli` | `option` | Detected CLI option |
-| `--tag` | `cli` | `option` | Detected CLI option |
-| `--update-meta` | `cli` | `option` | Detected CLI option |
-| `--url` | `cli` | `option` | Detected CLI option |
-| `--version` | `cli` | `option` | Detected CLI option |
-| `--zip-path` | `cli` | `option` | Detected CLI option |
+All plugin settings are configured in **Jellyfin Dashboard → Plugins → StreamHub** and persisted in `Jellyfin.Plugin.StreamHub.xml`.
+See the full reference in [docs/configuration.md](docs/configuration.md) (including [VPN & Privacy](docs/vpn-and-privacy.md), [Providers](docs/providers.md), and [Seerr & `*Arr`](docs/seerr-and-arr.md)).
 
 ## 🔗 Automatic FaserF Ecosystem Connectors
 

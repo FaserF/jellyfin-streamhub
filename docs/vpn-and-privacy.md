@@ -8,13 +8,15 @@
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `VpnMode` | `Off` | Proxy mode: `Off`, `HttpProxy`, `Socks5Proxy`, or `KomodoOnDemand`. |
-| `VpnProxyUrl` | `http://gluetun:8888` | HTTP (`:8888`) or SOCKS5 (`socks5://gluetun:1080`) proxy endpoint. |
-| `VpnRouteScope` | `UncertainOnly` | `UncertainOnly` (routes scraper & stream traffic via VPN while keeping AniList/Jikan/TVMaze direct) or `AllExternal`. |
-| `VpnAutoStartKomodoUrl` | `""` | Optional Komodo Core API URL for on-demand VPN stack wake. |
-| `VpnAutoStartKomodoApiKey` / `Secret` | `""` | Komodo API credentials (`X-Api-Key` / `X-Api-Secret`). |
-| `VpnAutoStartKomodoStackName` | `"vpn"` | Komodo stack name to deploy on demand (`KomodoOnDemand`). |
-| `VpnIdleShutdownMinutes` | `15` | Automatically stops the on-demand VPN stack after `N` minutes without active streams (`0` = never auto-stop). |
+| `EnableVpn` | `false` | Master toggle enabling universal VPN routing for legally uncertain providers. |
+| `VpnMode` | `Off` | Proxy mode: `"Off"`, `"HttpProxy"`, `"Socks5Proxy"`, or `"KomodoOnDemand"`. |
+| `VpnProxyUrl` | `""` | HTTP/SOCKS5 proxy URL exposed by the VPN container (e.g. `http://vpn-proxy:8888` or `socks5://gluetun:1080`). |
+| `VpnRouteScope` | `UncertainOnly` | Routing scope: `"UncertainOnly"` (routes scraper & stream traffic via VPN while keeping metadata APIs direct) or `"All"`. |
+| `VpnPreferredCountry` | `CH` | Preferred VPN exit country code (`CH`, `NL`, `AL`, `DE`, `US`, `GB`). |
+| `VpnKomodoUrl` | `""` | Komodo Core API URL for on-demand VPN stack startup (e.g. `http://127.0.0.1:9120`). |
+| `VpnKomodoApiKey` | `""` | Komodo API Key (`X-Api-Key`) for on-demand VPN stack startup. |
+| `VpnKomodoApiSecret` | `""` | Komodo API Secret (`X-Api-Secret`) for on-demand VPN stack startup. |
+| `VpnKomodoStackId` | `""` | Komodo Stack ID for the VPN container (e.g. `privado-exit-node`). |
 
 ---
 

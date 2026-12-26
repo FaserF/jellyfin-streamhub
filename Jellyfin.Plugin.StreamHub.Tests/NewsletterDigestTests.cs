@@ -118,7 +118,7 @@ public class NewsletterDigestTests
                 preferencesStore: new NewsletterUserPreferencesStore(tempPrefs),
                 cacheStore: cacheStore);
 
-            var digest = await svc.BuildWeeklyDigestForUserAsync(userId, new PluginConfiguration { NewsletterLanguage = "de" });
+            var digest = await svc.BuildWeeklyDigestForUserAsync(userId, new PluginConfiguration { NewsletterLanguage = "de" }, cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(digest.CacheHit);
             Assert.Equal("de", digest.Language);
             Assert.Single(digest.NewInJellyfinForYou);
@@ -198,7 +198,7 @@ public class NewsletterDigestTests
 
             var store = new NewsletterUserPreferencesStore(tempPrefs);
             var uid = Guid.NewGuid();
-            var def = await store.GetOrDefaultAsync(uid, "bob");
+            var def = await store.GetOrDefaultAsync(uid, "bob", TestContext.Current.CancellationToken);
             Assert.False(def.IncludeWatchedOrInProgress);
 
             await store.UpsertAsync(new NewsletterUserPreference
@@ -207,10 +207,10 @@ public class NewsletterDigestTests
                 Username = "bob",
                 Enabled = true,
                 IncludeWatchedOrInProgress = true
-            });
+            }, TestContext.Current.CancellationToken);
 
             var reloaded = new NewsletterUserPreferencesStore(tempPrefs);
-            var loaded = await reloaded.GetAsync(uid);
+            var loaded = await reloaded.GetAsync(uid, TestContext.Current.CancellationToken);
             Assert.NotNull(loaded);
             Assert.True(loaded!.IncludeWatchedOrInProgress);
         }

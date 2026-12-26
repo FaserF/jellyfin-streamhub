@@ -16,7 +16,7 @@
 ## 2. Jellyfin Plugin (.NET)
 
 - Build locally with `./build-local.ps1` (synced from `FaserF/repo-template`); preserve Jellyfin ABI compatibility.
-- Run `dotnet test` (when present) and keep `nuget.config` / `global.json` aligned with template SSoT.
+- Run `dotnet test` (active xUnit suite in `Jellyfin.Plugin.StreamHub.Tests/`) and keep `nuget.config` / `global.json` aligned with template SSoT.
 
 ## 3. Fix & Push Plugin Bugs Upstream
 

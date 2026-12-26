@@ -11,13 +11,34 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
   packages: read
 
 jobs:
   ci:
+    permissions:
+      contents: write
+      pull-requests: write
+      packages: read
     uses: FaserF/repo-template/.github/workflows/reusable-ci.yml@v8
     with:
-      project_type: "generic"
+      project_type: "jellyfin-plugin"
     secrets: inherit
+
+  consumet-proxy-test:
+    name: Consumet Proxy Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: consumet-proxy
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: consumet-proxy/package-lock.json
+      - run: npm ci && npm test

@@ -72,7 +72,7 @@ All external providers default to **disabled (`false`)** on a fresh install unti
 
 ## 7. Universal YouTube Fan-Dub Fallback (`YouTubeFanDubService`)
 
-- **What it is:** When Consumet/HiAnime lacks an official English dub (e.g., *The King's Avatar*), AnimeKai can automatically expose an **English (YouTube Fan-Dub)** version alongside the Consumet Original/Sub stream by delegating to **FaserF's `Jellyfin.Plugin.YouTube`** (`/api/youtubePlugin/*`).
+- **What it is:** When Consumet/HiAnime lacks an official English dub (e.g., *The King's Avatar*), StreamHub can automatically expose an **English (YouTube Fan-Dub)** version alongside the Consumet Original/Sub stream by delegating to **FaserF's `Jellyfin.Plugin.YouTube`** (`/api/youtubePlugin/*`).
 - **Modes (`YouTubeFanDubMode`):**
   - `Hybrid` *(default)*: Muxes YouTube's `/api/youtubePlugin/stream/{videoId}/audio.m4a` onto the Consumet MKV when durations match within `<= 5s`; otherwise plays the standalone YouTube video stream.
   - `AudioMux` / `Standalone`: Force either mode explicitly.
@@ -83,7 +83,7 @@ All external providers default to **disabled (`false`)** on a fresh install unti
 ## 8. Mediathek (`mediathek`) — Public-Service VOD & Downloads
 
 - **What it is:** Full 1:1 integration of public-service broadcaster Mediatheken (ARD, ZDF, ORF, SRF, KiKA, ARTE, 3sat) powered by [MediathekViewWeb](https://mediathekviewweb.de/) and [CatNoir2006/jellyfin-plugin-MediathekViewDL](https://github.com/CatNoir2006/jellyfin-plugin-MediathekViewDL).
-- **Category & Storage:** Isolated in the **Mediathek** category (`/data/mediathek/tv` and `/data/mediathek/movies`), separate from **AnimeKai** (`/data/animekai`) and **Live-Action** (`/data/streams/{movies,tv}`).
+- **Category & Storage:** Isolated in the **Mediathek** category (`/data/mediathek/tv` and `/data/mediathek/movies`), separate from **Anime** (`/data/animekai`) and **Live-Action** (`/data/streams/{movies,tv}`).
 - **Provisioning Modes:** `Stream` (`.strm` pointers with pre-populated `IMediaSourceProvider` metadata) or `Download` (local FFmpeg/HTTPS video, subtitle, and audio downloads with SQLite duplicate protection).
 - **Smart Requesting & Subscriptions:** Maintain a curated list of shows via `Subscriptions` or `POST /StreamHub/Mediathek/Request` so only requested series/topics are provisioned.
 - **Additional Capabilities:** Missing Episodes Sync, Virtual Mediathek Library Sync, Multi-Source Instance Merging, `MediathekChannel`, Mediathek Top Streams, Mediathek Recommendations, Home Screen Sections, and Seerr/Newznab bridges (all independently configurable).

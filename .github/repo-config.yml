@@ -34,7 +34,7 @@ readme:
   owner: FaserF
   repo_name: jellyfin-streamhub
   title: jellyfin-streamhub
-  tagline: 'Universal multi-platform streaming & download hub for Jellyfin: AnimeKai,
+  tagline: 'Universal multi-platform streaming & download hub for Jellyfin: Anime,
     Live-Action Movies/TV, CloudStream, and Mediathek (ARD, ZDF, ORF, SRF, KiKA, ARTE,
     3sat).'
   docs_url: https://faserf.github.io/jellyfin-streamhub/

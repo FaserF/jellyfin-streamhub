@@ -37,17 +37,19 @@
 
 ## 4. Cloud / Rclone → `.strm` Migration
 
-Reclaim storage on `rclone` or remote mounts by migrating eligible anime series and movies to verified AnimeKai `.strm` pointers:
+Reclaim storage on `rclone` or remote mounts by migrating eligible anime series and movies to verified StreamHub `.strm` pointers:
 
-- **Dry-Run (`POST /StreamHub/Migration/DryRun`):** Scans a source root, compares resolution and audio languages against AnimeKai, flags `2160p`/`4K`, `Remux`, lossless audio (`DTS-HD`, `TrueHD`, `FLAC`), or German/English dub advantages as `WarnBetterQuality` (skipped by default), and returns a `PlanId` with zero filesystem changes.
-- **Report (`GET /StreamHub/Migration/Report/{planId}`):** Inspect the generated migration plan.
+- **Dry-Run (`POST /StreamHub/Migration/DryRun`):** Scans a source root, compares resolution and audio languages against StreamHub's anime catalog, flags `2160p`/`4K`, `Remux`, lossless audio (`DTS-HD`, `TrueHD`, `FLAC`), or German/English dub advantages as `WarnBetterQuality` (skipped by default), and returns a `PlanId` with zero filesystem changes.
+- **Report (`GET /StreamHub/Migration/Report`):** Inspect the most recent migration dry-run or execution report.
+- **Consumet → Direct (`POST /StreamHub/Migration/ConsumetToDirect?dryRun=true`):** Migrates legacy Consumet `.strm` entries to direct streaming endpoints.
+- **Audit Direct `.strm`s (`POST /StreamHub/Migration/AuditDirectStrms?dryRun=true`):** Audits and repairs broken or outdated direct `.strm` pointers.
 - **Confirmed Execution (`POST /StreamHub/Migration/Execute`):** Requires `planId` and `confirmDelete: true` (plus optional `overrideKeys`). Verifies stream reachability on `consumet-proxy` before deleting any source file.
 
 ---
 
 ## 5. REST API Reference
 
-All endpoints under `/StreamHub/*` (with legacy `/Rezero/*` compatibility):
+Primary endpoints live under `/StreamHub/*` (legacy `/AnimeKai/*` and `/Rezero/*` routes remain registered as backwards-compatibility aliases):
 
 | Method & Path | Description |
 |---|---|
@@ -61,7 +63,10 @@ All endpoints under `/StreamHub/*` (with legacy `/Rezero/*` compatibility):
 | `GET /StreamHub/Newznab` | Newznab XML/JSON indexer endpoint for Prowlarr/Sonarr/Radarr. |
 | `GET /StreamHub/Sabnzbd/api` | SABnzbd emulation API for Sonarr/Radarr. |
 | `GET /StreamHub/Vpn/Status` / `POST /StreamHub/Vpn/Start` | VPN proxy status and on-demand wake. |
-| `POST /StreamHub/Migration/{DryRun,Execute}` | Cloud/Rclone to `.strm` migration workflow. |
+| `GET /StreamHub/ui/{asset}` | Modular configuration UI assets (legacy alias: `/AnimeKai/ui/{asset}`). |
+| `GET /StreamHub/MovieTv/Stream` | Signed Movie/TV remux stream (legacy alias: `/MovieTv/Stream`). |
+| `GET /StreamHub/Migration/Report` | Latest migration dry-run or execution report. |
+| `POST /StreamHub/Migration/{DryRun,Execute,ConsumetToDirect,AuditDirectStrms}` | Rclone/Consumet migration and direct `.strm` audit workflows. |
 
 ---
 

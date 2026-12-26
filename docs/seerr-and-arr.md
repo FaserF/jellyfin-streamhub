@@ -26,7 +26,7 @@
 
 ## 2. Prowlarr, Sonarr & Radarr Setup (`*Arr`)
 
-AnimeKai exposes a built-in **Newznab Indexer** and **SABnzbd Download Client** so Sonarr and Radarr can grab instant `.strm` releases (or remuxed `.mkv` files) automatically.
+StreamHub exposes a built-in **Newznab Indexer** and **SABnzbd Download Client** so Sonarr and Radarr can grab instant `.strm` releases (or remuxed `.mkv` files) automatically. All endpoints use `/StreamHub/*` as the primary prefix (with legacy `/AnimeKai/*` and `/Rezero/*` route aliases preserved for backwards compatibility).
 
 ### Step 1: Copy API Key
 
@@ -35,7 +35,7 @@ Open **Jellyfin Dashboard → Plugins → StreamHub** and copy the auto-generate
 ### Step 2: Add Download Client in Sonarr / Radarr
 
 - **Type:** `SABnzbd`
-- **Name:** `AnimeKai`
+- **Name:** `StreamHub`
 - **Host:** `jellyfin` (or your Jellyfin IP/hostname)
 - **Port:** `8096`
 - **URL Base:** `/StreamHub/Sabnzbd`
@@ -53,8 +53,8 @@ Open **Jellyfin Dashboard → Plugins → StreamHub** and copy the auto-generate
   - `5000` / `5040` — TV / HD
   - `2040` — Movies / HD
 - **Priority & Binding (Recommended):**
-  - Set **Priority `1`** on the AnimeKai indexer for anime profiles and **Priority `50`** on fallback indexers.
-  - In Sonarr v4 / Radarr v5, bind the `AnimeKai` Newznab indexer directly to the `AnimeKai` SABnzbd download client so regular Usenet downloads continue using your primary SABnzbd instance.
+  - Set **Priority `1`** on the StreamHub indexer for anime profiles and **Priority `50`** on fallback indexers.
+  - In Sonarr v4 / Radarr v5, bind the `StreamHub` Newznab indexer directly to the `StreamHub` SABnzbd download client so regular Usenet downloads continue using your primary SABnzbd instance.
 
 ### Fulfillment Modes (`ArrFulfillmentMode`)
 

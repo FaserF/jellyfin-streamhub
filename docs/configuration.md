@@ -129,11 +129,14 @@ All settings are managed via **Jellyfin Dashboard → Plugins → StreamHub** an
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `EnableVpn` | `bool` | `false` | Master toggle for VPN proxy routing. |
-| `VpnMode` | `string` | `"Off"` | `"Off"`, `"Always"`, `"OnDemand"`, or `"KomodoOnDemand"`. |
-| `VpnProxyUrl` | `string` | `""` | HTTP/HTTPS/SOCKS5 proxy URL (e.g. `http://gluetun:8888`). |
+| `VpnMode` | `string` | `"Off"` | `"Off"`, `"HttpProxy"`, `"Socks5Proxy"`, or `"KomodoOnDemand"`. |
+| `VpnProxyUrl` | `string` | `""` | HTTP/SOCKS5 proxy URL exposed by the VPN container (e.g. `http://vpn-proxy:8888`). |
 | `VpnRouteScope` | `string` | `"UncertainOnly"` | `"UncertainOnly"` (scrapers/streams only) or `"All"`. |
-| `VpnPreferredCountry` | `string` | `"CH"` | Preferred VPN exit country code (informational/orchestrator). |
-| `VpnKomodoUrl` / `VpnKomodoApiKey` / `VpnKomodoApiSecret` / `VpnKomodoStackId` | `string` | `""` | Optional Komodo Core credentials for automatic on-demand VPN stack wake. |
+| `VpnPreferredCountry` | `string` | `"CH"` | Preferred VPN exit country code (`CH`, `NL`, `AL`, `DE`, `US`, `GB`). |
+| `VpnKomodoUrl` | `string` | `""` | Optional Komodo Core URL for on-demand VPN stack startup. |
+| `VpnKomodoApiKey` | `string` | `""` | Optional Komodo API Key for on-demand VPN stack startup. |
+| `VpnKomodoApiSecret` | `string` | `""` | Optional Komodo API Secret for on-demand VPN stack startup. |
+| `VpnKomodoStackId` | `string` | `""` | Optional Komodo Stack ID for the VPN container (e.g. `privado-exit-node`). |
 
 ---
 

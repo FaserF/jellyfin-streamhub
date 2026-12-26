@@ -67,4 +67,4 @@ Then configure **Jellyfin Dashboard → Plugins → StreamHub**:
 
 - **Container health:** Run `curl http://127.0.0.1:3005/health` (or `docker logs consumet-proxy`).
 - **403 / 502 from upstream CDN:** Enable `DOH_ENABLED=true` or route scrapers through a VPN proxy (see [VPN & Privacy Routing](vpn-and-privacy.md)).
-- **Missing episode titles / broken metadata:** AnimeKai automatically falls back to **AniList → TVMaze → Jikan** and strips `"Streamed via..."` placeholder plots. Run a Jellyfin library refresh if old `.nfo` files were locked.
+- **Missing episode titles / broken metadata:** StreamHub automatically falls back to **AniList → TVMaze → Jikan** and strips `"Streamed via..."` placeholder plots. Run a Jellyfin library refresh if old `.nfo` files were locked.

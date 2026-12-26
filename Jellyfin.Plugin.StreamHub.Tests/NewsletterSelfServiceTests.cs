@@ -62,14 +62,14 @@ public class NewsletterSelfServiceTests
                 Frequency = "biweekly",
                 Language = "de",
                 EmailOverride = "alice.custom@example.com"
-            });
+            }, TestContext.Current.CancellationToken);
 
             var sentTime = new DateTime(2026, 12, 10, 15, 30, 0, DateTimeKind.Utc);
-            await store.MarkSentAsync(userId, "Alice", sentTime);
+            await store.MarkSentAsync(userId, "Alice", sentTime, TestContext.Current.CancellationToken);
 
             // Reload from a fresh store instance to verify disk persistence
             var reloadedStore = new NewsletterUserPreferencesStore(tempDir);
-            var loaded = await reloadedStore.GetAsync(userId);
+            var loaded = await reloadedStore.GetAsync(userId, TestContext.Current.CancellationToken);
             Assert.NotNull(loaded);
             Assert.True(loaded!.Enabled);
             Assert.True(loaded.IncludeAnime);
@@ -79,8 +79,8 @@ public class NewsletterSelfServiceTests
             Assert.Equal("alice.custom@example.com", loaded.EmailOverride);
             Assert.Equal(sentTime, loaded.LastSentUtc);
 
-            await reloadedStore.MarkUnsubscribedAsync(userId, "Alice");
-            var afterUnsub = await reloadedStore.GetAsync(userId);
+            await reloadedStore.MarkUnsubscribedAsync(userId, "Alice", TestContext.Current.CancellationToken);
+            var afterUnsub = await reloadedStore.GetAsync(userId, TestContext.Current.CancellationToken);
             Assert.NotNull(afterUnsub);
             Assert.False(afterUnsub!.Enabled);
         }

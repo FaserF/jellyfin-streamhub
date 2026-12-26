@@ -46,7 +46,7 @@ public class ProgressiveFileStreamerTests
             var tcs = new TaskCompletionSource<string?>();
             var writer = Task.Run(async () =>
             {
-                await File.WriteAllBytesAsync(partPath, chunk1);
+                await File.WriteAllBytesAsync(partPath, chunk1, TestContext.Current.CancellationToken);
                 await Task.Delay(150);
                 await using (var fs = new FileStream(partPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
                 {
@@ -101,7 +101,7 @@ public class ProgressiveFileStreamerTests
         try
         {
             var data = Encoding.ASCII.GetBytes("0123456789ABCDEFGHIJ");
-            await File.WriteAllBytesAsync(partPath, data);
+            await File.WriteAllBytesAsync(partPath, data, TestContext.Current.CancellationToken);
 
             var http = new DefaultHttpContext();
             using var body = new MemoryStream();

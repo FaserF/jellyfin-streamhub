@@ -78,7 +78,7 @@ public class ConsumetTitleResolverTests
         var enriched = new EnrichedSeriesMeta(
             Title: "The Apothecary Diaries",
             OriginalTitle: "Kusuriya no Hitorigoto",
-            Plot: null,
+            Plot: string.Empty,
             Studio: null,
             Rating: null,
             Genres: [],
