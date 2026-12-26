@@ -20,7 +20,7 @@ function registerSegment(entry, fullSeg, reqHostOrBaseUrl, provider, episodeId, 
     }
     const proxyBase = normalizeBaseUrl(reqHostOrBaseUrl);
     const pathPart = `/anime/${encodeURIComponent(provider)}/stream/${encodeURIComponent(episodeId)}/seg_${id}.ts`;
-    return formatSignedStreamUrl(proxyBase, pathPart, `category=${cat}`, null, exp);
+    return formatSignedStreamUrl(proxyBase, pathPart, `category=${encodeURIComponent(cat)}`, { category: cat }, exp);
 }
 
 function rewritePlaylist(m3u8Text, baseUrl, episodeId, provider, reqHostOrBaseUrl, entry, cat = 'sub') {
@@ -46,8 +46,8 @@ function rewritePlaylist(m3u8Text, baseUrl, episodeId, provider, reqHostOrBaseUr
         const buildVariant = (fullUri) => formatSignedStreamUrl(
             proxyBase,
             variantPath,
-            `category=${cat}&u=${encodeURIComponent(fullUri)}`,
-            { u: fullUri },
+            `category=${encodeURIComponent(cat)}&u=${encodeURIComponent(fullUri)}`,
+            { category: cat, u: fullUri },
             exp
         );
         return lines.map(line => {

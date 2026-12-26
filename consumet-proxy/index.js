@@ -132,7 +132,7 @@ app.get('/anime/:provider/watch/:episodeId', async (req, res) => {
         const encProv = encodeURIComponent(provider);
         const encEp = encodeURIComponent(episodeId);
         const signUrl = (pathPart, query) => {
-            const sig = signStreamPath(pathPart, exp);
+            const sig = signStreamPath(pathPart, exp, { category: cat });
             return `${baseUrl}${pathPart}?${query}${sig ? `&exp=${exp}&sig=${sig}` : ''}`;
         };
         const masterPath = `/anime/${encProv}/stream/${encEp}/master.m3u8`;
