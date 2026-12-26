@@ -95,6 +95,21 @@ public partial class AnimeController
         var remuxTask = MkvRemuxHelper.GetInProgressTask(provider, episodeId, cat, ytDub)
             ?? MkvRemuxHelper.StartOrJoinBackgroundRemux(consumetUrl, provider, episodeId, cat, _logger, ytDub, ytDubAudioUrl, _dynamicDirectResolver);
 
+        if (Config.EnableNextEpisodePrefetch)
+        {
+            _ = remuxTask.ContinueWith(
+                t =>
+                {
+                    if (t.Status == TaskStatus.RanToCompletion && !string.IsNullOrWhiteSpace(t.Result))
+                    {
+                        SchedulePrefetch();
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
         ProgressiveFileStreamer.TryParseRangeStart(Request.Headers.Range.ToString(), out var startOffset, out var endOffset);
         var streamedFromCache = await ProgressiveFileStreamer.StreamGrowingFileAsync(
             partPath,

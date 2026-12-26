@@ -83,4 +83,43 @@ public class MkvCacheResilienceTests
             Environment.SetEnvironmentVariable("STREAMHUB_CACHE_MAX_BYTES", orig);
         }
     }
+
+    [Fact]
+    public void HasMatroskaEbmlHeader_ValidatesMagicBytes()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "mkv_ebml_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var validPath = Path.Combine(dir, "valid.mkv");
+        var invalidPath = Path.Combine(dir, "invalid.mkv");
+        try
+        {
+            File.WriteAllBytes(validPath, new byte[] { 0x1A, 0x45, 0xDF, 0xA3, 0x01, 0x02 });
+            File.WriteAllBytes(invalidPath, new byte[] { 0x00, 0x00, 0x00, 0x18, 0x66, 0x74 });
+
+            Assert.True(MkvDualAudioHelper.HasMatroskaEbmlHeader(validPath));
+            Assert.False(MkvDualAudioHelper.HasMatroskaEbmlHeader(invalidPath));
+            Assert.False(MkvDualAudioHelper.HasMatroskaEbmlHeader(Path.Combine(dir, "missing.mkv")));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ForegroundRemuxCounter_TracksActiveCountSafely()
+    {
+        var baseline = MkvDualAudioHelper.ActiveForegroundRemuxCount;
+        MkvDualAudioHelper.EnterForegroundRemux();
+        try
+        {
+            Assert.Equal(baseline + 1, MkvDualAudioHelper.ActiveForegroundRemuxCount);
+        }
+        finally
+        {
+            MkvDualAudioHelper.ExitForegroundRemux();
+        }
+
+        Assert.Equal(baseline, MkvDualAudioHelper.ActiveForegroundRemuxCount);
+    }
 }

@@ -278,9 +278,16 @@ internal static partial class MkvRemuxHelper
             return null;
         }
 
+        var foregroundEntered = false;
         var globalGate = MkvDualAudioHelper.GlobalActiveRemuxGate;
         if (isPrefetch)
         {
+            if (MkvDualAudioHelper.ActiveForegroundRemuxCount > 0)
+            {
+                logger.LogDebug("Skipping prefetch for {Provider}/{Ep} ({Cat}): foreground remux active.", provider, episodeId, cat);
+                return null;
+            }
+
             if (!await globalGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
             {
                 logger.LogDebug("Skipping prefetch for {Provider}/{Ep} ({Cat}): active remux already running.", provider, episodeId, cat);
@@ -290,6 +297,8 @@ internal static partial class MkvRemuxHelper
         else
         {
             await globalGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            MkvDualAudioHelper.EnterForegroundRemux();
+            foregroundEntered = true;
         }
 
         var sw = Stopwatch.StartNew();
@@ -430,6 +439,11 @@ internal static partial class MkvRemuxHelper
         }
         finally
         {
+            if (foregroundEntered)
+            {
+                MkvDualAudioHelper.ExitForegroundRemux();
+            }
+
             MkvDualAudioHelper.UnregisterActivePart(partPath);
             gate.Release();
             globalGate.Release();

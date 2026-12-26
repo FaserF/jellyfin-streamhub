@@ -94,7 +94,39 @@ internal static partial class MkvDualAudioHelper
     }
     internal static readonly SemaphoreSlim GlobalActiveRemuxGate = new(3, 3);
     internal static readonly SemaphoreSlim GlobalPrefetchGate = new(1, 1);
+    private static int _activeForegroundRemuxes;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> ActivePartPaths = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static int ActiveForegroundRemuxCount => Volatile.Read(ref _activeForegroundRemuxes);
+
+    internal static void EnterForegroundRemux() => Interlocked.Increment(ref _activeForegroundRemuxes);
+
+    internal static void ExitForegroundRemux()
+    {
+        if (Interlocked.Decrement(ref _activeForegroundRemuxes) < 0)
+        {
+            Volatile.Write(ref _activeForegroundRemuxes, 0);
+        }
+    }
+
+    internal static bool HasMatroskaEbmlHeader(string filePath)
+    {
+        try
+        {
+            Span<byte> header = stackalloc byte[4];
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (fs.Read(header) < 4)
+            {
+                return false;
+            }
+
+            return header[0] == 0x1A && header[1] == 0x45 && header[2] == 0xDF && header[3] == 0xA3;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
 
     internal static void RegisterActivePart(string partPath)
     {
@@ -212,12 +244,24 @@ internal static partial class MkvDualAudioHelper
             return;
         }
 
+        if (ActiveForegroundRemuxCount > 0)
+        {
+            logger.LogDebug("Deferring prefetch for {Provider}/{EpisodeId}: {Count} foreground remux(es) active.", next.Provider, next.EpisodeId, ActiveForegroundRemuxCount);
+            return;
+        }
+
         var ytAudioUrl = !string.IsNullOrWhiteSpace(next.YtDubId)
             ? $"{ytBaseUrl.Trim().TrimEnd('/')}/api/youtubePlugin/stream/{Uri.EscapeDataString(next.YtDubId)}/audio.m4a"
             : null;
 
         _ = Task.Run(async () =>
         {
+            if (ActiveForegroundRemuxCount > 0)
+            {
+                logger.LogDebug("Deferring prefetch for {Provider}/{EpisodeId}: foreground remux started before gate acquisition.", next.Provider, next.EpisodeId);
+                return;
+            }
+
             if (!await GlobalPrefetchGate.WaitAsync(0).ConfigureAwait(false))
             {
                 logger.LogDebug("Skipping prefetch for {Provider}/{EpisodeId}: another prefetch is already running.", next.Provider, next.EpisodeId);
@@ -301,7 +345,7 @@ internal static partial class MkvDualAudioHelper
             }
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(TimeSpan.FromSeconds(5));
+            cts.CancelAfter(TimeSpan.FromSeconds(15));
             var stdout = await proc.StandardOutput.ReadToEndAsync(cts.Token).ConfigureAwait(false);
             await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false);
             if (proc.ExitCode != 0)
@@ -345,6 +389,13 @@ internal static partial class MkvDualAudioHelper
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            if (fi.Length >= 5L * 1024 * 1024 && HasMatroskaEbmlHeader(filePath))
+            {
+                logger.LogWarning("MKV validation ffprobe timed out after 15s for {Path} ({SizeMb:F1}MB, valid EBML header); trusting cached file.", filePath, fi.Length / (1024.0 * 1024.0));
+                ValidatedMkvCache[filePath] = (fi.Length, fi.LastWriteTimeUtc.Ticks);
+                return true;
+            }
+
             logger.LogWarning("MKV validation ffprobe timed out for {Path}", filePath);
             return false;
         }
