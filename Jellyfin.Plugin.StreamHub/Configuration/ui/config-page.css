@@ -1,4 +1,4 @@
-/* StreamHub Configuration Page — Tokenized Styles (v10.0.0) */
+/* StreamHub Configuration Page — Tokenized Styles (v11.4.0) */
 .sh-tls-banner {
     background-color: color-mix(in oklch, var(--faserf-accent) 14%, transparent);
     border: 1px solid var(--faserf-accent);
@@ -161,12 +161,17 @@
     display: none;
 }
 
+#migrationResults,
+#dynamicProvidersContainer {
+    overflow-x: auto;
+}
+
 .sh-btn-xs:focus-visible,
 .sh-rec-btn:focus-visible,
 .sh-dismiss-undo:focus-visible,
 .sh-rec-lib input:focus-visible,
 .sh-mig-table input:focus-visible {
-    outline: 2px solid var(--faserf-accent);
+    outline: 2px solid var(--faserf-focus-ring, var(--faserf-accent));
     outline-offset: 2px;
 }
 

@@ -3,14 +3,14 @@
 <head>
     <meta charset="utf-8">
     <title>StreamHub</title>
-    <link rel="stylesheet" href="/AnimeKai/ui/faserf-tokens.css">
-    <link rel="stylesheet" href="/AnimeKai/ui/faserf-themes.css">
-    <link rel="stylesheet" href="/AnimeKai/ui/faserf-base.css">
-    <link rel="stylesheet" href="/AnimeKai/ui/ui-core.css">
-    <link rel="stylesheet" href="/AnimeKai/ui/faserf-jellyfin-ui.css">
-    <link rel="stylesheet" href="/AnimeKai/ui/config-page.css">
-    <script type="module" src="/AnimeKai/ui/ui-core.js"></script>
-    <script src="/AnimeKai/ui/jellyfin-ui.js"></script>
+    <link rel="stylesheet" href="/StreamHub/ui/faserf-tokens.css">
+    <link rel="stylesheet" href="/StreamHub/ui/faserf-themes.css">
+    <link rel="stylesheet" href="/StreamHub/ui/faserf-base.css">
+    <link rel="stylesheet" href="/StreamHub/ui/ui-core.css">
+    <link rel="stylesheet" href="/StreamHub/ui/faserf-jellyfin-ui.css">
+    <link rel="stylesheet" href="/StreamHub/ui/config-page.css">
+    <script type="module" src="/StreamHub/ui/ui-core.js"></script>
+    <script src="/StreamHub/ui/jellyfin-ui.js"></script>
 </head>
 <body>
     <div id="AnimeKaiConfigurationPage" data-role="page" data-faserf-eco="jellyfin" data-faserf-theme="auto" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-select,emby-checkbox">
@@ -41,7 +41,7 @@
             (function () {
                 var page = document.querySelector("#AnimeKaiConfigurationPage");
                 if (!page) return;
-                var base = ApiClient.getUrl("AnimeKai/ui");
+                var base = ApiClient.getUrl("StreamHub/ui");
                 var scripts = ["config-page-load.js", "config-page-save.js", "config-page-actions.js"];
                 function loadScript(name) {
                     return new Promise(function (resolve, reject) {

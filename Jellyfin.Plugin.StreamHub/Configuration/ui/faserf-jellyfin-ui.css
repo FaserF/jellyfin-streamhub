@@ -10,6 +10,10 @@
   --fj-muted: var(--faserf-text-muted);
   --fj-radius: var(--faserf-radius-lg);
   --fj-radius-sm: var(--faserf-radius-sm);
+  --fj-ambient-bg: radial-gradient(ellipse 85% 55% at 12% 8%, rgba(56, 189, 248, 0.085) 0%, transparent 62%),
+    radial-gradient(ellipse 75% 60% at 88% 18%, rgba(139, 92, 246, 0.09) 0%, transparent 64%),
+    radial-gradient(ellipse 90% 65% at 50% 95%, rgba(30, 58, 138, 0.11) 0%, transparent 68%),
+    linear-gradient(165deg, #070b14 0%, #0b1220 48%, #090e1a 100%);
 }
 
 .fj-shell {
@@ -34,6 +38,7 @@
   box-shadow: inset 0 1px 0 var(--faserf-glass-highlight), var(--faserf-shadow-2);
   backdrop-filter: var(--faserf-glass-blur, blur(28px) saturate(170%));
   margin-bottom: 16px;
+  view-transition-name: fj-header;
 }
 
 .fj-brand {
@@ -64,6 +69,7 @@
   background: var(--faserf-surface-2);
   border: 1px solid var(--faserf-border);
   margin-bottom: 18px;
+  view-transition-name: fj-tabs;
 }
 
 .fj-tab {
@@ -110,9 +116,9 @@
 .fj-card {
   padding: 18px 20px;
   border-radius: var(--fj-radius);
-  background: var(--faserf-surface, #151922);
-  border: 1px solid var(--faserf-border, rgba(255, 255, 255, 0.12));
-  box-shadow: var(--faserf-shadow-1, 0 2px 8px rgba(0, 0, 0, 0.12));
+  background: var(--faserf-surface);
+  border: 1px solid var(--faserf-border);
+  box-shadow: var(--faserf-shadow-1);
   margin-bottom: 14px;
 }
 
@@ -367,9 +373,12 @@ dialog.fj-dialog::backdrop {
   .fj-tab,
   .fj-btn,
   .fj-tab-panel.active,
-  .fj-toast {
-    animation: none;
-    transition: none;
+  .fj-toast,
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+    transition: none !important;
   }
 }
 }

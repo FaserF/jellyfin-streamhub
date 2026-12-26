@@ -1,38 +1,35 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" data-faserf-eco="jellyfin" data-faserf-theme="auto">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
   <title>Jellyfin Newsletter — Self-Service</title>
+  <link rel="stylesheet" href="/StreamHub/ui/faserf-tokens.css" />
+  <link rel="stylesheet" href="/StreamHub/ui/faserf-themes.css" />
   <style>
     :root {
       color-scheme: light dark;
-      --bg: #0b0e14;
-      --card: #141820;
-      --surface: #1b202b;
-      --border: #273042;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --accent: #0369a1;
-      --accent-2: #6d28d9;
-      --ok: #10b981;
-      --err: #ef4444;
-    }
-    @media (prefers-color-scheme: light) {
-      :root {
-        --bg: #f1f5f9;
-        --card: #ffffff;
-        --surface: #f8fafc;
-        --border: #cbd5e1;
-        --text: #0f172a;
-        --muted: #475569;
-      }
+      --bg: var(--faserf-bg, light-dark(oklch(0.985 0 0), oklch(0.141 0.005 286)));
+      --card: var(--faserf-surface, light-dark(oklch(1 0 0), oklch(0.178 0.006 286)));
+      --surface: var(--faserf-surface-2, light-dark(oklch(0.967 0.002 286), oklch(0.210 0.006 286)));
+      --border: var(--faserf-border, light-dark(oklch(0.141 0.005 286 / 0.12), oklch(1 0 0 / 0.12)));
+      --text: var(--faserf-text, light-dark(oklch(0.141 0.005 286), oklch(0.985 0 0)));
+      --muted: var(--faserf-text-muted, light-dark(oklch(0.442 0.015 286), oklch(0.712 0.012 286)));
+      --accent: var(--faserf-accent, oklch(0.45 0.15 245));
+      --accent-2: oklch(0.45 0.19 295);
+      --on-accent: var(--faserf-on-accent, oklch(0.99 0.005 300));
+      --ok: var(--faserf-ok, light-dark(oklch(0.46 0.14 150), oklch(0.72 0.16 150)));
+      --err: var(--faserf-err, light-dark(oklch(0.50 0.19 25), oklch(0.74 0.18 25)));
+      --warn: var(--faserf-warn, light-dark(oklch(0.52 0.15 70), oklch(0.79 0.16 75)));
+      --warn-soft: var(--faserf-warn-soft, light-dark(oklch(0.52 0.15 70 / 0.12), oklch(0.79 0.16 75 / 0.16)));
+      --focus-ring: var(--faserf-focus-ring, light-dark(oklch(0.46 0.19 300), oklch(0.72 0.16 300)));
     }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+    *:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+    body { margin: 0; font-family: var(--faserf-font-sans, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif); background: var(--bg); color: var(--text); line-height: 1.5; }
     .wrap { max-width: 780px; margin: 0 auto; padding: 28px 16px 48px; }
-    .hero { background: linear-gradient(135deg, var(--accent-2), var(--accent)); border-radius: 14px; padding: 24px; color: #fff; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .hero { background: linear-gradient(135deg, var(--accent-2), var(--accent)); border-radius: 14px; padding: 24px; color: var(--on-accent); margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
     .hero h1 { margin: 0 0 4px; font-size: 22px; }
     .hero p { margin: 0; font-size: 14px; opacity: 0.92; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px; margin-bottom: 18px; }
@@ -46,16 +43,24 @@
     .toggle-row input { width: 18px; height: 18px; accent-color: var(--accent); }
     .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
     button { min-height: 42px; padding: 10px 18px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-weight: 600; font-size: 14px; cursor: pointer; }
-    button.primary { background: linear-gradient(135deg, var(--accent-2), var(--accent)); border-color: transparent; color: #fff; }
-    button.ghost { background: rgba(15,23,42,0.32); border-color: rgba(255,255,255,0.55); color: #fff; min-height: 36px; padding: 6px 12px; font-size: 13px; }
+    button.primary, a.primary-link { background: linear-gradient(135deg, var(--accent-2), var(--accent)); border-color: transparent; color: var(--on-accent); }
+    a.primary-link { display: inline-flex; align-items: center; min-height: 42px; padding: 10px 20px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 14px; }
+    button.ghost { background: oklch(0.141 0.005 286 / 0.30); border-color: oklch(0.99 0 0 / 0.60); color: var(--on-accent); min-height: 36px; padding: 6px 12px; font-size: 13px; }
     button:disabled { opacity: 0.55; cursor: not-allowed; }
     .status { margin-top: 12px; font-size: 13px; min-height: 20px; }
-    .status.ok { color: var(--ok); }
-    .status.err { color: var(--err); }
-    .warn { background: color-mix(in srgb, #f59e0b 16%, transparent); border: 1px solid #f59e0b; border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 14px; }
+    .status.ok { color: light-dark(oklch(0.42 0.14 150), oklch(0.76 0.15 150)); }
+    .status.err { color: light-dark(oklch(0.46 0.19 25), oklch(0.74 0.18 25)); }
+    .warn { background: var(--warn-soft); border: 1px solid var(--warn); border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 14px; }
     .hidden { display: none !important; }
-    iframe { width: 100%; height: 620px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+    iframe { width: 100%; height: 620px; border: 1px solid var(--border); border-radius: 10px; background: oklch(1 0 0); }
     .meta { font-size: 12px; color: var(--muted); margin-top: 10px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+    }
+    @media (max-width: 640px) {
+      button, a.primary-link { min-height: 44px; }
+      iframe { height: min(65dvh, 520px); }
+    }
   </style>
 </head>
 <body>
@@ -78,7 +83,7 @@
         Melde dich in Jellyfin an und kehre danach hierher zurück.
       </p>
       <div class="actions">
-        <a id="btnNativeLogin" href="/web/index.html#!/login.html" style="display:inline-flex;align-items:center;min-height:42px;padding:10px 20px;border-radius:8px;background:linear-gradient(135deg,var(--accent-2),var(--accent));color:#fff;text-decoration:none;font-weight:600;font-size:14px;">Über Jellyfin anmelden (inkl. SSO)</a>
+        <a id="btnNativeLogin" class="primary-link" href="/web/index.html#!/login.html">Über Jellyfin anmelden (inkl. SSO)</a>
         <button type="button" id="btnRetryAuth">Status neu prüfen</button>
       </div>
       <div id="loginStatus" class="status" role="status" aria-live="polite"></div>
@@ -151,7 +156,7 @@
         <strong id="previewSubject" style="font-size:14px;"></strong>
         <span id="previewCounts" class="meta" style="margin:0;"></span>
       </div>
-      <iframe id="previewFrame" sandbox="allow-same-origin" title="Newsletter Preview"></iframe>
+      <iframe id="previewFrame" sandbox="" title="Newsletter Preview"></iframe>
     </section>
   </main>
 

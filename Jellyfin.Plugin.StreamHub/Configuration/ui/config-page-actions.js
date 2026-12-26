@@ -1,37 +1,17 @@
 (function (ns) {
     "use strict";
 
-    function escapeHtml(val) {
-        if (val === null || val === undefined) return "";
-        return String(val).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-    }
-    ns.escapeHtml = ns.escapeHtml || escapeHtml;
-    escapeHtml = ns.escapeHtml;
-
-    function safeHttpsUrl(val) {
-        if (val === null || val === undefined) return "";
-        var s = String(val).trim();
-        if (!s) return "";
-        if (/^https?:\/\//i.test(s)) return s;
-        if (s.charAt(0) === "/" && s.charAt(1) !== "/") return s;
-        return "";
-    }
-    ns.safeHttpsUrl = ns.safeHttpsUrl || safeHttpsUrl;
-    safeHttpsUrl = ns.safeHttpsUrl;
+    var safeHttpsUrl = ns.safeHttpsUrl;
+    var h = ns.h;
 
     function toast(message, variant) {
         var ui = window.FaserFJellyfinUI;
-        if (ui && typeof ui.showToast === "function") {
-            ui.showToast(message, variant);
-        }
+        if (ui && typeof ui.showToast === "function") ui.showToast(message, variant);
     }
 
     function confirmModal(opts) {
         var ui = window.FaserFJellyfinUI;
-        if (ui && typeof ui.confirmModal === "function") {
-            return ui.confirmModal(opts);
-        }
-        return Promise.resolve(false);
+        return (ui && typeof ui.confirmModal === "function") ? ui.confirmModal(opts) : Promise.resolve(false);
     }
 
     ns.renderMiscSubs = function renderMiscSubs(page) {
@@ -39,22 +19,24 @@
         if (!listEl) return;
         var subs = window._miscSubs || [];
         if (subs.length === 0) {
-            listEl.innerHTML = "<div class='fieldDescription'>No manual subscriptions configured.</div>";
+            listEl.replaceChildren(h("div", { className: "fieldDescription", text: "No manual subscriptions configured." }));
             return;
         }
-        listEl.innerHTML = subs.map(function (s, idx) {
-            return "<div class='sh-sub-row'>" +
-                "<span><b>" + escapeHtml(s.Provider || "Eporner") + "</b> [" + escapeHtml(s.Type || "Keyword") + "]: " + escapeHtml(s.Query || "") + "</span>" +
-                "<button type='button' class='raised btnRemoveMiscSub sh-btn-xs' data-idx='" + escapeHtml(idx) + "'>Remove</button>" +
-                "</div>";
-        }).join("");
-        listEl.querySelectorAll(".btnRemoveMiscSub").forEach(function (btn) {
+        var rows = subs.map(function (s, idx) {
+            var btn = h("button", { type: "button", className: "raised btnRemoveMiscSub sh-btn-xs", "data-idx": idx, text: "Remove" });
             btn.addEventListener("click", function () {
-                var i = parseInt(this.getAttribute("data-idx"), 10);
-                window._miscSubs.splice(i, 1);
+                window._miscSubs.splice(idx, 1);
                 renderMiscSubs(page);
             });
+            return h("div", { className: "sh-sub-row" }, [
+                h("span", null, [
+                    h("b", { text: s.Provider || "Eporner" }),
+                    " [" + (s.Type || "Keyword") + "]: " + (s.Query || "")
+                ]),
+                btn
+            ]);
         });
+        listEl.replaceChildren.apply(listEl, rows);
     };
 
     ns.bindConfigActions = function (page) {
@@ -148,21 +130,25 @@
 
         page.querySelector("#btnVpnTestWake").addEventListener("click", function () {
             Dashboard.showLoadingMsg();
-            ApiClient.ajax({ type: "POST", url: ApiClient.getUrl("AnimeKai/Vpn/Start") }).then(function (res) {
+            ApiClient.ajax({ type: "POST", url: ApiClient.getUrl("StreamHub/Vpn/Start") }).then(function (res) {
                 Dashboard.hideLoadingMsg();
                 var data = typeof res === "string" ? JSON.parse(res) : res;
                 var st = data.Status || data.status || {};
                 var c = st.ConsumetProxyStatus || st.consumetProxyStatus || {};
-                page.querySelector("#vpnStatusBadge").innerHTML = "Started: <b>" + escapeHtml(data.Started || data.started) + "</b> | Proxy: <b>" + escapeHtml(st.ProxyReachable || st.proxyReachable) + "</b> | Exit IP: <code>" + escapeHtml(c.exitIp || "-") + "</code>";
+                page.querySelector("#vpnStatusBadge").replaceChildren(
+                    "Started: ", h("b", { text: String(data.Started || data.started) }),
+                    " | Proxy: ", h("b", { text: String(st.ProxyReachable || st.proxyReachable) }),
+                    " | Exit IP: ", h("code", { text: c.exitIp || "-" })
+                );
             }).catch(function (err) {
                 Dashboard.hideLoadingMsg();
-                page.querySelector("#vpnStatusBadge").innerText = "Error: " + ((err && err.message) || JSON.stringify(err));
+                page.querySelector("#vpnStatusBadge").textContent = "Error: " + ((err && err.message) || JSON.stringify(err));
             });
         });
 
         page.querySelector("#btnManualSync").addEventListener("click", function () {
             Dashboard.showLoadingMsg();
-            ApiClient.ajax({ type: "POST", url: ApiClient.getUrl("AnimeKai/Sync") }).then(function (res) {
+            ApiClient.ajax({ type: "POST", url: ApiClient.getUrl("StreamHub/Sync") }).then(function (res) {
                 Dashboard.hideLoadingMsg();
                 var data = typeof res === "string" ? JSON.parse(res) : res;
                 toast((data && data.message) ? data.message : "Synchronization finished.", "ok");
@@ -178,21 +164,23 @@
             latestPlanId = report && report.PlanId ? report.PlanId : null;
             var s = report.Summary || {};
             var gb = ((s.TotalReclaimableBytes || 0) / (1024 * 1024 * 1024)).toFixed(2);
-            page.querySelector("#migrationSummary").innerHTML =
-                "Plan: <code>" + escapeHtml(latestPlanId || "-") + "</code> | Anime: <b>" + escapeHtml(s.TotalAnimeTitles || 0) + "</b> | Eligible: <b>" + escapeHtml(s.EligibleItems || 0) +
-                "</b> | Warnings: <b class='sh-warn-text'>" + escapeHtml(s.WarnedItems || 0) + "</b> | Not Found: <b>" + escapeHtml(s.NotFoundItems || 0) +
-                "</b> | Reclaimable: <b>" + escapeHtml(gb) + " GB</b>";
-            var html = "<table class='sh-mig-table'><thead><tr><th>Title</th><th>Type</th><th>Eligible</th><th>Warn</th><th>GB</th><th>Override Warnings</th></tr></thead><tbody>";
+            page.querySelector("#migrationSummary").replaceChildren(
+                "Plan: ", h("code", { text: latestPlanId || "-" }),
+                " | Anime: ", h("b", { text: s.TotalAnimeTitles || 0 }),
+                " | Eligible: ", h("b", { text: s.EligibleItems || 0 }),
+                " | Warnings: ", h("b", { className: "sh-warn-text", text: s.WarnedItems || 0 }),
+                " | Not Found: ", h("b", { text: s.NotFoundItems || 0 }),
+                " | Reclaimable: ", h("b", { text: gb + " GB" })
+            );
+            var thead = h("thead", null, h("tr", null, ["Title", "Type", "Eligible", "Warn", "GB", "Override Warnings"].map(function (t) { return h("th", { text: t }); })));
+            var tbody = h("tbody");
             (report.Titles || []).forEach(function (t) {
                 var tGb = ((t.ReclaimableBytes || 0) / (1024 * 1024 * 1024)).toFixed(2);
-                var warnText = (t.Warnings && t.Warnings.length) ? "<div class='sh-warn-note'>" + escapeHtml(t.Warnings.join("; ")) + "</div>" : "";
-                var safeKey = escapeHtml(t.Key);
-                var safeTitle = escapeHtml(t.Title);
-                var chk = (t.WarnedCount > 0) ? "<input type='checkbox' class='chkMigrationOverride' data-key='" + safeKey + "' aria-label='Force override warnings for " + safeTitle + "' /> Force" : "-";
-                html += "<tr><td>" + safeTitle + warnText + "</td><td>" + escapeHtml(t.MediaType) + "</td><td>" + escapeHtml(t.EligibleCount) + "</td><td>" + escapeHtml(t.WarnedCount) + "</td><td>" + escapeHtml(tGb) + "</td><td>" + chk + "</td></tr>";
+                var titleCell = h("td", null, [t.Title || "", (t.Warnings && t.Warnings.length) ? h("div", { className: "sh-warn-note", text: t.Warnings.join("; ") }) : null]);
+                var chkCell = h("td", null, (t.WarnedCount > 0) ? [h("input", { type: "checkbox", className: "chkMigrationOverride", "data-key": t.Key || "", "aria-label": "Force override warnings for " + (t.Title || "") }), " Force"] : "-");
+                tbody.appendChild(h("tr", null, [titleCell, h("td", { text: t.MediaType || "" }), h("td", { text: t.EligibleCount }), h("td", { text: t.WarnedCount }), h("td", { text: tGb }), chkCell]));
             });
-            html += "</tbody></table>";
-            page.querySelector("#migrationResults").innerHTML = html;
+            page.querySelector("#migrationResults").replaceChildren(h("table", { className: "sh-mig-table" }, [thead, tbody]));
             page.querySelector("#btnMigrationExecute").disabled = !latestPlanId || ((s.EligibleItems || 0) === 0 && (s.WarnedItems || 0) === 0);
         }
 
@@ -200,7 +188,7 @@
             Dashboard.showLoadingMsg();
             ApiClient.ajax({
                 type: "POST",
-                url: ApiClient.getUrl("AnimeKai/Migration/DryRun"),
+                url: ApiClient.getUrl("StreamHub/Migration/DryRun"),
                 contentType: "application/json",
                 data: JSON.stringify({ SourceRoot: page.querySelector("#txtMigrationSourceRoot").value.trim() || "/data/cloud_pool", IncludeSeries: true, IncludeMovies: true })
             }).then(function (res) {
@@ -226,7 +214,7 @@
                 Dashboard.showLoadingMsg();
                 ApiClient.ajax({
                     type: "POST",
-                    url: ApiClient.getUrl("AnimeKai/Migration/Execute"),
+                    url: ApiClient.getUrl("StreamHub/Migration/Execute"),
                     contentType: "application/json",
                     data: JSON.stringify({ PlanId: latestPlanId, ConfirmDelete: true, OverrideKeys: overrides })
                 }).then(function (res) {
@@ -247,44 +235,41 @@
             var container = page.querySelector("#recLibrariesContainer");
             var user = recUsersCache.find(function (u) { return (u.Id || u.id) === userId; });
             var libs = user ? (user.Libraries || user.libraries || []) : [];
-            container.innerHTML = libs.map(function (lib) {
-                var id = lib.Id || lib.id;
-                var name = lib.Name || lib.name;
-                var checked = (lib.SelectedByDefault || lib.selectedByDefault) ? "checked" : "";
-                return "<label class='sh-rec-lib'><input type='checkbox' class='chkRecLib' value='" + escapeHtml(id) + "' " + checked + " /> " + escapeHtml(name) + "</label>";
-            }).join("");
+            container.replaceChildren.apply(container, libs.map(function (lib) {
+                return h("label", { className: "sh-rec-lib" }, [
+                    h("input", { type: "checkbox", className: "chkRecLib", value: lib.Id || lib.id || "", checked: Boolean(lib.SelectedByDefault || lib.selectedByDefault) }),
+                    " " + (lib.Name || lib.name || "")
+                ]);
+            }));
         }
 
         function loadRecDismissals(userId) {
             if (!userId) return;
-            ApiClient.getJSON(ApiClient.getUrl("AnimeKai/Recommendations/Dismissals", { userId: userId })).then(function (items) {
+            ApiClient.getJSON(ApiClient.getUrl("StreamHub/Recommendations/Dismissals", { userId: userId })).then(function (items) {
                 items = items || [];
-                page.querySelector("#recDismissedCount").innerText = items.length;
+                page.querySelector("#recDismissedCount").textContent = items.length;
                 var listEl = page.querySelector("#recDismissedList");
-                listEl.innerHTML = items.map(function (d) {
+                listEl.replaceChildren.apply(listEl, items.map(function (d) {
                     var title = d.Title || d.title || "";
                     var reason = d.Reason || d.reason || "already_seen";
-                    var safeTitle = escapeHtml(title);
-                    return "<span class='sh-dismiss-chip'>" + safeTitle + " (" + escapeHtml(reason) + ") <button type='button' class='btnUndoDismiss sh-dismiss-undo' aria-label='Undo dismiss " + safeTitle + "' data-title='" + safeTitle + "'>&times;</button></span>";
-                }).join("");
-                Array.prototype.slice.call(listEl.querySelectorAll(".btnUndoDismiss")).forEach(function (btn) {
+                    var btn = h("button", { type: "button", className: "btnUndoDismiss sh-dismiss-undo", "aria-label": "Undo dismiss " + title, "data-title": title, text: "\u00D7" });
                     btn.addEventListener("click", function (ev) {
                         ev.preventDefault();
-                        var title = btn.getAttribute("data-title");
-                        ApiClient.ajax({ type: "DELETE", url: ApiClient.getUrl("AnimeKai/Recommendations/Dismiss", { userId: userId, title: title }) }).then(function () {
+                        ApiClient.ajax({ type: "DELETE", url: ApiClient.getUrl("StreamHub/Recommendations/Dismiss", { userId: userId, title: title }) }).then(function () {
                             loadRecDismissals(userId);
                         });
                     });
-                });
+                    return h("span", { className: "sh-dismiss-chip" }, [title + " (" + reason + ") ", btn]);
+                }));
             }).catch(function () { /* ignore unavailable dismissals */ });
         }
 
-        ApiClient.getJSON(ApiClient.getUrl("AnimeKai/Recommendations/Users")).then(function (users) {
+        ApiClient.getJSON(ApiClient.getUrl("StreamHub/Recommendations/Users")).then(function (users) {
             recUsersCache = users || [];
             var sel = page.querySelector("#selectRecUser");
-            sel.innerHTML = recUsersCache.map(function (u) {
-                return "<option value='" + escapeHtml(u.Id || u.id) + "'>" + escapeHtml(u.Name || u.name) + "</option>";
-            }).join("");
+            sel.replaceChildren.apply(sel, recUsersCache.map(function (u) {
+                return h("option", { value: u.Id || u.id || "", text: u.Name || u.name || "" });
+            }));
             if (recUsersCache.length > 0) {
                 var firstId = recUsersCache[0].Id || recUsersCache[0].id;
                 renderRecLibraries(firstId);
@@ -314,16 +299,16 @@
             Dashboard.showLoadingMsg();
             ApiClient.ajax({
                 type: "POST",
-                url: ApiClient.getUrl("AnimeKai/Recommendations/Generate"),
+                url: ApiClient.getUrl("StreamHub/Recommendations/Generate"),
                 contentType: "application/json",
                 data: JSON.stringify(payload)
             }).then(function (res) {
                 Dashboard.hideLoadingMsg();
                 var data = typeof res === "string" ? JSON.parse(res) : res;
                 var items = data.Items || data.items || [];
-                page.querySelector("#recStatusText").innerText = items.length + " recommendations (" + (data.ModelUsed || data.modelUsed || "") + ")";
+                page.querySelector("#recStatusText").textContent = items.length + " recommendations (" + (data.ModelUsed || data.modelUsed || "") + ")";
                 var grid = page.querySelector("#recResultsGrid");
-                grid.innerHTML = items.map(function (it, idx) {
+                var cards = items.map(function (it, idx) {
                     var title = it.Title || it.title || "";
                     var year = it.Year || it.year || "";
                     var eps = it.EpisodeCount || it.episodeCount;
@@ -334,64 +319,59 @@
                     var tmdbId = it.TmdbId || it.tmdbId || "";
                     var slug = it.Slug || it.slug || "";
                     var mediaType = it.MediaType || it.mediaType || "series";
-                    var safeTitle = escapeHtml(title);
-                    var imgHtml = poster ? "<img src='" + escapeHtml(poster) + "' alt='" + safeTitle + "' class='sh-rec-poster' />" : "";
-                    return "<div class='recCard sh-rec-card' data-idx='" + escapeHtml(idx) + "'>" +
-                        "<div class='sh-rec-card-head'>" + imgHtml +
-                        "<div class='sh-rec-body'><div class='sh-rec-title'>" + safeTitle + (year ? " (" + escapeHtml(year) + ")" : "") + "</div>" +
-                        "<div class='sh-rec-meta'>" + escapeHtml(mediaType) + (eps ? " &bull; " + escapeHtml(eps) + " eps" : "") + (rating ? " &bull; &#9733; " + escapeHtml(Number(rating).toFixed(1)) : "") + "</div>" +
-                        (audio ? "<div class='sh-rec-audio'>" + escapeHtml(audio) + "</div>" : "") +
-                        "</div></div>" +
-                        "<div class='sh-rec-reason'>" + escapeHtml(reason) + "</div>" +
-                        "<div class='sh-rec-actions'>" +
-                        "<button type='button' class='raised button-submit btnRecRequest sh-rec-btn' data-title='" + safeTitle + "' data-slug='" + escapeHtml(slug) + "' data-tmdb='" + escapeHtml(tmdbId) + "' data-type='" + escapeHtml(mediaType) + "'>Request</button>" +
-                        "<button type='button' class='raised btnRecDismiss sh-rec-btn' data-title='" + safeTitle + "'>Already Seen / Dismiss</button>" +
-                        "</div></div>";
-                }).join("");
-
-                Array.prototype.slice.call(grid.querySelectorAll(".btnRecRequest")).forEach(function (btn) {
-                    btn.addEventListener("click", function () {
-                        var tmdbRaw = btn.getAttribute("data-tmdb");
-                        btn.disabled = true;
-                        btn.innerText = "Requesting...";
+                    var meta = mediaType + (eps ? " \u2022 " + eps + " eps" : "") + (rating ? " \u2022 \u2605 " + Number(rating).toFixed(1) : "");
+                    var reqBtn = h("button", { type: "button", className: "raised button-submit btnRecRequest sh-rec-btn", "data-title": title, "data-slug": slug, "data-tmdb": tmdbId, "data-type": mediaType, text: "Request" });
+                    var disBtn = h("button", { type: "button", className: "raised btnRecDismiss sh-rec-btn", "data-title": title, text: "Already Seen / Dismiss" });
+                    var card = h("div", { className: "recCard sh-rec-card", "data-idx": idx }, [
+                        h("div", { className: "sh-rec-card-head" }, [
+                            poster ? h("img", { src: poster, alt: title, className: "sh-rec-poster" }) : null,
+                            h("div", { className: "sh-rec-body" }, [
+                                h("div", { className: "sh-rec-title", text: title + (year ? " (" + year + ")" : "") }),
+                                h("div", { className: "sh-rec-meta", text: meta }),
+                                audio ? h("div", { className: "sh-rec-audio", text: audio }) : null
+                            ])
+                        ]),
+                        h("div", { className: "sh-rec-reason", text: reason }),
+                        h("div", { className: "sh-rec-actions" }, [reqBtn, disBtn])
+                    ]);
+                    reqBtn.addEventListener("click", function () {
+                        reqBtn.disabled = true;
+                        reqBtn.textContent = "Requesting...";
                         ApiClient.ajax({
                             type: "POST",
-                            url: ApiClient.getUrl("AnimeKai/Recommendations/Request"),
+                            url: ApiClient.getUrl("StreamHub/Recommendations/Request"),
                             contentType: "application/json",
                             data: JSON.stringify({
                                 UserId: userId,
-                                Title: btn.getAttribute("data-title"),
-                                Slug: btn.getAttribute("data-slug") || null,
-                                TmdbId: tmdbRaw ? parseInt(tmdbRaw, 10) : null,
-                                MediaType: btn.getAttribute("data-type") || "series"
+                                Title: title,
+                                Slug: slug || null,
+                                TmdbId: tmdbId ? parseInt(tmdbId, 10) : null,
+                                MediaType: mediaType || "series"
                             })
                         }).then(function () {
-                            btn.innerText = "Requested";
+                            reqBtn.textContent = "Requested";
                         }).catch(function () {
-                            btn.disabled = false;
-                            btn.innerText = "Retry Request";
+                            reqBtn.disabled = false;
+                            reqBtn.textContent = "Retry Request";
                         });
                     });
-                });
-
-                Array.prototype.slice.call(grid.querySelectorAll(".btnRecDismiss")).forEach(function (btn) {
-                    btn.addEventListener("click", function () {
-                        var title = btn.getAttribute("data-title");
+                    disBtn.addEventListener("click", function () {
                         ApiClient.ajax({
                             type: "POST",
-                            url: ApiClient.getUrl("AnimeKai/Recommendations/Dismiss"),
+                            url: ApiClient.getUrl("StreamHub/Recommendations/Dismiss"),
                             contentType: "application/json",
                             data: JSON.stringify({ UserId: userId, Title: title, Reason: "already_seen" })
                         }).then(function () {
-                            var card = btn.closest(".recCard");
-                            if (card) card.remove();
+                            card.remove();
                             loadRecDismissals(userId);
                         });
                     });
+                    return card;
                 });
+                grid.replaceChildren.apply(grid, cards);
             }).catch(function (err) {
                 Dashboard.hideLoadingMsg();
-                page.querySelector("#recStatusText").innerText = "Failed: " + ((err && err.message) || "Check OmniRoute config");
+                page.querySelector("#recStatusText").textContent = "Failed: " + ((err && err.message) || "Check OmniRoute config");
             });
         });
 
@@ -436,32 +416,40 @@
             if (days) params.push("days=" + encodeURIComponent(days));
             return params.length ? "?" + params.join("&") : "";
         }
-        function escHtml(s) { return String(s || "").replace(/[&<>"']/g, function (c) { return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]; }); }
         var btnLoadNlUsers = page.querySelector("#btnLoadNewsletterUsers");
         if (btnLoadNlUsers) {
             btnLoadNlUsers.addEventListener("click", function () {
                 var status = page.querySelector("#newsletterUsersStatus"), container = page.querySelector("#newsletterUsersTable");
-                status.innerText = "Loading users...";
+                status.textContent = "Loading users...";
                 ApiClient.ajax({ type: "GET", url: ApiClient.getUrl("StreamHub/Newsletter/Admin/UserPreferences"), dataType: "json" }).then(function (rows) {
-                    status.innerText = rows.length + " user(s) loaded.";
-                    var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr><th style="text-align:left;padding:6px;">User</th><th>Enabled</th><th>Include Watched/In-Progress</th><th>Scope</th><th>Save</th></tr></thead><tbody>';
+                    status.textContent = rows.length + " user(s) loaded.";
+                    var thead = h("thead", null, h("tr", null, [
+                        h("th", { style: "text-align:left;padding:6px;", text: "User" }), h("th", { text: "Enabled" }),
+                        h("th", { text: "Include Watched/In-Progress" }), h("th", { text: "Scope" }), h("th", { text: "Save" })
+                    ]));
+                    var tbody = h("tbody");
                     rows.forEach(function (r) {
-                        html += '<tr data-uid="' + escHtml(r.userId) + '" style="border-top:1px solid var(--faserf-border);"><td style="padding:6px;">' + escHtml(r.username) + '</td>'
-                            + '<td style="text-align:center;"><input type="checkbox" class="nl-u-en"' + (r.enabled !== false ? ' checked' : '') + ' /></td>'
-                            + '<td style="text-align:center;"><input type="checkbox" class="nl-u-watched"' + (r.includeWatchedOrInProgress ? ' checked' : '') + ' /></td>'
-                            + '<td style="text-align:center;"><select class="nl-u-scope"><option value="all"' + (r.contentScope === 'all' ? ' selected' : '') + '>All</option><option value="movies"' + (r.contentScope === 'movies' ? ' selected' : '') + '>Movies</option><option value="series"' + (r.contentScope === 'series' ? ' selected' : '') + '>Series</option></select></td>'
-                            + '<td style="text-align:center;"><button type="button" class="raised nl-u-save">Save</button></td></tr>';
-                    });
-                    container.innerHTML = html + '</tbody></table>';
-                    container.querySelectorAll(".nl-u-save").forEach(function (btn) {
-                        btn.addEventListener("click", function () {
-                            var tr = btn.closest("tr"), uid = tr.getAttribute("data-uid");
-                            var row = rows.find(function (x) { return x.userId === uid; }) || {};
-                            var payload = { enabled: tr.querySelector(".nl-u-en").checked, includeWatchedOrInProgress: tr.querySelector(".nl-u-watched").checked, includeAnime: row.includeAnime, contentScope: tr.querySelector(".nl-u-scope").value, frequency: row.frequency || "weekly", language: row.language || null, emailOverride: row.emailOverride || null };
-                            ApiClient.ajax({ type: "PUT", url: ApiClient.getUrl("StreamHub/Newsletter/Admin/UserPreferences/" + encodeURIComponent(uid)), data: JSON.stringify(payload), contentType: "application/json", dataType: "json" }).then(function () { status.innerText = "Saved " + (row.username || uid); }).catch(function (err) { status.innerText = "Save failed: " + ((err && err.message) || "error"); });
+                        var chkEn = h("input", { type: "checkbox", className: "nl-u-en", checked: r.enabled !== false });
+                        var chkW = h("input", { type: "checkbox", className: "nl-u-watched", checked: Boolean(r.includeWatchedOrInProgress) });
+                        var selScope = h("select", { className: "nl-u-scope" }, [
+                            h("option", { value: "all", selected: r.contentScope === "all", text: "All" }),
+                            h("option", { value: "movies", selected: r.contentScope === "movies", text: "Movies" }),
+                            h("option", { value: "series", selected: r.contentScope === "series", text: "Series" })
+                        ]);
+                        var saveBtn = h("button", { type: "button", className: "raised nl-u-save", text: "Save" });
+                        saveBtn.addEventListener("click", function () {
+                            var payload = { enabled: chkEn.checked, includeWatchedOrInProgress: chkW.checked, includeAnime: r.includeAnime, contentScope: selScope.value, frequency: r.frequency || "weekly", language: r.language || null, emailOverride: r.emailOverride || null };
+                            ApiClient.ajax({ type: "PUT", url: ApiClient.getUrl("StreamHub/Newsletter/Admin/UserPreferences/" + encodeURIComponent(r.userId)), data: JSON.stringify(payload), contentType: "application/json", dataType: "json" })
+                                .then(function () { status.textContent = "Saved " + (r.username || r.userId); })
+                                .catch(function (err) { status.textContent = "Save failed: " + ((err && err.message) || "error"); });
                         });
+                        tbody.appendChild(h("tr", { "data-uid": r.userId || "", style: "border-top:1px solid var(--faserf-border);" }, [
+                            h("td", { style: "padding:6px;", text: r.username || "" }), h("td", { style: "text-align:center;" }, chkEn),
+                            h("td", { style: "text-align:center;" }, chkW), h("td", { style: "text-align:center;" }, selScope), h("td", { style: "text-align:center;" }, saveBtn)
+                        ]));
                     });
-                }).catch(function (err) { status.innerText = "Load failed: " + ((err && err.message) || "error"); });
+                    container.replaceChildren(h("table", { style: "width:100%;border-collapse:collapse;font-size:13px;" }, [thead, tbody]));
+                }).catch(function (err) { status.textContent = "Load failed: " + ((err && err.message) || "error"); });
             });
         }
 

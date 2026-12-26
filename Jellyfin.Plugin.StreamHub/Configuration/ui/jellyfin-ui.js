@@ -2,6 +2,21 @@
 (function (globalScope) {
   'use strict';
 
+  function runViewTransition(updateDom) {
+    var reduced = typeof globalScope.matchMedia === 'function' &&
+      globalScope.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced || !document || typeof document.startViewTransition !== 'function') {
+      return Promise.resolve().then(updateDom);
+    }
+    try {
+      var vt = document.startViewTransition(updateDom);
+      return Promise.resolve(vt && (vt.finished || vt.updateCallbackDone)).then(function () {}, function () {});
+    } catch (_e) {
+      updateDom();
+      return Promise.resolve();
+    }
+  }
+
   function initTabs(root, opts) {
     if (!root) return;
     var tabs = Array.prototype.slice.call(root.querySelectorAll('[data-fj-tab]'));
@@ -23,7 +38,7 @@
       p.setAttribute('role', 'tabpanel');
       p.setAttribute('aria-labelledby', 'fj-tab-' + id);
     });
-    function activate(id, focusTab) {
+    function applyActivation(id, focusTab) {
       tabs.forEach(function (t) {
         var active = t.getAttribute('data-fj-tab') === id;
         t.classList.toggle('active', active);
@@ -38,6 +53,13 @@
       });
       if (opts && typeof opts.onChange === 'function') {
         opts.onChange(id);
+      }
+    }
+    function activate(id, focusTab, immediate) {
+      if (immediate) {
+        applyActivation(id, focusTab);
+      } else {
+        runViewTransition(function () { applyActivation(id, focusTab); });
       }
     }
     tabs.forEach(function (t, idx) {
@@ -57,9 +79,9 @@
       });
     });
     if (opts && opts.defaultTab) {
-      activate(opts.defaultTab, false);
+      activate(opts.defaultTab, false, true);
     } else if (tabs.length > 0) {
-      activate(tabs[0].getAttribute('data-fj-tab'), false);
+      activate(tabs[0].getAttribute('data-fj-tab'), false, true);
     }
     return { activate: activate };
   }
@@ -161,9 +183,14 @@
     });
   }
 
+  function clearNode(node) {
+    if (typeof node.replaceChildren === 'function') node.replaceChildren();
+    else while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
   function renderStatsGrid(container, stats) {
     if (!container) return;
-    container.innerHTML = '';
+    clearNode(container);
     if (!stats || stats.length === 0) {
       var empty = document.createElement('div');
       empty.className = 'fj-card';
@@ -209,7 +236,7 @@
 
   function renderState(container, state, opts) {
     if (!container) return;
-    container.innerHTML = '';
+    clearNode(container);
     var box = document.createElement('div');
     box.className = 'fj-card';
     box.setAttribute('role', state === 'error' ? 'alert' : 'status');
@@ -250,6 +277,7 @@
 
   globalScope.FaserFJellyfinUI = {
     initTabs: initTabs,
+    runViewTransition: runViewTransition,
     showToast: showToast,
     confirmModal: confirmModal,
     apiFetch: apiFetch,

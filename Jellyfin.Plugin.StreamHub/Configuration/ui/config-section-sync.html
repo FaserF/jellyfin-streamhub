@@ -34,9 +34,9 @@
                             </label>
                         </div>
                         <div class="inputContainer">
-                            <label class="inputLabel inputLabelUnfocused" for="txtArrApiKey">AnimeKai *Arr API Key (Newznab &amp; SABnzbd)</label>
+                            <label class="inputLabel inputLabelUnfocused" for="txtArrApiKey">StreamHub *Arr API Key (Newznab &amp; SABnzbd)</label>
                             <input id="txtArrApiKey" type="text" is="emby-input" placeholder="Auto-generated if blank" />
-                            <div class="fieldDescription">Newznab URL: <code>http://jellyfin:8096/AnimeKai/Newznab</code> | SABnzbd URL: <code>http://jellyfin:8096/AnimeKai/Sabnzbd</code></div>
+                            <div class="fieldDescription">Newznab URL: <code>http://jellyfin:8096/StreamHub/Newznab</code> | SABnzbd URL: <code>http://jellyfin:8096/StreamHub/Sabnzbd</code></div>
                         </div>
                         <div class="selectContainer">
                             <label class="selectLabel" for="selectArrFulfillmentMode">Grab Fulfillment Mode</label>
@@ -106,8 +106,8 @@
                         </div>
                     </div>
                     <div class="verticalSection" style="margin-top: 24px; padding: 14px; border: 1px solid var(--faserf-border); border-radius: 6px;">
-                        <h2 class="sectionTitle">Rclone / Cloud Pool &rarr; AnimeKai .strm Migration</h2>
-                        <div class="fieldDescription" style="margin-bottom: 10px;">Scans your rclone mount for anime series &amp; movies, compares resolution &amp; audio languages against AnimeKai, flags higher-quality or German-dubbed releases with a warning, and replaces eligible files with verified .strm pointers after confirmation.</div>
+                        <h2 class="sectionTitle">Rclone / Cloud Pool &rarr; StreamHub .strm Migration</h2>
+                        <div class="fieldDescription" style="margin-bottom: 10px;">Scans your rclone mount for anime series &amp; movies, compares resolution &amp; audio languages against StreamHub, flags higher-quality or German-dubbed releases with a warning, and replaces eligible files with verified .strm pointers after confirmation.</div>
                         <div class="inputContainer">
                             <label class="inputLabel inputLabelUnfocused" for="txtMigrationSourceRoot">Rclone Source Root</label>
                             <input id="txtMigrationSourceRoot" type="text" is="emby-input" value="/data/cloud_pool" />
@@ -125,7 +125,7 @@
                         <div class="checkboxContainer checkboxContainer-withDescription">
                             <label>
                                 <input id="chkEnableCloudStreamChannel" type="checkbox" is="emby-checkbox" />
-                                <span>Enable Native Jellyfin Channel (AnimeKai &amp; CloudStream)</span>
+                                <span>Enable Native Jellyfin Channel (StreamHub &amp; CloudStream)</span>
                             </label>
                             <div class="fieldDescription checkboxFieldDescription">Exposes live Browse, Search, and Play across configured English providers directly in Jellyfin Channels (default: off).</div>
                         </div>
@@ -340,7 +340,7 @@
                             <select is="emby-select" id="selectAutoRecommendDeliveryMode" class="emby-select-withcolor emby-select">
                                 <option value="auto">Auto (Anime -&gt; Internal .strm, Live-Action -&gt; Seerr)</option>
                                 <option value="seerr">Seerr (Jellyseerr Request)</option>
-                                <option value="internal">Internal (AnimeKai .strm / Providers)</option>
+                                <option value="internal">Internal (StreamHub .strm / Providers)</option>
                                 <option value="both">Both (Seerr + Internal)</option>
                             </select>
                         </div>
