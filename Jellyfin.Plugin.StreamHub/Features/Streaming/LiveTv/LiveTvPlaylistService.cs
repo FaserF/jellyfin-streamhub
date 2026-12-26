@@ -98,8 +98,8 @@ public sealed class LiveTvPlaylistService(SafeHttp http, ILogger<LiveTvPlaylistS
         var deduped = DeduplicateChannels(filtered);
         var m3u = FormatM3u(deduped, epgUrls);
 
-        var isUnfiltered = (sources is null || sources.Count == 0)
-            && (countries is null || countries.Count == 0)
+        var isUnfiltered = (sourceFilter is null || sourceFilter.Count == 0)
+            && (countryFilter is null || countryFilter.Count == 0)
             && string.IsNullOrWhiteSpace(groupFilter);
         if (isUnfiltered && !string.IsNullOrWhiteSpace(config.LiveTvExportPath))
         {

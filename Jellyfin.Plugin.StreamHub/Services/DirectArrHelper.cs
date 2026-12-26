@@ -21,11 +21,6 @@ internal static class DirectArrHelper
         var epStr = episodeNumber.ToString(CultureInfo.InvariantCulture);
         var idStr = aniListId.ToString(CultureInfo.InvariantCulture);
         var path = $"/StreamHub/DirectStream/anime?aniListId={aniListId}&ep={Uri.EscapeDataString(epStr)}";
-        if (string.IsNullOrWhiteSpace(config.StreamSigningSecret))
-        {
-            return $"{pubBase}{path}";
-        }
-
         var sig = DirectStreamController.SignPayload(config, "direct-anime", epStr, idStr, exp);
         return $"{pubBase}{path}&exp={exp}&sig={sig}";
     }
@@ -38,11 +33,6 @@ internal static class DirectArrHelper
         var epKey = isMovie ? "movie" : $"{season}:{episodeNumber}";
         var idStr = tmdbId.ToString(CultureInfo.InvariantCulture);
         var path = $"/StreamHub/DirectStream/film?tmdbId={tmdbId}&kind={kind}&season={season}&ep={episodeNumber}";
-        if (string.IsNullOrWhiteSpace(config.StreamSigningSecret))
-        {
-            return $"{pubBase}{path}";
-        }
-
         var sig = DirectStreamController.SignPayload(config, "direct-film", epKey, idStr, exp);
         return $"{pubBase}{path}&exp={exp}&sig={sig}";
     }
