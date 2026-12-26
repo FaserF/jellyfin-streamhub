@@ -170,6 +170,12 @@ public partial class PluginConfiguration
     public string NewsletterIncludedLibraries { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets library-to-badge mapping rules matching <c>repo-template/contracts/jellyfin-library-badge-mapping.v1.json</c>.
+    /// Defaults to <c>Serien=Jellyfin\nFilme=Jellyfin</c>; unmatched libraries display their exact Jellyfin library name.
+    /// </summary>
+    public string NewsletterLibraryBadgeMappings { get; set; } = Services.Newsletter.LibraryBadgeResolver.DefaultMappingSpec;
+
+    /// <summary>
     /// Gets or sets optional comma-separated source labels to strictly include in the newsletter (empty = all non-excluded sources).
     /// </summary>
     public string NewsletterIncludedSources { get; set; } = string.Empty;

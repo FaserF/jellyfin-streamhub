@@ -300,7 +300,9 @@ internal static partial class NewsletterHtmlBuilder
                 i.PosterUrl,
                 jfBase != null && i.ItemId.HasValue ? $"{jfBase}/web/#/details?id={i.ItemId.Value:N}" : null,
                 null,
-                !string.IsNullOrWhiteSpace(i.Reason) ? i.Reason : (i.LibraryName ?? string.Empty))).ToList();
+                !string.IsNullOrWhiteSpace(i.Reason)
+                    ? i.Reason
+                    : LibraryBadgeResolver.ResolveBadge(i.LibraryName, config?.NewsletterLibraryBadgeMappings))).ToList();
             AppendRecommendationsSection(sb, localCards, isDe, localHeading, "#059669");
         }
 
