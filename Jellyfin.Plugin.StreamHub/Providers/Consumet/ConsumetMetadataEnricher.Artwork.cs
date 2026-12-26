@@ -160,8 +160,17 @@ internal static partial class ConsumetMetadataEnricher
 
     internal static async Task WriteMultiVersionStrmAsync(string dir, string baseName, string baseStreamUrl, bool hasDub, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(baseStreamUrl))
+        {
+            return;
+        }
+
         var single = Path.Combine(dir, $"{baseName}.strm");
-        var cleanBase = Regex.Replace(baseStreamUrl, @"[?&]category=(?:sub|dub)$", string.Empty, RegexOptions.IgnoreCase);
+        var cleanBase = Regex.Replace(baseStreamUrl, @"[?&]category=(?:sub|dub)$", string.Empty, RegexOptions.IgnoreCase).Trim();
+        if (string.IsNullOrWhiteSpace(cleanBase))
+        {
+            return;
+        }
         var splitMulti = hasDub && (Plugin.Instance?.Configuration?.EnableMultiVersionFiles == true);
         if (!splitMulti)
         {

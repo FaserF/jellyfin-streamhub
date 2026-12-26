@@ -13,6 +13,20 @@
                         </div>
                         <div class="checkboxContainer checkboxContainer-withDescription">
                             <label class="emby-checkbox-label">
+                                <input is="emby-checkbox" type="checkbox" id="chkDeprioritizeWatermarkedSources" name="DeprioritizeWatermarkedSources" />
+                                <span>Deprioritize Watermarked Sources (Zero Re-Encoding)</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">
+                                Enabled by default (opt-out). Prefers clean anime sources before flagged watermarked providers or hosts, keeping them strictly as fallback without re-encoding video.
+                            </div>
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtWatermarkedProvidersOrHosts">Watermarked Providers / Hosts (comma-separated)</label>
+                            <input is="emby-input" type="text" id="txtWatermarkedProvidersOrHosts" name="WatermarkedProvidersOrHosts" class="emby-input" placeholder="zoko,hianime,hianime.at,hianime.fm" />
+                            <div class="fieldDescription">Provider IDs (exact) or host suffixes (containing a dot, e.g. hianime.at) to deprioritize behind clean sources.</div>
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
                                 <input is="emby-checkbox" type="checkbox" id="chkEnableAutoSync" name="EnableAutoSync" />
                                 <span>Enable Scheduled Background Auto-Sync</span>
                             </label>

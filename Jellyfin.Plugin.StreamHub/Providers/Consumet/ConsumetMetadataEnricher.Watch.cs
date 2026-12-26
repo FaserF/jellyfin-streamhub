@@ -112,7 +112,11 @@ internal static partial class ConsumetMetadataEnricher
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             cts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 30)));
-            using var res = await httpClient.GetAsync(watchUrl, cts.Token).ConfigureAwait(false);
+            using var res = await Jellyfin.Plugin.StreamHub.Services.ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                httpClient,
+                watchUrl,
+                HttpCompletionOption.ResponseContentRead,
+                cts.Token).ConfigureAwait(false);
             if (!res.IsSuccessStatusCode)
             {
                 SetWatchNegativeCache(watchUrl, DateTime.UtcNow.AddSeconds(60));

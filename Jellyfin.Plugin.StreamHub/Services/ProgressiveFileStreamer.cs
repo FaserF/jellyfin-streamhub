@@ -126,9 +126,11 @@ internal static class ProgressiveFileStreamer
             return false;
         }
 
-        var isPartial = startOffset > 0;
         var isFinalComplete = remuxTask.IsCompleted && string.Equals(activePath, finalCachePath, StringComparison.OrdinalIgnoreCase);
         long? effectiveEndOffset = endOffset;
+        // Never freeze Content-Length or Content-Range to initialLen while the .part file is still growing:
+        // open-ended ranges must stream continuously until the background remux reaches final EOF.
+        var isPartial = startOffset > 0 && (isFinalComplete || effectiveEndOffset.HasValue);
         response.StatusCode = isPartial ? StatusCodes.Status206PartialContent : StatusCodes.Status200OK;
         response.ContentType = "video/x-matroska";
         response.Headers["Accept-Ranges"] = "bytes";
@@ -153,10 +155,10 @@ internal static class ProgressiveFileStreamer
 
         onStreamStarted?.Invoke();
 
-        var position = startOffset;
+        var position = isPartial ? startOffset : 0L;
         var buffer = new byte[CopyBufferSize];
         var idleSinceUtc = DateTime.UtcNow;
-        var maxIdleWhileRemuxing = TimeSpan.FromSeconds(45);
+        var maxIdleWhileRemuxing = TimeSpan.FromSeconds(180);
 
         try
         {

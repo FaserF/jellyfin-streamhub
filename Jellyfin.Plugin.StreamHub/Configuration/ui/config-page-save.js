@@ -7,6 +7,8 @@
                     ApiClient.getPluginConfiguration(pluginId).then(function (config) {
                         // Global
                         config.OfferAllQualitiesInPlayer = page.querySelector("#chkOfferAllQualitiesInPlayer").checked;
+                        if (page.querySelector("#chkDeprioritizeWatermarkedSources")) config.DeprioritizeWatermarkedSources = page.querySelector("#chkDeprioritizeWatermarkedSources").checked;
+                        if (page.querySelector("#txtWatermarkedProvidersOrHosts")) config.WatermarkedProvidersOrHosts = page.querySelector("#txtWatermarkedProvidersOrHosts").value.trim();
                         config.EnableAutoSync = page.querySelector("#chkEnableAutoSync").checked;
                         config.SyncIntervalHours = parseInt(page.querySelector("#txtSyncIntervalHours").value, 10) || 12;
                         config.AutoRegisterLibraryPath = page.querySelector("#chkAutoRegisterLibraryPath").checked;

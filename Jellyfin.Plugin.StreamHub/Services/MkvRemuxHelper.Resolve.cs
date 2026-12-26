@@ -50,16 +50,17 @@ internal static partial class MkvRemuxHelper
             }
 
             (string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers, string? ProxyUrl)? directFallback = null;
+            var preferNativeDirect = Plugin.Instance?.Configuration?.PreferNativeDirectOverConsumet ?? true;
             if (dynamicResolver is not null)
             {
                 var direct = await TryResolveDynamicDirectAsync(dynamicResolver, provider, episodeId, cat, cancellationToken, logger).ConfigureAwait(false);
-                if (direct is not null && (direct.Value.AudioTracks.Count > 1 || !string.IsNullOrWhiteSpace(direct.Value.AltAudioUrl)))
+                if (direct is not null && (preferNativeDirect || direct.Value.AudioTracks.Count > 1 || !string.IsNullOrWhiteSpace(direct.Value.AltAudioUrl)))
                 {
                     InputCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), direct.Value.StreamUrl, direct.Value.AltAudioUrl, direct.Value.DurationSeconds, direct.Value.Subs, direct.Value.BestVideoIdx, direct.Value.AudioTracks, direct.Value.EffectiveCat, direct.Value.Headers, direct.Value.ProxyUrl);
                     return direct;
                 }
 
-                // Keep single-audio untagged direct stream only as fallback so consumet-proxy can supply multi-audio + language metadata + subtitles.
+                // Keep single-audio untagged direct stream as fallback when PreferNativeDirectOverConsumet is disabled.
                 directFallback = direct;
             }
 
@@ -72,7 +73,11 @@ internal static partial class MkvRemuxHelper
             {
                 try
                 {
-                    using var resp = await http.GetAsync(watchUrl, cancellationToken).ConfigureAwait(false);
+                    using var resp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                        http,
+                        watchUrl,
+                        HttpCompletionOption.ResponseContentRead,
+                        cancellationToken).ConfigureAwait(false);
                     if (resp.IsSuccessStatusCode)
                     {
                         json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -81,18 +86,17 @@ internal static partial class MkvRemuxHelper
 
                     if ((int)resp.StatusCode != 429 && (int)resp.StatusCode < 500)
                     {
-                        if (directFallback is not null)
-                        {
-                            InputCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), directFallback.Value.StreamUrl, directFallback.Value.AltAudioUrl, directFallback.Value.DurationSeconds, directFallback.Value.Subs, directFallback.Value.BestVideoIdx, directFallback.Value.AudioTracks, directFallback.Value.EffectiveCat, directFallback.Value.Headers, directFallback.Value.ProxyUrl);
-                            return directFallback;
-                        }
-
-                        return null;
+                        break;
                     }
                 }
                 catch (HttpRequestException) when (attempt == 0)
                 {
                     // Retry once after brief backoff
+                }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+                {
+                    logger?.LogDebug(ex, "Consumet watch request failed for {Provider}/{Ep}", provider, episodeId);
+                    break;
                 }
 
                 await Task.Delay(500, cancellationToken).ConfigureAwait(false);
@@ -100,6 +104,12 @@ internal static partial class MkvRemuxHelper
 
             if (string.IsNullOrWhiteSpace(json))
             {
+                if (directFallback is not null)
+                {
+                    InputCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), directFallback.Value.StreamUrl, directFallback.Value.AltAudioUrl, directFallback.Value.DurationSeconds, directFallback.Value.Subs, directFallback.Value.BestVideoIdx, directFallback.Value.AudioTracks, directFallback.Value.EffectiveCat, directFallback.Value.Headers, directFallback.Value.ProxyUrl);
+                    return directFallback;
+                }
+
                 return null;
             }
 
@@ -107,6 +117,12 @@ internal static partial class MkvRemuxHelper
             var streamUrl = watch?.Sources?.FirstOrDefault(s => s.IsM3U8)?.Url ?? watch?.Sources?.FirstOrDefault()?.Url;
             if (string.IsNullOrWhiteSpace(streamUrl))
             {
+                if (directFallback is not null)
+                {
+                    InputCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), directFallback.Value.StreamUrl, directFallback.Value.AltAudioUrl, directFallback.Value.DurationSeconds, directFallback.Value.Subs, directFallback.Value.BestVideoIdx, directFallback.Value.AudioTracks, directFallback.Value.EffectiveCat, directFallback.Value.Headers, directFallback.Value.ProxyUrl);
+                    return directFallback;
+                }
+
                 return null;
             }
 
@@ -125,6 +141,13 @@ internal static partial class MkvRemuxHelper
                 .ToList();
             var subs = await MkvDualAudioHelper.VerifySubtitlesParallelAsync(http, candidateSubs, cancellationToken).ConfigureAwait(false);
             var effectiveCat = string.Equals(cat, "dub", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(watch?.DubUrl) ? "sub" : cat;
+            if (!string.Equals(effectiveCat, cat, StringComparison.OrdinalIgnoreCase))
+            {
+                logger?.LogInformation(
+                    "Consumet {Provider}/{EpisodeId} has no English dub available (dubUrl=null); tagging audio accurately as Japanese (sub fallback).",
+                    provider,
+                    episodeId);
+            }
             var (bestVideoIdx, audioTracks) = await MkvDualAudioHelper.ResolveMasterPlaylistInfoAsync(http, streamUrl, cancellationToken).ConfigureAwait(false);
             string? altAudioUrl = null;
             if (audioTracks.Count <= 1 && (string.Equals(effectiveCat, cat, StringComparison.OrdinalIgnoreCase) || subs.Count == 0))

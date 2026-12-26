@@ -32,11 +32,7 @@ public class CloudStreamGatewayClient
     private HttpRequestMessage CreateRequest(string relativePathAndQuery)
     {
         var req = new HttpRequestMessage(HttpMethod.Get, $"{GetBaseUrl()}{relativePathAndQuery}");
-        var apiKey = Plugin.Instance?.Configuration?.ConsumetProxyApiKey;
-        if (!string.IsNullOrWhiteSpace(apiKey))
-        {
-            req.Headers.TryAddWithoutValidation("X-Api-Key", apiKey);
-        }
+        Services.ConsumetProxyAuthHelper.ApplyProxyApiKey(req);
         return req;
     }
 

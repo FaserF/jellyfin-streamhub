@@ -126,7 +126,7 @@ internal static partial class CanonicalTvRootHelper
                                 allEpisodesAccountedFor = false;
                             }
                         }
-                        else
+                        else if (IsNonEmptyMediaFile(bestCan))
                         {
                             foreach (var f in files.Where(f => !RealVideoExtensions.Contains(Path.GetExtension(f))))
                             {
@@ -152,7 +152,7 @@ internal static partial class CanonicalTvRootHelper
                     continue;
                 }
 
-                if (DeleteDirectoryIfNoMediaRemaining(dup.Dir))
+                if (DeleteDirectoryIfNoRealVideo(dup.Dir))
                 {
                     removedDirs++;
                     onDelete?.Invoke(dup.Dir, $"consolidated_into:{canonical}", dup.Ids);
@@ -164,32 +164,75 @@ internal static partial class CanonicalTvRootHelper
         return (merged, removedDups, removedDirs);
     }
 
+    private static bool IsNonEmptyMediaFile(string path)
+    {
+        try
+        {
+            return File.Exists(path) && new FileInfo(path).Length > 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     private static bool MoveEpisodeToCanonical(string srcFile, string canonicalShowDir, int season, ILogger logger)
     {
         try
         {
+            if (!IsNonEmptyMediaFile(srcFile))
+            {
+                return false;
+            }
+
             var destSeasonDir = Path.Combine(canonicalShowDir, $"Season {season:D2}");
             Directory.CreateDirectory(destSeasonDir);
             var destFile = Path.Combine(destSeasonDir, Path.GetFileName(srcFile));
             if (File.Exists(destFile))
             {
-                return false;
+                return IsNonEmptyMediaFile(destFile);
             }
 
-            File.Move(srcFile, destFile);
+            try
+            {
+                File.Move(srcFile, destFile);
+            }
+            catch (IOException)
+            {
+                // Cross-mount move (e.g. /data/animekai -> /data/merged/tv FUSE): copy, verify, then delete.
+                File.Copy(srcFile, destFile, overwrite: false);
+                if (!IsNonEmptyMediaFile(destFile))
+                {
+                    return false;
+                }
+
+                File.Delete(srcFile);
+            }
+
             var srcNfo = Path.ChangeExtension(srcFile, ".nfo");
             if (File.Exists(srcNfo))
             {
                 var destNfo = Path.ChangeExtension(destFile, ".nfo");
                 if (!File.Exists(destNfo))
                 {
-                    File.Move(srcNfo, destNfo);
+                    try
+                    {
+                        File.Move(srcNfo, destNfo);
+                    }
+                    catch (IOException)
+                    {
+                        File.Copy(srcNfo, destNfo, overwrite: false);
+                        if (new FileInfo(destNfo).Length > 0)
+                        {
+                            File.Delete(srcNfo);
+                        }
+                    }
                 }
             }
 
             return true;
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             logger.LogDebug(ex, "Could not move {Src} to canonical dir {Dest}", srcFile, canonicalShowDir);
             return false;
@@ -204,13 +247,13 @@ internal static partial class CanonicalTvRootHelper
             var nfo = Path.ChangeExtension(filePath, ".nfo");
             if (File.Exists(nfo)) File.Delete(nfo);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Ignore transient lock
+            // Ignore transient lock or read-only sidecar
         }
     }
 
-    private static bool DeleteDirectoryIfNoMediaRemaining(string dir)
+    internal static bool DeleteDirectoryIfNoRealVideo(string dir)
     {
         try
         {
@@ -218,13 +261,13 @@ internal static partial class CanonicalTvRootHelper
             var hasRemainingMedia = Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories)
                 .Any(f => RealVideoExtensions.Contains(Path.GetExtension(f)) ||
                           (string.Equals(Path.GetExtension(f), ".strm", StringComparison.OrdinalIgnoreCase) &&
-                           !Path.GetFileName(f).Equals("trailer.strm", StringComparison.OrdinalIgnoreCase) &&
-                           !f.EndsWith("-trailer.strm", StringComparison.OrdinalIgnoreCase)));
+                           !string.Equals(Path.GetFileName(f), "trailer.strm", StringComparison.OrdinalIgnoreCase) &&
+                           !Path.GetFileName(f).EndsWith("-trailer.strm", StringComparison.OrdinalIgnoreCase)));
             if (hasRemainingMedia) return false;
             Directory.Delete(dir, recursive: true);
             return true;
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return false;
         }

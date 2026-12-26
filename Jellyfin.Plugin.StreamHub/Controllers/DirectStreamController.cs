@@ -283,7 +283,10 @@ public sealed partial class DirectStreamController(
         decimal ep,
         CancellationToken cancellationToken)
     {
-        var siteMatches = await animeSources.SearchAsync(anime, cancellationToken).ConfigureAwait(false);
+        var siteMatches = (await animeSources.SearchAsync(anime, cancellationToken).ConfigureAwait(false))
+            .OrderBy(m => WatermarkPolicyHelper.WatermarkRank(m.Id, Config))
+            .ToArray();
+        (ResolvedVideo Video, string SiteId, string EpisodeKey)? watermarkedFallback = null;
         foreach (var match in siteMatches)
         {
             if (match.Titles.Count == 0)
@@ -308,7 +311,20 @@ public sealed partial class DirectStreamController(
                     var resolved = playback.Videos.FirstOrDefault();
                     if (resolved is not null)
                     {
-                        return (resolved, match.Id, playback.Key);
+                        var (resolvedSite, _) = SourceRegistry.Split(playback.Key);
+                        if (WatermarkPolicyHelper.WatermarkRank(resolvedSite, resolved.Url, Config) > 0)
+                        {
+                            logger.LogInformation(
+                                "Deprioritizing watermarked source {Site} (host {Host}) for {Title} ep {Ep}; checking clean alternatives",
+                                resolvedSite,
+                                resolved.Url?.Host,
+                                anime.Title,
+                                ep);
+                            watermarkedFallback ??= (resolved, resolvedSite, playback.Key);
+                            continue;
+                        }
+
+                        return (resolved, resolvedSite, playback.Key);
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -316,6 +332,16 @@ public sealed partial class DirectStreamController(
                     logger.LogDebug(ex, "Direct anime resolution failed on {Site} ({TitleId}) for {AniListId} ep {Ep}", match.Id, candidateTitle.Id, anime.Id, ep);
                 }
             }
+        }
+
+        if (watermarkedFallback is { } fallback)
+        {
+            logger.LogInformation(
+                "No clean anime source available for {Title} ep {Ep}; falling back to watermarked source {Site}",
+                anime.Title,
+                ep,
+                fallback.SiteId);
+            return (fallback.Video, fallback.SiteId, fallback.EpisodeKey);
         }
 
         return (null, null, null);

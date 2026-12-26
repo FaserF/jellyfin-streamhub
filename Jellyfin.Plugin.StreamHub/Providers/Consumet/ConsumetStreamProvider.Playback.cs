@@ -411,7 +411,11 @@ public partial class ConsumetStreamProvider
             {
                 using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 attemptCts.CancelAfter(TimeSpan.FromSeconds(30));
-                response = await _httpClient.GetAsync(url, attemptCts.Token).ConfigureAwait(false);
+                response = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                    _httpClient,
+                    url,
+                    HttpCompletionOption.ResponseContentRead,
+                    attemptCts.Token).ConfigureAwait(false);
                 if (response.IsSuccessStatusCode)
                 {
                     return response;

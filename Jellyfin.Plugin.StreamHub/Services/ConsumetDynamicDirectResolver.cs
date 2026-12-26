@@ -75,6 +75,12 @@ public sealed class ConsumetDynamicDirectResolver
             return false;
         }
 
+        if (WatermarkPolicyHelper.IsWatermarkedProvider(mapped, config)
+            && !WatermarkPolicyHelper.IsWatermarkedProvider(provider, config))
+        {
+            return false;
+        }
+
         sourceId = mapped;
         return SourceRegistry.IsEnabled(sourceId, config.Streaming);
     }

@@ -141,14 +141,11 @@ public partial class AnimeController
         }
 
         // Fallback to live pipe only if the disk remux failed before writing initial headers.
-        Response.StatusCode = StatusCodes.Status200OK;
-        Response.ContentType = "video/x-matroska";
-        Response.Headers["Accept-Ranges"] = "none";
-        Response.Headers["X-Accel-Buffering"] = "no";
-        Response.Headers["Cache-Control"] = "no-store";
+        // Do NOT commit HTTP 200 / video headers until upstream actually produces bytes.
+        var wroteAny = false;
         try
         {
-            await MkvRemuxHelper.StreamConsumetLiveMkvAsync(
+            wroteAny = await MkvRemuxHelper.StreamConsumetLiveMkvAsync(
                 consumetUrl,
                 provider,
                 episodeId,
@@ -157,7 +154,19 @@ public partial class AnimeController
                 _logger,
                 cancellationToken,
                 ytDubAudioUrl,
-                onLiveStarted: SchedulePrefetch,
+                onLiveStarted: () =>
+                {
+                    if (!Response.HasStarted)
+                    {
+                        Response.StatusCode = StatusCodes.Status200OK;
+                        Response.ContentType = "video/x-matroska";
+                        Response.Headers["Accept-Ranges"] = "none";
+                        Response.Headers["X-Accel-Buffering"] = "no";
+                        Response.Headers["Cache-Control"] = "no-store";
+                    }
+
+                    SchedulePrefetch();
+                },
                 dynamicResolver: _dynamicDirectResolver).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || Response.HasStarted)
@@ -167,6 +176,14 @@ public partial class AnimeController
         catch (IOException) when (Response.HasStarted)
         {
             _logger.LogDebug("Socket closed during live Consumet stream {Provider}/{EpId}", provider, episodeId);
+        }
+
+        if (!wroteAny && !Response.HasStarted)
+        {
+            _logger.LogWarning("Consumet stream produced no data for {Provider}/{EpId} ({Cat}); returning 502 instead of empty 200.", provider, episodeId, cat);
+            Response.Headers["Accept-Ranges"] = "none";
+            Response.Headers["Cache-Control"] = "no-store";
+            return StatusCode(StatusCodes.Status502BadGateway);
         }
 
         return new EmptyResult();
@@ -241,7 +258,11 @@ public partial class AnimeController
             {
                 using var cCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 cCts.CancelAfter(TimeSpan.FromSeconds(2.5));
-                using var cResp = await SharedProxyHttpClient.GetAsync(upstreamUrl, System.Net.Http.HttpCompletionOption.ResponseContentRead, cCts.Token).ConfigureAwait(false);
+                using var cResp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                    SharedProxyHttpClient,
+                    upstreamUrl,
+                    System.Net.Http.HttpCompletionOption.ResponseContentRead,
+                    cCts.Token).ConfigureAwait(false);
                 if (cResp.IsSuccessStatusCode)
                 {
                     var cBytes = await ReadBytesCappedAsync(cResp.Content, MaxBufferedAssetBytes, cCts.Token).ConfigureAwait(false);
@@ -328,7 +349,11 @@ public partial class AnimeController
         System.Net.Http.HttpResponseMessage resp;
         try
         {
-            resp = await SharedProxyHttpClient.GetAsync(upstreamUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, reqCts.Token).ConfigureAwait(false);
+            resp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                SharedProxyHttpClient,
+                upstreamUrl,
+                System.Net.Http.HttpCompletionOption.ResponseHeadersRead,
+                reqCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

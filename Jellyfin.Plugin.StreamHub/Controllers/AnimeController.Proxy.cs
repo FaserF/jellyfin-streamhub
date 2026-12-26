@@ -206,7 +206,7 @@ public partial class AnimeController
             var subUrl = $"{consumetBase}/anime/{Uri.EscapeDataString(provider)}/stream/{Uri.EscapeDataString(episodeId)}/sub_0.vtt?category=sub";
             using var sCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             sCts.CancelAfter(TimeSpan.FromMilliseconds(1500));
-            using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, subUrl);
+            using var req = ConsumetProxyAuthHelper.CreateAuthenticatedGet(subUrl);
             using var resp = await SharedProxyHttpClient.SendAsync(req, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, sCts.Token).ConfigureAwait(false);
             return resp.IsSuccessStatusCode;
         }

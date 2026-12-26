@@ -58,6 +58,16 @@ public partial class PluginConfiguration
     public bool ConsumetEnableSubtitlesByDefault { get; set; } = false;
 
     /// <summary>
+    /// Gets or sets a value indicating whether known watermarked anime providers or hosts are deprioritized behind clean sources without re-encoding (default: true).
+    /// </summary>
+    public bool DeprioritizeWatermarkedSources { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets comma-separated provider IDs or host suffixes considered watermarked (default: "zoko,hianime,hianime.at,hianime.fm").
+    /// </summary>
+    public string WatermarkedProvidersOrHosts { get; set; } = "zoko,hianime,hianime.at,hianime.fm";
+
+    /// <summary>
     /// Gets or sets a value indicating whether AnimeKai should scan all Jellyfin TV/Anime libraries and fill missing episodes (default: true).
     /// </summary>
     public bool EnableAnimeKaiGlobalGapFill { get; set; } = true;
@@ -317,6 +327,12 @@ public partial class PluginConfiguration
     /// Gets or sets a value indicating whether the next series episode should be automatically prefetched and cached after the current episode finishes remuxing.
     /// </summary>
     public bool EnableNextEpisodePrefetch { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether active Jellyfin sessions should transparently auto-switch
+    /// to the completed seekable MKV file (preserving playback position) once background remuxing finishes.
+    /// </summary>
+    public bool AutoSwitchToCachedStream { get; set; } = true;
 
     /// <summary>
     /// Gets or sets Show=PlaylistId overrides (semicolon or newline separated) for YouTube English fan-dubs.
