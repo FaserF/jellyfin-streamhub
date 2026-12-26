@@ -250,7 +250,14 @@ public partial class ConsumetStreamProvider
                         {
                             dynSpecial = false;
                             dynSeason = 1;
-                            dynTitle = rawShowTitle;
+                            dynTitle = ConsumetTitleResolver.SelectPreferredTitle(
+                                canonicalFolderTitle: null,
+                                localizedTmdbTitle: null,
+                                anilistEnglish: enriched.Title,
+                                jikanEnglish: null,
+                                parentEnglish: enriched.ParentSeriesTitle,
+                                romaji: enriched.OriginalTitle,
+                                fallback: rawShowTitle);
                         }
                         else if (dynSpecial && info.Episodes.Count > 6 &&
                             enriched.RuntimeMinutes is not (> 0 and <= 12) &&
@@ -286,7 +293,14 @@ public partial class ConsumetStreamProvider
                         AnimeStorageMigration.IsMovieHint($"{showTitle} {showSlug}"));
                     if (isMovie)
                     {
-                        showTitle = rawShowTitle;
+                        showTitle = ConsumetTitleResolver.SelectPreferredTitle(
+                            canonicalFolderTitle: null,
+                            localizedTmdbTitle: null,
+                            anilistEnglish: enriched?.Title,
+                            jikanEnglish: null,
+                            parentEnglish: enriched?.ParentSeriesTitle,
+                            romaji: enriched?.OriginalTitle,
+                            fallback: rawShowTitle);
                         safeTitle = Sanitize(showTitle);
                         probeMovieDir = ResolveMovieDir(moviesRoot, safeTitle);
                     }

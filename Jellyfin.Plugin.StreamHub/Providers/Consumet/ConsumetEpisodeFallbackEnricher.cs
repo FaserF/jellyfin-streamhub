@@ -215,9 +215,19 @@ internal static partial class ConsumetEpisodeFallbackEnricher
         ILogger logger,
         CancellationToken cancellationToken)
     {
+        var (_, synopsis) = await TryFetchJikanMetaAsync(httpClient, malId, logger, cancellationToken).ConfigureAwait(false);
+        return synopsis;
+    }
+
+    internal static async Task<(string? TitleEnglish, string? Synopsis)> TryFetchJikanMetaAsync(
+        HttpClient httpClient,
+        int malId,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
         if (malId <= 0)
         {
-            return null;
+            return (null, null);
         }
 
         try
@@ -227,24 +237,27 @@ internal static partial class ConsumetEpisodeFallbackEnricher
             using var resp = await httpClient.GetAsync($"https://api.jikan.moe/v4/anime/{malId}", cts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
-                return null;
+                return (null, null);
             }
 
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
-            if (doc.RootElement.TryGetProperty("data", out var dataEl) &&
-                dataEl.TryGetProperty("synopsis", out var synEl) &&
-                synEl.ValueKind == JsonValueKind.String)
+            if (doc.RootElement.TryGetProperty("data", out var dataEl))
             {
-                var syn = synEl.GetString()?.Trim();
-                return string.IsNullOrWhiteSpace(syn) ? null : syn;
+                string? enTitle = dataEl.TryGetProperty("title_english", out var teEl) && teEl.ValueKind == JsonValueKind.String
+                    ? teEl.GetString()?.Trim()
+                    : null;
+                string? syn = dataEl.TryGetProperty("synopsis", out var synEl) && synEl.ValueKind == JsonValueKind.String
+                    ? synEl.GetString()?.Trim()
+                    : null;
+                return (string.IsNullOrWhiteSpace(enTitle) ? null : enTitle, string.IsNullOrWhiteSpace(syn) ? null : syn);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogDebug(ex, "Jikan synopsis fallback failed for MAL {MalId}", malId);
+            logger.LogDebug(ex, "Jikan metadata fallback failed for MAL {MalId}", malId);
         }
 
-        return null;
+        return (null, null);
     }
 
     private static async Task TryEnrichFromTvMazeAsync(

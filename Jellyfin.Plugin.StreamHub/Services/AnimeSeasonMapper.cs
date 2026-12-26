@@ -73,8 +73,15 @@ internal static class AnimeSeasonMapper
             return (baseTitle, 0, 0, true);
         }
 
-        // 2. Dynamic Cour / Part detection (e.g. "... Season 2 Part 2" or "... Part 2")
-        var workingTitle = rawTitle.Trim();
+        var preferredTitle = ConsumetTitleResolver.SelectPreferredTitle(
+            canonicalFolderTitle: null,
+            localizedTmdbTitle: null,
+            anilistEnglish: enriched?.Title,
+            jikanEnglish: null,
+            parentEnglish: enriched?.ParentSeriesTitle,
+            romaji: enriched?.OriginalTitle,
+            fallback: rawTitle);
+        var workingTitle = preferredTitle.Trim();
         var epOffset = 0;
         var partMatch = PartSuffixRegex.Match(workingTitle);
         if (partMatch.Success && int.TryParse(partMatch.Groups["part"].Value, out var partNum) && partNum >= 2)
