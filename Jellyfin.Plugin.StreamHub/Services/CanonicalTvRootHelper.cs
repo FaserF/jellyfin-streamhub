@@ -180,7 +180,8 @@ internal static partial class CanonicalTvRootHelper
                 continue;
             }
 
-            var rootBonus = GetRootPriority(root) == 0 ? 100 : (GetRootPriority(root) == 1 ? 20 : 0);
+            var rootPriority = GetRootPriority(root);
+            var rootBonus = rootPriority == 0 ? 100 : (rootPriority == 1 ? 20 : 0);
             IEnumerable<string> dirs;
             try
             {
@@ -225,7 +226,13 @@ internal static partial class CanonicalTvRootHelper
                         score += 10;
                     }
 
-                    scored.Add((dir, score + rootBonus));
+                    var hasReal = HasRealVideo(dir);
+                    var mediaCount = CountMediaFiles(dir);
+                    var effectiveRootBonus = hasReal
+                        ? rootBonus + 300
+                        : (rootPriority == 0 && mediaCount <= 1 ? 5 : rootBonus + Math.Min(mediaCount, 50));
+
+                    scored.Add((dir, score + effectiveRootBonus));
                 }
             }
         }

@@ -286,6 +286,19 @@ public partial class ConsumetStreamProvider
                         probeMovieDir = ResolveMovieDir(moviesRoot, safeTitle);
                         needsEnrich = CheckNeedsEnrich(probeTvDir, probeMovieDir, seasonNumber, isMovieEnriched);
                     }
+                    else if (nfoHints is not null)
+                    {
+                        var allRootsFallback = CanonicalTvRootHelper.GetAllTvRoots(config);
+                        var canonicalFallback = CanonicalTvRootHelper.FindCanonicalSeriesDir(
+                            allRootsFallback,
+                            new CanonicalTvRootHelper.SeriesIds(nfoHints.TmdbId, nfoHints.TvdbId, nfoHints.ImdbId, null),
+                            showTitle,
+                            nfoHints.Year);
+                        if (!string.IsNullOrWhiteSpace(canonicalFallback))
+                        {
+                            probeTvDir = canonicalFallback;
+                        }
+                    }
 
                     var isMovie = canBeMovie && !isDynamicSpecial && (
                         string.Equals(info.Type, "MOVIE", StringComparison.OrdinalIgnoreCase) ||

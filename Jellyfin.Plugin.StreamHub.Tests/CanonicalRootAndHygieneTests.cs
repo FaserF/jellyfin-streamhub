@@ -315,4 +315,93 @@ public class CanonicalRootAndHygieneTests : IDisposable
         Assert.True(string.IsNullOrEmpty(cfg.ConsumetExcludedShows));
         Assert.False(cfg.AllowDeleteRequestedMedia);
     }
+
+    [Fact]
+    public void FindCanonicalSeriesDir_PrefersFullerAnimeKaiOverSingleStrmTvStub()
+    {
+        var tvRoot = Path.Combine(_tempRoot, "tv");
+        var animeRoot = Path.Combine(_tempRoot, "animekai", "tv");
+        var tvStubS1 = Path.Combine(tvRoot, "Golden Time (2013)", "Season 01");
+        var animeFullS1 = Path.Combine(animeRoot, "Golden time", "Season 01");
+        Directory.CreateDirectory(tvStubS1);
+        Directory.CreateDirectory(animeFullS1);
+
+        File.WriteAllText(Path.Combine(tvRoot, "Golden Time (2013)", "tvshow.nfo"), "<tvshow><tmdbid>59810</tmdbid></tvshow>");
+        File.WriteAllText(Path.Combine(animeRoot, "Golden time", "tvshow.nfo"), "<tvshow><tmdbid>59810</tmdbid></tvshow>");
+        File.WriteAllText(Path.Combine(tvStubS1, "Golden Time (2013) - S01E13.strm"), "http://127.0.0.1:8096/AnimeKai/Stream/consumet/hianime/8141.mkv");
+        for (var ep = 1; ep <= 12; ep++)
+        {
+            File.WriteAllText(Path.Combine(animeFullS1, $"Golden time - S01E{ep:D2}.strm"), $"http://127.0.0.1:8096/AnimeKai/Stream/consumet/hianime/{8128 + ep}.mkv");
+        }
+
+        var found = CanonicalTvRootHelper.FindCanonicalSeriesDir(
+            new[] { tvRoot, animeRoot },
+            new CanonicalTvRootHelper.SeriesIds("59810", null, null, null),
+            "Golden Time",
+            2013);
+
+        Assert.NotNull(found);
+        Assert.Contains("Golden time", Path.GetFileName(found), StringComparison.Ordinal);
+        Assert.Contains("animekai", found, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ConsolidateDuplicateSeriesFolders_PrefersRealVideoFolderOverLargerStrmFolder()
+    {
+        var tvRoot = Path.Combine(_tempRoot, "tv-real");
+        var animeRoot = Path.Combine(_tempRoot, "animekai-real", "tv");
+        var realS1 = Path.Combine(tvRoot, "Show Alpha (2024)", "Season 01");
+        var strmS1 = Path.Combine(animeRoot, "Show Alpha", "Season 01");
+        Directory.CreateDirectory(realS1);
+        Directory.CreateDirectory(strmS1);
+
+        File.WriteAllText(Path.Combine(tvRoot, "Show Alpha (2024)", "tvshow.nfo"), "<tvshow><tmdbid>999001</tmdbid></tvshow>");
+        File.WriteAllText(Path.Combine(animeRoot, "Show Alpha", "tvshow.nfo"), "<tvshow><tmdbid>999001</tmdbid></tvshow>");
+        File.WriteAllText(Path.Combine(realS1, "Show Alpha - S01E01.mkv"), "real-video-bytes");
+        File.WriteAllText(Path.Combine(strmS1, "Show Alpha - S01E01.strm"), "http://127.0.0.1:8096/AnimeKai/Stream/consumet/hianime/1.mkv");
+        File.WriteAllText(Path.Combine(strmS1, "Show Alpha - S01E02.strm"), "http://127.0.0.1:8096/AnimeKai/Stream/consumet/hianime/2.mkv");
+
+        var (merged, removedDups, removedDirs) = CanonicalTvRootHelper.ConsolidateDuplicateSeriesFolders(
+            new[] { animeRoot, tvRoot },
+            NullLogger.Instance);
+
+        Assert.Equal(1, merged);
+        Assert.Equal(1, removedDups);
+        Assert.Equal(1, removedDirs);
+        Assert.True(File.Exists(Path.Combine(realS1, "Show Alpha - S01E01.mkv")));
+        Assert.True(File.Exists(Path.Combine(realS1, "Show Alpha - S01E02.strm")));
+        Assert.False(Directory.Exists(Path.Combine(animeRoot, "Show Alpha")));
+    }
+
+    [Fact]
+    public void ConsolidateDuplicateSeriesFolders_MergesAharenStyleDuplicateByImdbIdWithoutLoss()
+    {
+        var animeRoot = Path.Combine(_tempRoot, "animekai-aharen", "tv");
+        var enS1 = Path.Combine(animeRoot, "Aharen-san Is Indecipherable", "Season 01");
+        var jaS1 = Path.Combine(animeRoot, "Aharen san wa hakarenai", "Season 01");
+        Directory.CreateDirectory(enS1);
+        Directory.CreateDirectory(jaS1);
+
+        File.WriteAllText(Path.Combine(animeRoot, "Aharen-san Is Indecipherable", "tvshow.nfo"), "<tvshow><imdb_id>tt16341212</imdb_id><tmdbid>130237</tmdbid></tvshow>");
+        File.WriteAllText(Path.Combine(animeRoot, "Aharen san wa hakarenai", "tvshow.nfo"), "<tvshow><imdb_id>tt16341212</imdb_id><tmdbid>130237</tmdbid></tvshow>");
+        for (var ep = 1; ep <= 4; ep++)
+        {
+            File.WriteAllText(Path.Combine(enS1, $"Aharen - S01E{ep:D2}.strm"), $"http://127.0.0.1:8096/AnimeKai/Stream/consumet/hianime/{ep}.mkv");
+        }
+        for (var ep = 1; ep <= 3; ep++)
+        {
+            File.WriteAllText(Path.Combine(jaS1, $"Aharen san wa hakarenai - S01E{ep:D2}.strm"), $"http://127.0.0.1:8096/AnimeKai/Stream/consumet/hianime/{ep}.mkv");
+        }
+        File.WriteAllText(Path.Combine(jaS1, "Aharen san wa hakarenai - S01E05.strm"), "http://127.0.0.1:8096/AnimeKai/Stream/consumet/hianime/5.mkv");
+
+        var (merged, removedDups, removedDirs) = CanonicalTvRootHelper.ConsolidateDuplicateSeriesFolders(
+            new[] { animeRoot },
+            NullLogger.Instance);
+
+        Assert.Equal(1, merged);
+        Assert.Equal(3, removedDups);
+        Assert.Equal(1, removedDirs);
+        Assert.Equal(5, Directory.GetFiles(enS1, "*.strm").Length);
+        Assert.False(Directory.Exists(Path.Combine(animeRoot, "Aharen san wa hakarenai")));
+    }
 }

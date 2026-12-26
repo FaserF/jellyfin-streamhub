@@ -96,6 +96,21 @@ public class AnimeSyncTask : IScheduledTask
                 localTvRoots.Concat(strmRoots).Concat(movieStrmRoots).Concat(localMovieRoots),
                 config.ConsumetExcludedShows,
                 _logger);
+            var localHygieneTvRoots = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config);
+            if (!config.HygieneDryRun && localHygieneTvRoots.Count > 0)
+            {
+                var (mergedFiles, removedCrossDups, removedDirs) = CanonicalTvRootHelper.ConsolidateDuplicateSeriesFolders(
+                    localHygieneTvRoots,
+                    _logger);
+                if (mergedFiles > 0 || removedCrossDups > 0 || removedDirs > 0)
+                {
+                    _logger.LogInformation(
+                        "Post-sync series consolidation: merged={Merged}, removedDups={Dups}, removedDirs={Dirs}.",
+                        mergedFiles,
+                        removedCrossDups,
+                        removedDirs);
+                }
+            }
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.CollapseMediathekStreamDuplicates(localTvRoots, _logger);
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localTvRoots, _logger);
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.RepairStubEpisodeNfos(localTvRoots, _logger);

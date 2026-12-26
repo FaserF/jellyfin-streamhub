@@ -79,7 +79,8 @@ internal static partial class CanonicalTvRootHelper
         {
             var members = group
                 .Select(i => entries[i])
-                .OrderBy(e => GetRootPriority(e.Root))
+                .OrderByDescending(e => HasRealVideo(e.Dir))
+                .ThenBy(e => GetRootPriority(e.Root))
                 .ThenByDescending(e => CountMediaFiles(e.Dir))
                 .ToList();
 
@@ -101,6 +102,7 @@ internal static partial class CanonicalTvRootHelper
                 }
 
                 var dupEps = IndexEpisodesByKey(dup.Dir);
+                var allEpisodesAccountedFor = true;
                 foreach (var (epKey, files) in dupEps)
                 {
                     var bestDup = files.OrderByDescending(GetEpisodeFilePriority).First();
@@ -119,6 +121,10 @@ internal static partial class CanonicalTvRootHelper
                                 removedDups++;
                                 merged++;
                             }
+                            else
+                            {
+                                allEpisodesAccountedFor = false;
+                            }
                         }
                         else
                         {
@@ -134,9 +140,19 @@ internal static partial class CanonicalTvRootHelper
                         canonicalEps[epKey] = new List<string> { bestDup };
                         merged++;
                     }
+                    else
+                    {
+                        allEpisodesAccountedFor = false;
+                    }
                 }
 
-                if (DeleteDirectoryIfNoRealVideo(dup.Dir))
+                if (!allEpisodesAccountedFor)
+                {
+                    logger.LogWarning("Keeping duplicate folder {Dup} because one or more episodes could not be merged into {Canonical}.", dup.Dir, canonical);
+                    continue;
+                }
+
+                if (DeleteDirectoryIfNoMediaRemaining(dup.Dir))
                 {
                     removedDirs++;
                     onDelete?.Invoke(dup.Dir, $"consolidated_into:{canonical}", dup.Ids);
@@ -194,16 +210,33 @@ internal static partial class CanonicalTvRootHelper
         }
     }
 
-    private static bool DeleteDirectoryIfNoRealVideo(string dir)
+    private static bool DeleteDirectoryIfNoMediaRemaining(string dir)
     {
         try
         {
             if (!Directory.Exists(dir)) return false;
-            var hasReal = Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories)
-                .Any(f => RealVideoExtensions.Contains(Path.GetExtension(f)));
-            if (hasReal) return false;
+            var hasRemainingMedia = Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories)
+                .Any(f => RealVideoExtensions.Contains(Path.GetExtension(f)) ||
+                          (string.Equals(Path.GetExtension(f), ".strm", StringComparison.OrdinalIgnoreCase) &&
+                           !Path.GetFileName(f).Equals("trailer.strm", StringComparison.OrdinalIgnoreCase) &&
+                           !f.EndsWith("-trailer.strm", StringComparison.OrdinalIgnoreCase)));
+            if (hasRemainingMedia) return false;
             Directory.Delete(dir, recursive: true);
             return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool HasRealVideo(string showDir)
+    {
+        try
+        {
+            return Directory.Exists(showDir) &&
+                   Directory.EnumerateFiles(showDir, "*.*", SearchOption.AllDirectories)
+                       .Any(f => RealVideoExtensions.Contains(Path.GetExtension(f)));
         }
         catch (IOException)
         {
