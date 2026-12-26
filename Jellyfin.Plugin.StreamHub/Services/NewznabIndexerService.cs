@@ -238,6 +238,7 @@ public partial class NewznabIndexerService
 
                 var category = isMovie ? "2040" : "5070";
                 var sNum = season ?? 1;
+                var hasDub = HasVerifiedDub(info);
                 if (!isMovie && !episode.HasValue && info.Episodes.Count > 1)
                 {
                     var packToken = EncodeToken(new NzbPayloadToken(
@@ -252,7 +253,7 @@ public partial class NewznabIndexerService
                         tvdbId,
                         imdbId,
                         false));
-                    var packTitle = $"[AnimeKai] {SanitizeTitle(show.Title)} - S{sNum:D2} [1080p][WEB-DL][Dual-Audio][Multi-Sub]";
+                    var packTitle = BuildConsumetReleaseTitle(show.Title, sNum, 0, isMovie: false, resolvedYear, hasDub, isPack: true);
                     var packUrl = $"{requestBaseUrl.TrimEnd('/')}/AnimeKai/Newznab?t=get&id={Uri.EscapeDataString(packToken)}&apikey={Uri.EscapeDataString(apiKey)}";
                     items.Add(BuildRssItem(packTitle, packUrl, packToken, category, sNum, 1, tvdbId, imdbId, tmdbId));
                 }
@@ -272,9 +273,7 @@ public partial class NewznabIndexerService
                         imdbId,
                         isMovie));
 
-                    var releaseTitle = isMovie
-                        ? $"[AnimeKai] {FormatMovieTitleWithYear(SanitizeTitle(show.Title), resolvedYear)} [1080p][WEB-DL][English][Dual-Audio][Multi-Sub]"
-                        : $"[AnimeKai] {SanitizeTitle(show.Title)} - S{sNum:D2}E{ep.Number:D2} [1080p][WEB-DL][English][Dual-Audio][Multi-Sub]";
+                    var releaseTitle = BuildConsumetReleaseTitle(show.Title, sNum, ep.Number, isMovie, resolvedYear, hasDub);
 
                     var downloadUrl = $"{requestBaseUrl.TrimEnd('/')}/AnimeKai/Newznab?t=get&id={Uri.EscapeDataString(token)}&apikey={Uri.EscapeDataString(apiKey)}";
                     items.Add(BuildRssItem(releaseTitle, downloadUrl, token, category, sNum, ep.Number, tvdbId, imdbId, tmdbId));

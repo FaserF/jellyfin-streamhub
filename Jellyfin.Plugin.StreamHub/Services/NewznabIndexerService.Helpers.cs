@@ -261,19 +261,96 @@ public partial class NewznabIndexerService
         return list;
     }
 
-    private static List<ConsumetSearchItem> RankAndFilterConsumetResults(List<ConsumetSearchItem> items, string query, int? season)
+    private static readonly HashSet<string> TitleStopWords = new(StringComparer.OrdinalIgnoreCase)
     {
-        var qTokens = query.ToLowerInvariant().Split(new[] { ' ', ':', '-', '_', '!', '?' }, StringSplitOptions.RemoveEmptyEntries).Where(t => t.Length > 1).ToHashSet();
-        if (qTokens.Count == 0) return items;
+        "the", "and", "for", "with", "from", "into", "about", "that", "this", "what", "whats", "getting",
+        "your", "you", "are", "was", "were", "has", "have", "had", "not", "but", "all", "can", "out", "off"
+    };
+
+    internal static bool HasVerifiedDub(ConsumetAnimeInfo? info)
+    {
+        if (info is null)
+        {
+            return false;
+        }
+
+        if (info.HasDub.HasValue)
+        {
+            return info.HasDub.Value;
+        }
+
+        if (!string.IsNullOrWhiteSpace(info.SubOrDub))
+        {
+            return info.SubOrDub.Equals("both", StringComparison.OrdinalIgnoreCase)
+                || info.SubOrDub.Equals("dub", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    internal static string BuildConsumetReleaseTitle(
+        string showTitle,
+        int season,
+        int episode,
+        bool isMovie,
+        string? year,
+        bool hasDub,
+        bool isPack = false)
+    {
+        var safeTitle = SanitizeTitle(showTitle);
+        var langTags = hasDub
+            ? "[English][Dual-Audio][Multi-Sub]"
+            : "[Japanese][Multi-Sub]";
+
+        if (isPack)
+        {
+            return $"[AnimeKai] {safeTitle} - S{season:D2} [1080p][WEB-DL]{langTags}";
+        }
+
+        return isMovie
+            ? $"[AnimeKai] {FormatMovieTitleWithYear(safeTitle, year)} [1080p][WEB-DL]{langTags}"
+            : $"[AnimeKai] {safeTitle} - S{season:D2}E{episode:D2} [1080p][WEB-DL]{langTags}";
+    }
+
+    internal static List<ConsumetSearchItem> RankAndFilterConsumetResults(List<ConsumetSearchItem> items, string query, int? season)
+    {
+        var rawTokens = query.ToLowerInvariant()
+            .Split(new[] { ' ', ':', '-', '_', '!', '?', '\'', '’', '(', ')', '[', ']', ',', '.' }, StringSplitOptions.RemoveEmptyEntries)
+            .Where(t => t.Length > 1)
+            .ToList();
+        var significantTokens = rawTokens.Where(t => !TitleStopWords.Contains(t)).ToHashSet(StringComparer.Ordinal);
+        var qTokens = significantTokens.Count > 0 ? significantTokens : rawTokens.ToHashSet(StringComparer.Ordinal);
+        if (qTokens.Count == 0)
+        {
+            return new List<ConsumetSearchItem>();
+        }
+
+        var normalizedQuery = string.Join(' ', rawTokens);
+        var minOverlap = qTokens.Count <= 2 ? qTokens.Count : Math.Max(2, (int)Math.Ceiling(qTokens.Count * 0.5));
+
         var scored = items.Select(item =>
         {
             var tLower = item.Title.ToLowerInvariant();
-            var tTokens = tLower.Split(new[] { ' ', ':', '-', '_', '!', '?' }, StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+            var tTokensList = tLower
+                .Split(new[] { ' ', ':', '-', '_', '!', '?', '\'', '’', '(', ')', '[', ']', ',', '.' }, StringSplitOptions.RemoveEmptyEntries)
+                .Where(t => t.Length > 1)
+                .ToList();
+            var tTokens = tTokensList.ToHashSet(StringComparer.Ordinal);
+            var normalizedTitle = string.Join(' ', tTokensList);
             var overlap = qTokens.Count(t => tTokens.Contains(t));
-            var bonus = (season is >= 2 && (tLower.Contains($"season {season}") || tLower.Contains($" {season}"))) ? 1 : 0;
-            return (item, score: overlap * 10 + bonus - (tLower.Contains("special") || tLower.Contains("recap") ? 2 : 0));
-        }).Where(x => x.score >= 10).OrderByDescending(x => x.score).Select(x => x.item).ToList();
-        return scored.Count > 0 ? scored : items.Take(1).ToList();
+            var exactContains = normalizedTitle.Contains(normalizedQuery, StringComparison.Ordinal)
+                || normalizedQuery.Contains(normalizedTitle, StringComparison.Ordinal);
+            var bonus = (season is >= 2 && (tLower.Contains($"season {season}") || tLower.Contains($" {season}"))) ? 2 : 0;
+            var exactBonus = exactContains ? 20 : 0;
+            var penalty = (tLower.Contains("special") || tLower.Contains("recap")) ? 2 : 0;
+            return (item, overlap, exactContains, score: overlap * 10 + exactBonus + bonus - penalty);
+        })
+        .Where(x => x.exactContains || x.overlap >= minOverlap)
+        .OrderByDescending(x => x.score)
+        .Select(x => x.item)
+        .ToList();
+
+        return scored;
     }
 
     private async Task<ConsumetAnimeInfo?> FetchConsumetInfoAsync(string slug, PluginConfiguration config, CancellationToken cancellationToken)
@@ -363,5 +440,5 @@ public partial class NewznabIndexerService
     private static string SanitizeTitle(string title) =>
         title.Replace('/', ' ').Replace('\\', ' ').Trim();
 
-    private sealed record ConsumetSearchItem(string Id, string Title);
+    internal sealed record ConsumetSearchItem(string Id, string Title);
 }

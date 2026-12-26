@@ -66,18 +66,20 @@ public sealed class ProgressiveAndHandoffTests
             await File.WriteAllBytesAsync(partPath, chunk1, TestContext.Current.CancellationToken);
 
             var tcs = new TaskCompletionSource<string?>();
-            var writer = Task.Run(async () =>
-            {
-                await Task.Delay(120, TestContext.Current.CancellationToken);
-                await using (var fs = new FileStream(partPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+            var writer = Task.Run(
+                async () =>
                 {
-                    await fs.WriteAsync(chunk2);
-                    await fs.FlushAsync();
-                }
+                    await Task.Delay(120, TestContext.Current.CancellationToken);
+                    await using (var fs = new FileStream(partPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                    {
+                        await fs.WriteAsync(chunk2, TestContext.Current.CancellationToken);
+                        await fs.FlushAsync(TestContext.Current.CancellationToken);
+                    }
 
-                File.Move(partPath, finalPath, overwrite: true);
-                tcs.SetResult(finalPath);
-            });
+                    File.Move(partPath, finalPath, overwrite: true);
+                    tcs.SetResult(finalPath);
+                },
+                TestContext.Current.CancellationToken);
 
             var ctx = new DefaultHttpContext();
             using var body = new MemoryStream();

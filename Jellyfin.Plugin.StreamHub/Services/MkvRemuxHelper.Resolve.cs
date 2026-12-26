@@ -141,6 +141,13 @@ internal static partial class MkvRemuxHelper
                 .ToList();
             var subs = await MkvDualAudioHelper.VerifySubtitlesParallelAsync(http, candidateSubs, cancellationToken).ConfigureAwait(false);
             var effectiveCat = string.Equals(cat, "dub", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(watch?.DubUrl) ? "sub" : cat;
+            if (!string.Equals(effectiveCat, cat, StringComparison.OrdinalIgnoreCase))
+            {
+                logger?.LogInformation(
+                    "Consumet {Provider}/{EpisodeId} has no English dub available (dubUrl=null); tagging audio accurately as Japanese (sub fallback).",
+                    provider,
+                    episodeId);
+            }
             var (bestVideoIdx, audioTracks) = await MkvDualAudioHelper.ResolveMasterPlaylistInfoAsync(http, streamUrl, cancellationToken).ConfigureAwait(false);
             string? altAudioUrl = null;
             if (audioTracks.Count <= 1 && (string.Equals(effectiveCat, cat, StringComparison.OrdinalIgnoreCase) || subs.Count == 0))

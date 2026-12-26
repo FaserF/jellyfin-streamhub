@@ -299,6 +299,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<FilmSources>();
         serviceCollection.AddSingleton<LiveTvPlaylistService>();
         serviceCollection.AddSingleton<SeerrDirectScanService>();
+        serviceCollection.AddSingleton<StreamAutoUpgradeService>();
         serviceCollection.AddSingleton<FilmVersions>();
         serviceCollection.AddSingleton<MusicMetadataStore>();
         serviceCollection.AddSingleton(provider => new MonochromeHealth(provider.GetService<Microsoft.Extensions.Logging.ILogger<MonochromeHealth>>()));
