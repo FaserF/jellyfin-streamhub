@@ -74,6 +74,8 @@
                 ApiClient.getPluginConfiguration(pluginId).then(function (config) {
                     // Global
                     page.querySelector("#chkOfferAllQualitiesInPlayer").checked = config.OfferAllQualitiesInPlayer !== false;
+                    if (page.querySelector("#chkDeprioritizeWatermarkedSources")) page.querySelector("#chkDeprioritizeWatermarkedSources").checked = config.DeprioritizeWatermarkedSources !== false;
+                    if (page.querySelector("#txtWatermarkedProvidersOrHosts")) page.querySelector("#txtWatermarkedProvidersOrHosts").value = typeof config.WatermarkedProvidersOrHosts === "string" ? config.WatermarkedProvidersOrHosts : "zoko,hianime,hianime.at,hianime.fm";
                     page.querySelector("#chkEnableAutoSync").checked = config.EnableAutoSync !== false;
                     page.querySelector("#txtSyncIntervalHours").value = config.SyncIntervalHours || 12;
                     page.querySelector("#chkAutoRegisterLibraryPath").checked = config.AutoRegisterLibraryPath !== false;

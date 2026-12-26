@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Logging;
 
+using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Features.Streaming.Configuration;
 
 namespace Jellyfin.Plugin.StreamHub.Features.Streaming;
@@ -77,7 +78,11 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
             }
         }
         if (number is not > 0) return null;
-        foreach (var source in health.Fastest(ordered.Where(p => p.Id != chosenSite && IsEnabled(p.Id) && health.Usable(p.Id)), p => p.Id))
+        var pluginCfg = Plugin.Instance?.Configuration;
+        var others = OrderByWatermarkAndSpeed(
+            ordered.Where(p => p.Id != chosenSite && IsEnabled(p.Id) && health.Usable(p.Id)),
+            pluginCfg);
+        foreach (var source in others)
         {
             if (ct.IsCancellationRequested) break;
             try
@@ -108,15 +113,54 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
     // number, and the other site has exactly this title (and year) with exactly one episode of that number. So a
     // special, another season or a wrong show never plays in its place.
     public async Task<AnimePlayback> ResolveWithFallbackAsync(Anime anime, decimal? number, string preferred, CancellationToken ct,
-        StreamingConfiguration? settings = null, bool? listedExact = null)
+        StreamingConfiguration? settings = null, bool? listedExact = null, PluginConfiguration? watermarkConfig = null)
     {
         var config = settings ?? StreamingRuntime.Config;
+        var policyConfig = watermarkConfig ?? Plugin.Instance?.Configuration;
         var (chosenSite, chosenId) = Split(preferred);
         if (!IsEnabled(chosenSite, config) || !sources.TryGetValue(chosenSite, out var chosen))
             throw new ProviderException("This provider is disabled or unavailable. Choose another provider under the title.");
-        var others = health.Fastest(ordered.Where(p => p != chosen && IsEnabled(p.Id, config) && health.Usable(p.Id)), p => p.Id).ToArray();
+        var others = OrderByWatermarkAndSpeed(
+            ordered.Where(p => p != chosen && IsEnabled(p.Id, config) && health.Usable(p.Id)),
+            policyConfig);
         var fallback = number > 0 && config?.AnimeProviderFallback != false && others.Length > 0 && listedExact != false;
         var failures = new List<string>();
+        var chosenIsWatermarked = WatermarkPolicyHelper.IsWatermarkedProvider(chosen.Id, policyConfig);
+        var hasCleanFallback = fallback && chosenIsWatermarked && others.Any(p => !WatermarkPolicyHelper.IsWatermarkedProvider(p.Id, policyConfig));
+        // Prefer clean sources before a flagged watermarked provider when zero-re-encoding deprioritization is active.
+        if (hasCleanFallback)
+        {
+            using var cleanBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cleanBudget.CancelAfter(TimeSpan.FromSeconds(40));
+            var cleanSources = others.Where(p => !WatermarkPolicyHelper.IsWatermarkedProvider(p.Id, policyConfig)).ToArray();
+            var canFallbackToClean = listedExact == true || chosen is IDirectAnimeSource || await IsExactAsync(chosen, chosenId, anime, cleanBudget.Token);
+            if (canFallbackToClean)
+            {
+                foreach (var source in cleanSources)
+                {
+                    if (cleanBudget.IsCancellationRequested) break;
+                    using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cleanBudget.Token);
+                    attempt.CancelAfter(TimeSpan.FromSeconds(20));
+                    try
+                    {
+                        var exact = (await MatchCachedAsync(source, anime, attempt.Token)).Titles.Where(t => IsExact(t, anime)).ToArray();
+                        if (exact.Length != 1) continue;
+                        var same = (await EpisodesAsync(source, exact[0].Id, anime, attempt.Token)).Where(e => e.Number == number).ToArray();
+                        if (same.Length != 1) continue;
+                        var videos = await source.ResolveAsync(same[0].Id, attempt.Token);
+                        if (videos.Count == 0) throw new ProviderException("No playable video was returned.");
+                        if (WatermarkPolicyHelper.IsWatermarkedHost(videos[0].Url, policyConfig)) continue;
+                        return new(Key(source.Id, same[0].Id), videos);
+                    }
+                    catch (Exception ex) when (!ct.IsCancellationRequested && IsSiteFailure(ex))
+                    {
+                        health.Failed(source.Id, ex, cleanBudget.Token);
+                        failures.Add(source.Name + ": " + (ex is ProviderException ? ex.Message : "not answering"));
+                    }
+                }
+            }
+            others = others.Where(p => WatermarkPolicyHelper.IsWatermarkedProvider(p.Id, policyConfig)).ToArray();
+        }
         // With somewhere to go, a site that hangs gives way after 30 s; without, it gets the time it needs, as before.
         // A site known to be down is not waited on when another can play the episode.
         if (fallback && !health.Usable(chosen.Id)) failures.Add(health.Describe(chosen.Id) ?? chosen.Name + " is not answering right now.");
@@ -166,6 +210,11 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
         ct.ThrowIfCancellationRequested();
         throw new ProviderException("This episode cannot be played right now. " + string.Join(" ", failures));
     }
+
+    private IAnimeSource[] OrderByWatermarkAndSpeed(IEnumerable<IAnimeSource> candidates, PluginConfiguration? policyConfig) =>
+        health.Fastest(candidates, p => p.Id)
+            .OrderBy(p => WatermarkPolicyHelper.WatermarkRank(p.Id, policyConfig))
+            .ToArray();
 
     private static bool IsSiteFailure(Exception ex) => ex is ProviderException or HttpRequestException or OperationCanceledException
         or System.Text.RegularExpressions.RegexMatchTimeoutException or UriFormatException or System.Text.Json.JsonException;
