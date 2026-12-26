@@ -360,10 +360,11 @@ internal static partial class MkvRemuxHelper
                     return null;
                 }
 
+                StreamCacheEventHub.NotifyStarted(safeKey, provider, episodeId);
                 string stderr;
                 int exitCode;
                 using var remuxCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                remuxCts.CancelAfter(TimeSpan.FromMinutes(20));
+                remuxCts.CancelAfter(TimeSpan.FromMinutes(45));
                 try
                 {
                     var stderrTask = proc.StandardError.ReadToEndAsync(remuxCts.Token);
@@ -399,7 +400,7 @@ internal static partial class MkvRemuxHelper
                     if (retryProc != null)
                     {
                         using var retryCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                        retryCts.CancelAfter(TimeSpan.FromMinutes(20));
+                        retryCts.CancelAfter(TimeSpan.FromMinutes(45));
                         try
                         {
                             var retryErrTask = retryProc.StandardError.ReadToEndAsync(retryCts.Token);
@@ -424,7 +425,9 @@ internal static partial class MkvRemuxHelper
                             ConsumetNegativeCache.TryRemove($"{provider}:{episodeId}:{cat}", out _);
                             File.Move(partPath, cachePath, overwrite: true);
                             MkvDualAudioHelper.Touch(cachePath);
-                            var retrySizeMb = new FileInfo(cachePath).Length / (1024.0 * 1024.0);
+                            var retryLen = new FileInfo(cachePath).Length;
+                            StreamCacheEventHub.NotifyReady(safeKey, provider, episodeId, cachePath, retryLen);
+                            var retrySizeMb = retryLen / (1024.0 * 1024.0);
                             logger.LogInformation("Cached Consumet MKV {Provider}/{Ep} ({Cat}, subs=omitted, prefetch={Prefetch}, size={SizeMb:F1}MB, elapsed={ElapsedMs}ms)", provider, episodeId, cat, isPrefetch, retrySizeMb, sw.ElapsedMilliseconds);
                             return cachePath;
                         }
@@ -450,13 +453,16 @@ internal static partial class MkvRemuxHelper
                     }
 
                     MarkConsumetFailure(provider, episodeId, cat);
+                    StreamCacheEventHub.NotifyFailed(safeKey, provider, episodeId);
                     return null;
                 }
 
                 ConsumetNegativeCache.TryRemove($"{provider}:{episodeId}:{cat}", out _);
                 File.Move(partPath, cachePath, overwrite: true);
                 MkvDualAudioHelper.Touch(cachePath);
-                var sizeMb = new FileInfo(cachePath).Length / (1024.0 * 1024.0);
+                var finalLen = new FileInfo(cachePath).Length;
+                StreamCacheEventHub.NotifyReady(safeKey, provider, episodeId, cachePath, finalLen);
+                var sizeMb = finalLen / (1024.0 * 1024.0);
                 logger.LogInformation("Cached Consumet MKV {Provider}/{Ep} ({Cat}, prefetch={Prefetch}, size={SizeMb:F1}MB, elapsed={ElapsedMs}ms)", provider, episodeId, cat, isPrefetch, sizeMb, sw.ElapsedMilliseconds);
                 return cachePath;
             }

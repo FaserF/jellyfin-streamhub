@@ -319,6 +319,12 @@ public partial class PluginConfiguration
     public bool EnableNextEpisodePrefetch { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether active Jellyfin sessions should transparently auto-switch
+    /// to the completed seekable MKV file (preserving playback position) once background remuxing finishes.
+    /// </summary>
+    public bool AutoSwitchToCachedStream { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets Show=PlaylistId overrides (semicolon or newline separated) for YouTube English fan-dubs.
     /// Pre-seeded with verified playlists from @AnimationDubVerseEnglish.
     /// </summary>

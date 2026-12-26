@@ -5,6 +5,7 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Session;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -19,12 +20,27 @@ public sealed class ConsumetPlaybackGuardService : IHostedService
     private const double CompletionThresholdRatio = 0.85;
     private static readonly long MinValidRuntimeTicks = TimeSpan.FromMinutes(3).Ticks;
 
+    private sealed class ActiveStreamSession
+    {
+        public string SessionId { get; init; } = string.Empty;
+        public Guid UserId { get; init; }
+        public Guid ItemId { get; init; }
+        public string ItemName { get; init; } = string.Empty;
+        public string StrmPath { get; init; } = string.Empty;
+        public string MediaPath { get; init; } = string.Empty;
+        public long RunTimeTicks { get; set; }
+        public long PositionTicks { get; set; }
+        public int SwitchedToCached;
+        public int PrewarmedNext;
+    }
+
     private readonly ISessionManager _sessionManager;
     private readonly IUserDataManager _userDataManager;
     private readonly IUserManager _userManager;
     private readonly ILogger<ConsumetPlaybackGuardService> _logger;
     private readonly ConcurrentDictionary<(Guid UserId, Guid ItemId), bool> _playedAtStart = new();
     private readonly ConcurrentDictionary<(Guid UserId, Guid ItemId), long> _lastProgressTicks = new();
+    private readonly ConcurrentDictionary<string, ActiveStreamSession> _activeSessions = new(StringComparer.OrdinalIgnoreCase);
 
     public ConsumetPlaybackGuardService(
         ISessionManager sessionManager,
@@ -43,6 +59,7 @@ public sealed class ConsumetPlaybackGuardService : IHostedService
         _sessionManager.PlaybackStart += OnPlaybackStart;
         _sessionManager.PlaybackProgress += OnPlaybackProgress;
         _sessionManager.PlaybackStopped += OnPlaybackStopped;
+        StreamCacheEventHub.OnEvent += OnStreamCacheEvent;
         return Task.CompletedTask;
     }
 
@@ -51,8 +68,10 @@ public sealed class ConsumetPlaybackGuardService : IHostedService
         _sessionManager.PlaybackStart -= OnPlaybackStart;
         _sessionManager.PlaybackProgress -= OnPlaybackProgress;
         _sessionManager.PlaybackStopped -= OnPlaybackStopped;
+        StreamCacheEventHub.OnEvent -= OnStreamCacheEvent;
         _playedAtStart.Clear();
         _lastProgressTicks.Clear();
+        _activeSessions.Clear();
         return Task.CompletedTask;
     }
 
@@ -67,13 +86,179 @@ public sealed class ConsumetPlaybackGuardService : IHostedService
 
             if (IsConsumetOrStrmItem(e.Item, e.MediaInfo?.Path, e.MediaSourceId))
             {
-                _lastProgressTicks[(e.Session.UserId, e.Item.Id)] = e.PlaybackPositionTicks!.Value;
+                var ticks = e.PlaybackPositionTicks!.Value;
+                _lastProgressTicks[(e.Session.UserId, e.Item.Id)] = ticks;
+                var session = _activeSessions.GetOrAdd(e.Session.Id, sid => new ActiveStreamSession
+                {
+                    SessionId = sid,
+                    UserId = e.Session.UserId,
+                    ItemId = e.Item.Id,
+                    ItemName = e.Item.Name ?? string.Empty,
+                    StrmPath = e.Item.Path ?? string.Empty,
+                    MediaPath = e.MediaInfo?.Path ?? string.Empty,
+                    RunTimeTicks = Math.Max(e.Item.RunTimeTicks ?? 0, e.MediaInfo?.RunTimeTicks ?? 0),
+                });
+                session.PositionTicks = ticks;
+                var rt = Math.Max(session.RunTimeTicks, Math.Max(e.Item.RunTimeTicks ?? 0, e.MediaInfo?.RunTimeTicks ?? 0));
+                if (rt > 0)
+                {
+                    session.RunTimeTicks = rt;
+                }
+
+                TryTriggerNextEpisodePrewarm(session, ticks, rt);
             }
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "ConsumetPlaybackGuardService failed to record PlaybackProgress");
         }
+    }
+
+    private void TryTriggerNextEpisodePrewarm(ActiveStreamSession session, long positionTicks, long runtimeTicks)
+    {
+        if (Plugin.Instance?.Configuration?.EnableNextEpisodePrefetch == false)
+        {
+            return;
+        }
+
+        if (!ShouldTriggerPrewarm(runtimeTicks, positionTicks) || Interlocked.CompareExchange(ref session.PrewarmedNext, 1, 0) != 0)
+        {
+            return;
+        }
+
+        var (provider, episodeId) = ExtractProviderAndEpisode(session.MediaPath, session.StrmPath);
+        if (!string.IsNullOrWhiteSpace(provider) && !string.IsNullOrWhiteSpace(episodeId))
+        {
+            var cfg = Plugin.Instance?.Configuration;
+            var consumetUrl = string.IsNullOrWhiteSpace(cfg?.ConsumetApiUrl) ? "http://consumet-proxy:3000" : cfg!.ConsumetApiUrl!;
+            var cat = string.Equals(cfg?.ConsumetPreferredAudio, "sub", StringComparison.OrdinalIgnoreCase) ? "sub" : "dub";
+            var ytBase = string.IsNullOrWhiteSpace(cfg?.YouTubePluginBaseUrl) ? "http://127.0.0.1:8096" : cfg!.YouTubePluginBaseUrl.Trim().TrimEnd('/');
+            MkvDualAudioHelper.ScheduleNextEpisodePrefetch(consumetUrl, provider, episodeId, cat, ytBase, _logger);
+            StreamCacheEventHub.NotifyPrewarm($"{provider}_{episodeId}", provider, episodeId);
+            _logger.LogInformation("Triggered 75% next-episode pre-warm for '{Item}' ({Provider}/{Ep})", session.ItemName, provider, episodeId);
+        }
+    }
+
+    private void OnStreamCacheEvent(StreamPlaybackEvent ev)
+    {
+        if (!string.Equals(ev.EventType, "cache_ready", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (Plugin.Instance?.Configuration?.AutoSwitchToCachedStream == false)
+        {
+            return;
+        }
+
+        foreach (var session in _activeSessions.Values)
+        {
+            if (session.PositionTicks <= TimeSpan.FromSeconds(5).Ticks)
+            {
+                continue;
+            }
+
+            if (!SessionMatchesCacheEvent(session.MediaPath, session.StrmPath, ev))
+            {
+                continue;
+            }
+
+            if (Interlocked.CompareExchange(ref session.SwitchedToCached, 1, 0) != 0)
+            {
+                continue;
+            }
+
+            _ = Task.Run(() => SwitchSessionToCachedAsync(session, ev));
+        }
+    }
+
+    private async Task SwitchSessionToCachedAsync(ActiveStreamSession session, StreamPlaybackEvent ev)
+    {
+        try
+        {
+            await _sessionManager.SendMessageCommand(
+                null,
+                session.SessionId,
+                new MessageCommand
+                {
+                    Header = "StreamHub",
+                    Text = "Full seekable stream ready — resuming seamlessly…",
+                    TimeoutMs = 4000,
+                },
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not send StreamHub cache-ready message to session {Session}", session.SessionId);
+        }
+
+        try
+        {
+            await _sessionManager.SendPlayCommand(
+                null,
+                session.SessionId,
+                new PlayRequest
+                {
+                    ItemIds = new[] { session.ItemId },
+                    PlayCommand = PlayCommand.PlayNow,
+                    StartPositionTicks = session.PositionTicks,
+                },
+                CancellationToken.None).ConfigureAwait(false);
+            _logger.LogInformation(
+                "Auto-switched session {Session} for '{Item}' to cached MKV {Key} at {PosSec:F0}s",
+                session.SessionId,
+                session.ItemName,
+                ev.CacheKey,
+                TimeSpan.FromTicks(session.PositionTicks).TotalSeconds);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Auto-switch to cached MKV failed for session {Session} ('{Item}')", session.SessionId, session.ItemName);
+        }
+    }
+
+    internal static bool ShouldTriggerPrewarm(long runtimeTicks, long positionTicks) =>
+        runtimeTicks >= MinValidRuntimeTicks && positionTicks >= (long)(runtimeTicks * 0.75);
+
+    internal static bool SessionMatchesCacheEvent(string? mediaPath, string? strmPath, StreamPlaybackEvent ev)
+    {
+        var ep = ev.EpisodeId;
+        var key = ev.CacheKey;
+        bool ContainsToken(string? haystack, string? token) =>
+            !string.IsNullOrWhiteSpace(haystack) &&
+            !string.IsNullOrWhiteSpace(token) &&
+            token.Length >= 3 &&
+            haystack.Contains(token, StringComparison.OrdinalIgnoreCase);
+
+        return ContainsToken(mediaPath, ep) || ContainsToken(strmPath, ep) ||
+               ContainsToken(mediaPath, key) || ContainsToken(strmPath, key);
+    }
+
+    internal static (string? Provider, string? EpisodeId) ExtractProviderAndEpisode(string? mediaPath, string? strmPath)
+    {
+        foreach (var candidate in new[] { mediaPath, strmPath })
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                continue;
+            }
+
+            var idx = candidate.IndexOf("/Stream/consumet/", StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+            {
+                continue;
+            }
+
+            var tail = candidate[(idx + "/Stream/consumet/".Length)..].Split('?')[0];
+            var parts = tail.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2)
+            {
+                var ep = parts[1].EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) ? parts[1][..^4] : parts[1];
+                return (Uri.UnescapeDataString(parts[0]), Uri.UnescapeDataString(ep));
+            }
+        }
+
+        return (null, null);
     }
 
     private void OnPlaybackStart(object? sender, PlaybackProgressEventArgs e)
@@ -96,6 +281,18 @@ public sealed class ConsumetPlaybackGuardService : IHostedService
                 return;
             }
 
+            _activeSessions[e.Session.Id] = new ActiveStreamSession
+            {
+                SessionId = e.Session.Id,
+                UserId = e.Session.UserId,
+                ItemId = e.Item.Id,
+                ItemName = e.Item.Name ?? string.Empty,
+                StrmPath = e.Item.Path ?? string.Empty,
+                MediaPath = e.MediaInfo?.Path ?? string.Empty,
+                RunTimeTicks = Math.Max(e.Item.RunTimeTicks ?? 0, e.MediaInfo?.RunTimeTicks ?? 0),
+                PositionTicks = e.PlaybackPositionTicks ?? 0,
+            };
+
             var data = _userDataManager.GetUserData(user, e.Item);
             _playedAtStart[(e.Session.UserId, e.Item.Id)] = data?.Played == true;
         }
@@ -117,6 +314,7 @@ public sealed class ConsumetPlaybackGuardService : IHostedService
             var key = (e.Session.UserId, e.Item.Id);
             var hadStart = _playedAtStart.TryRemove(key, out var wasAlreadyPlayed);
             _lastProgressTicks.TryRemove(key, out var lastProgressTicks);
+            _activeSessions.TryRemove(e.Session.Id, out _);
 
             if (!IsConsumetOrStrmItem(e.Item, e.MediaInfo?.Path, e.MediaSourceId))
             {
@@ -128,6 +326,18 @@ public sealed class ConsumetPlaybackGuardService : IHostedService
             {
                 return;
             }
+
+            _activeSessions[e.Session.Id] = new ActiveStreamSession
+            {
+                SessionId = e.Session.Id,
+                UserId = e.Session.UserId,
+                ItemId = e.Item.Id,
+                ItemName = e.Item.Name ?? string.Empty,
+                StrmPath = e.Item.Path ?? string.Empty,
+                MediaPath = e.MediaInfo?.Path ?? string.Empty,
+                RunTimeTicks = Math.Max(e.Item.RunTimeTicks ?? 0, e.MediaInfo?.RunTimeTicks ?? 0),
+                PositionTicks = e.PlaybackPositionTicks ?? 0,
+            };
 
             var data = _userDataManager.GetUserData(user, e.Item);
             if (data == null)

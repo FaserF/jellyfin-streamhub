@@ -311,10 +311,11 @@ internal static partial class DirectMkvCacheHelper
                 return null;
             }
 
+            StreamCacheEventHub.NotifyStarted(safeKey, "direct", safeKey);
             string stderr;
             int exitCode;
             using var remuxCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            remuxCts.CancelAfter(TimeSpan.FromMinutes(20));
+            remuxCts.CancelAfter(TimeSpan.FromMinutes(45));
             try
             {
                 var stderrTask = proc.StandardError.ReadToEndAsync(remuxCts.Token);
@@ -365,7 +366,7 @@ internal static partial class DirectMkvCacheHelper
                 if (retryProc is not null)
                 {
                     using var retryCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    retryCts.CancelAfter(TimeSpan.FromMinutes(20));
+                    retryCts.CancelAfter(TimeSpan.FromMinutes(45));
                     try
                     {
                         var retryErrTask = retryProc.StandardError.ReadToEndAsync(retryCts.Token);
@@ -393,12 +394,15 @@ internal static partial class DirectMkvCacheHelper
                     try { File.Delete(partPath); } catch (IOException) { /* busy */ }
                 }
 
+                StreamCacheEventHub.NotifyFailed(safeKey, "direct", safeKey);
                 return null;
             }
 
             File.Move(partPath, cachePath, overwrite: true);
             MkvDualAudioHelper.Touch(cachePath);
-            var sizeMb = new FileInfo(cachePath).Length / (1024.0 * 1024.0);
+            var finalLen = new FileInfo(cachePath).Length;
+            StreamCacheEventHub.NotifyReady(safeKey, "direct", safeKey, cachePath, finalLen);
+            var sizeMb = finalLen / (1024.0 * 1024.0);
             logger.LogInformation("Cached DirectStream MKV {Key} (size={SizeMb:F1}MB)", safeKey, sizeMb);
             return cachePath;
         }
