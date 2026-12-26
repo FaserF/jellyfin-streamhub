@@ -80,8 +80,18 @@ internal static partial class MkvDualAudioHelper
         return ConsumetMetadataEnricher.MapSubtitleLanguage(title);
     }
 
-    internal const int DefaultMaxCacheFiles = 8;
-    internal const long DefaultMaxCacheBytes = 6L * 1024 * 1024 * 1024;
+    internal const int DefaultMaxCacheFiles = 10;
+    internal const long DefaultMaxCacheBytes = 4L * 1024 * 1024 * 1024;
+    internal static long ResolveMaxCacheBytes()
+    {
+        var raw = Environment.GetEnvironmentVariable("STREAMHUB_CACHE_MAX_BYTES");
+        if (!string.IsNullOrWhiteSpace(raw) && long.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed >= 256L * 1024 * 1024)
+        {
+            return parsed;
+        }
+
+        return DefaultMaxCacheBytes;
+    }
     internal static readonly SemaphoreSlim GlobalActiveRemuxGate = new(3, 3);
     internal static readonly SemaphoreSlim GlobalPrefetchGate = new(1, 1);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> ActivePartPaths = new(StringComparer.OrdinalIgnoreCase);

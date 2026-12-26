@@ -55,10 +55,32 @@ public class MkvCacheResilienceTests
     }
 
     [Fact]
-    public void ConcurrencyAndCacheDefaults_AllowParallelRemuxAndLargerCache()
+    public void ConcurrencyAndCacheDefaults_AllowParallelRemuxAndBoundedCache()
     {
         Assert.True(MkvDualAudioHelper.DefaultMaxCacheFiles >= 8);
-        Assert.True(MkvDualAudioHelper.DefaultMaxCacheBytes >= 6L * 1024 * 1024 * 1024);
+        Assert.Equal(4L * 1024 * 1024 * 1024, MkvDualAudioHelper.DefaultMaxCacheBytes);
         Assert.True(MkvDualAudioHelper.GlobalActiveRemuxGate.CurrentCount >= 3);
+    }
+
+    [Fact]
+    public void ResolveMaxCacheBytes_HonorsValidEnvOverrideAndIgnoresInvalid()
+    {
+        var orig = Environment.GetEnvironmentVariable("STREAMHUB_CACHE_MAX_BYTES");
+        try
+        {
+            Environment.SetEnvironmentVariable("STREAMHUB_CACHE_MAX_BYTES", null);
+            Assert.Equal(MkvDualAudioHelper.DefaultMaxCacheBytes, MkvDualAudioHelper.ResolveMaxCacheBytes());
+
+            Environment.SetEnvironmentVariable("STREAMHUB_CACHE_MAX_BYTES", "1024");
+            Assert.Equal(MkvDualAudioHelper.DefaultMaxCacheBytes, MkvDualAudioHelper.ResolveMaxCacheBytes());
+
+            var custom = (3L * 1024 * 1024 * 1024).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Environment.SetEnvironmentVariable("STREAMHUB_CACHE_MAX_BYTES", custom);
+            Assert.Equal(3L * 1024 * 1024 * 1024, MkvDualAudioHelper.ResolveMaxCacheBytes());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("STREAMHUB_CACHE_MAX_BYTES", orig);
+        }
     }
 }

@@ -13,7 +13,7 @@ internal static partial class DirectMkvCacheHelper
 {
     private const string CacheDir = "/tmp/animekai-direct-cache";
     private const int MaxCacheFiles = MkvDualAudioHelper.DefaultMaxCacheFiles;
-    private const long MaxCacheBytes = MkvDualAudioHelper.DefaultMaxCacheBytes;
+    private static readonly long MaxCacheBytes = MkvDualAudioHelper.ResolveMaxCacheBytes();
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> RemuxLocks = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Task<string?>> InProgressRemuxes = new(StringComparer.OrdinalIgnoreCase);

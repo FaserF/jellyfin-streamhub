@@ -253,7 +253,7 @@ internal static partial class MkvRemuxHelper
     {
         const string cacheDir = "/tmp/animekai-consumet-cache";
         const int maxFiles = MkvDualAudioHelper.DefaultMaxCacheFiles;
-        const long maxBytes = MkvDualAudioHelper.DefaultMaxCacheBytes;
+        var maxBytes = MkvDualAudioHelper.ResolveMaxCacheBytes();
         Directory.CreateDirectory(cacheDir);
 
         var cat = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
