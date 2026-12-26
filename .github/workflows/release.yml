@@ -80,7 +80,7 @@ concurrency:
 
 jobs:
   release:
-    uses: FaserF/repo-template/.github/workflows/reusable-release.yml@v8
+    uses: FaserF/repo-template/.github/workflows/reusable-release.yml@v11
     with:
       template_ref: v8
       tag_name: ${{ github.event_name == 'push' && github.ref_name || '' }}
