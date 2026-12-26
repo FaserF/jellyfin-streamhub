@@ -127,22 +127,24 @@ public partial class ConsumetStreamProvider
 
         var match = System.Text.RegularExpressions.Regex.Match(
             streamUrl,
-            @"consumet/[^/]+/(?<id>[^/?.]+)\.mkv",
+            @"consumet/[^/]+/(?<id>[^/?]+)\.mkv",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         if (!match.Success)
         {
             match = System.Text.RegularExpressions.Regex.Match(
                 streamUrl,
-                @"/stream/(?<id>[^/?.]+)/master\.m3u8",
+                @"/stream/(?<id>[^/?]+)/master\.m3u8",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         }
 
         if (!match.Success)
         {
-            return true;
+            return !streamUrl.Contains("consumet", StringComparison.OrdinalIgnoreCase) &&
+                   !streamUrl.Contains("/stream/", StringComparison.OrdinalIgnoreCase);
         }
 
-        return string.Equals(match.Groups["id"].Value, episodeId, StringComparison.OrdinalIgnoreCase);
+        var matchedId = Uri.UnescapeDataString(match.Groups["id"].Value);
+        return string.Equals(matchedId, episodeId, StringComparison.OrdinalIgnoreCase);
     }
 
     internal static string StripCrypticHexSuffix(string title)

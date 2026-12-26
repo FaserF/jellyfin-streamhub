@@ -103,7 +103,7 @@ internal static partial class ConsumetLibraryHygieneHelper
                     foreach (var seasonDir in Directory.EnumerateDirectories(showDir).Where(IsSeasonOrSpecialsDir))
                     {
                         var mediaStems = new HashSet<string>(
-                            Directory.EnumerateFiles(seasonDir).Where(f => EpisodeMediaExts.Contains(Path.GetExtension(f))).Select(f => Path.GetFileNameWithoutExtension(f)!),
+                            Directory.EnumerateFiles(seasonDir).Where(f => EpisodeMediaExts.Contains(Path.GetExtension(f))).Select(Path.GetFileNameWithoutExtension).OfType<string>(),
                             StringComparer.OrdinalIgnoreCase);
                         foreach (var file in Directory.EnumerateFiles(seasonDir))
                         {
@@ -165,7 +165,7 @@ internal static partial class ConsumetLibraryHygieneHelper
     private static int RepairStubNfosInDir(string seasonDir, string showName)
     {
         var repaired = 0;
-        var mediaStems = new HashSet<string>(Directory.EnumerateFiles(seasonDir).Where(f => EpisodeMediaExts.Contains(Path.GetExtension(f))).Select(f => Path.GetFileNameWithoutExtension(f)!), StringComparer.OrdinalIgnoreCase);
+        var mediaStems = new HashSet<string>(Directory.EnumerateFiles(seasonDir).Where(f => EpisodeMediaExts.Contains(Path.GetExtension(f))).Select(Path.GetFileNameWithoutExtension).OfType<string>(), StringComparer.OrdinalIgnoreCase);
         foreach (var nfo in Directory.EnumerateFiles(seasonDir, "*.nfo", SearchOption.TopDirectoryOnly))
         {
             var fn = Path.GetFileName(nfo);

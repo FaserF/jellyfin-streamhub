@@ -243,9 +243,9 @@ internal static partial class AnimeInlineSpecialsLinker
                 doc.Save(nfo);
                 updated++;
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is System.Xml.XmlException or IOException or UnauthorizedAccessException)
             {
-                // Ignore malformed NFO
+                // Ignore malformed or unwritable NFO
             }
         }
 

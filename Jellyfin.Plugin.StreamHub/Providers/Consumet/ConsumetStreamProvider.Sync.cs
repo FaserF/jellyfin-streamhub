@@ -30,6 +30,7 @@ public partial class ConsumetStreamProvider
         string ResolvedTvRootGlobal,
         (Dictionary<string, string> Exact, Dictionary<string, string> Tokens) TvDirIndex,
         HashSet<string> SubscribedSet,
+        IReadOnlyList<string> ExcludedTokens,
         bool IsLocalProxy);
 
     private async Task<int> SyncSingleShowAsync(string showSlug, int i, SyncShowContext sc, CancellationToken cancellationToken)
@@ -58,7 +59,7 @@ public partial class ConsumetStreamProvider
                 }
 
                 // Permanent blocklist filter (always enforced, even if previously subscribed)
-                var excludedTokens = ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
+                var excludedTokens = sc.ExcludedTokens;
                 if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, showSlug))
                 {
                     _logger.LogInformation("Skipping excluded show slug {Slug} (matched ConsumetExcludedShows).", showSlug);
@@ -179,14 +180,15 @@ public partial class ConsumetStreamProvider
                     {
                         var prefixParent = tvDirIndex.Exact.Values
                             .Select(Path.GetFileName)
+                            .OfType<string>()
                             .Where(p => !string.IsNullOrWhiteSpace(p) &&
-                                        showTitle.Length > p!.Length + 1 &&
+                                        showTitle.Length > p.Length + 1 &&
                                         showTitle.StartsWith(p + " ", StringComparison.OrdinalIgnoreCase))
-                            .OrderByDescending(p => p!.Length)
+                            .OrderByDescending(p => p.Length)
                             .FirstOrDefault();
                         if (!string.IsNullOrWhiteSpace(prefixParent))
                         {
-                            showTitle = prefixParent!;
+                            showTitle = prefixParent;
                             seasonNumber = 0;
                             isDynamicSpecial = true;
                         }
@@ -318,118 +320,127 @@ public partial class ConsumetStreamProvider
                     var showBanner = enriched?.BannerUrl;
 
                     var targetShowDir = isMovie ? probeMovieDir : probeTvDir;
-                    if (isMovie && Directory.Exists(probeTvDir))
-                    {
-                        try
-                        {
-                            var hasMultiSeason = Directory.EnumerateDirectories(probeTvDir, "Season *")
-                                .Any(sd => !string.Equals(Path.GetFileName(sd), "Season 00", StringComparison.OrdinalIgnoreCase) &&
-                                           !string.Equals(Path.GetFileName(sd), "Season 01", StringComparison.OrdinalIgnoreCase));
-                            var s1Dir = Path.Combine(probeTvDir, "Season 01");
-                            var s1Count = Directory.Exists(s1Dir) ? Directory.GetFiles(s1Dir, "*.strm").Length + Directory.GetFiles(s1Dir, "*.mkv").Length : 0;
-                            if (!hasMultiSeason && s1Count <= 1 && !SeerrRequestGuard.IsSubscribedFolder(probeTvDir, config.ConsumetSubscribedShows))
-                            {
-                                var tvIds = CanonicalTvRootHelper.ReadSeriesIds(probeTvDir);
-                                Directory.Delete(probeTvDir, true);
-                                SeerrRequestGuard.AppendTombstone(SeerrRequestGuard.ResolveDataDir(), probeTvDir, "movie-duplicate-cleanup", tvIds);
-                                _logger.LogInformation("Removed stale TV duplicate folder for movie {Dir}", probeTvDir);
-                            }
-                        }
-                        catch (IOException)
-                        {
-                            // Ignore transient lock
-                        }
-                    }
-                    else if (!isMovie && Directory.Exists(probeMovieDir) && info.Episodes.Count > 2 && !SeerrRequestGuard.IsSubscribedFolder(probeMovieDir, config.ConsumetSubscribedShows))
-                    {
-                        try
-                        {
-                            var movieIds = CanonicalTvRootHelper.ReadSeriesIds(probeMovieDir);
-                            Directory.Delete(probeMovieDir, true);
-                            SeerrRequestGuard.AppendTombstone(SeerrRequestGuard.ResolveDataDir(), probeMovieDir, "tv-duplicate-cleanup", movieIds);
-                            _logger.LogInformation("Removed stale movie duplicate folder for TV series {Dir}", probeMovieDir);
-                        }
-                        catch (IOException)
-                        {
-                            // Ignore transient lock
-                        }
-                    }
-                    var existedBefore = Directory.Exists(targetShowDir);
+                    var dirGate = AcquireShowDirLock(targetShowDir);
+                    await dirGate.WaitAsync(cancellationToken).ConfigureAwait(false);
                     try
                     {
-                        Directory.CreateDirectory(targetShowDir);
-                    }
-                    catch (IOException ex) when (!isMovie && targetShowDir.StartsWith("/data/tv", StringComparison.OrdinalIgnoreCase))
-                    {
-                        _logger.LogWarning(ex, "FUSE/cloud_pool write error for {Dir}; falling back to local {LocalRoot}", targetShowDir, resolvedTvRoot);
-                        targetShowDir = Path.Combine(resolvedTvRoot, safeTitle);
-                        existedBefore = Directory.Exists(targetShowDir);
-                        Directory.CreateDirectory(targetShowDir);
-                    }
-                    ConsumetTrendingHelper.UpdateTrendingMarker(targetShowDir, showSlug, subscribedSet.Contains(showSlug), existedBefore);
-                    var nfoPath = Path.Combine(targetShowDir, isMovie ? "movie.nfo" : "tvshow.nfo");
-                    var existingMainNfoExists = File.Exists(nfoPath);
-                    var canOverwriteMainNfo = !existingMainNfoExists ||
-                        (needsEnrich && seasonNumber == 1 && episodeOffset == 0 && enriched != null &&
-                         (!string.IsNullOrWhiteSpace(enriched.Plot) ||
-                          !string.IsNullOrWhiteSpace(enriched.TvdbId) ||
-                          !string.IsNullOrWhiteSpace(enriched.ImdbId) ||
-                          !string.IsNullOrWhiteSpace(enriched.TmdbId)));
-                    if (canOverwriteMainNfo)
-                    {
-                        var nfoShowTitle = System.Text.RegularExpressions.Regex.Replace(displayShowTitle, @"\s*\((?:19|20)\d{2}\)\s*$", string.Empty).Trim();
-                        var nfoOriginalTitle = System.Text.RegularExpressions.Regex.Replace(enriched?.OriginalTitle ?? showTitle, @"\s*\((?:19|20)\d{2}\)\s*$", string.Empty).Trim();
-                        var content = isMovie
-                            ? AnimeStorageLinker.BuildMovieNfo(nfoShowTitle, showPlot, nfoOriginalTitle, showGenres, enriched?.Studio, showPoster, enriched?.ImdbId, enriched?.Rating, enriched?.TmdbId, enriched?.Year, enriched?.RuntimeMinutes)
-                            : AnimeStorageLinker.BuildTvShowNfo(nfoShowTitle, showPlot, nfoOriginalTitle, showGenres, enriched?.Studio, showPoster, enriched?.TvdbId, enriched?.ImdbId, enriched?.Rating, enriched?.TmdbId, enriched?.Year);
-                        await AnimeStorageLinker.WriteIfChangedAsync(nfoPath, content, cancellationToken).ConfigureAwait(false);
-                    }
-
-                    await ConsumetMetadataEnricher.DownloadArtworkIfMissingAsync(_httpClient, targetShowDir, showPoster, showBanner, _logger, cancellationToken).ConfigureAwait(false);
-
-                    var ep0Watch = info.Episodes.Count > 0 && (config.EnableMultiVersionFiles || isMovie)
-                        ? await ConsumetMetadataEnricher.FetchWatchMetadataAsync(
-                            _httpClient,
-                            ConsumetMetadataEnricher.BuildConsumetStrmUrl(info.Episodes[0].Id, baseUrl, provider, config.PublicServerUrl),
-                            baseUrl,
-                            _logger,
-                            cancellationToken).ConfigureAwait(false)
-                        : null;
-                    var hasDub = !string.IsNullOrWhiteSpace(ep0Watch?.DubUrl);
-
-                    if (isMovie)
-                    {
-                        if (!ConsumetLibraryHygieneHelper.IsWatchPlayable(ep0Watch))
+                        if (isMovie && Directory.Exists(probeTvDir))
                         {
-                            _logger.LogInformation("Skipping unplayable movie {Title} ({Slug}): no playable stream sources returned.", showTitle, showSlug);
-                            if (!existedBefore && !isSubscribed && Directory.Exists(targetShowDir))
+                            try
                             {
-                                try
+                                var hasMultiSeason = Directory.EnumerateDirectories(probeTvDir, "Season *")
+                                    .Any(sd => !string.Equals(Path.GetFileName(sd), "Season 00", StringComparison.OrdinalIgnoreCase) &&
+                                               !string.Equals(Path.GetFileName(sd), "Season 01", StringComparison.OrdinalIgnoreCase));
+                                var s1Dir = Path.Combine(probeTvDir, "Season 01");
+                                var s1Count = Directory.Exists(s1Dir) ? Directory.GetFiles(s1Dir, "*.strm").Length + Directory.GetFiles(s1Dir, "*.mkv").Length : 0;
+                                if (!hasMultiSeason && s1Count <= 1 && !SeerrRequestGuard.IsSubscribedFolder(probeTvDir, config.ConsumetSubscribedShows))
                                 {
-                                    Directory.Delete(targetShowDir, recursive: true);
-                                    SeerrRequestGuard.AppendTombstone(SeerrRequestGuard.ResolveDataDir(), targetShowDir, "unplayable-new-movie", null);
+                                    var tvIds = CanonicalTvRootHelper.ReadSeriesIds(probeTvDir);
+                                    Directory.Delete(probeTvDir, true);
+                                    SeerrRequestGuard.AppendTombstone(SeerrRequestGuard.ResolveDataDir(), probeTvDir, "movie-duplicate-cleanup", tvIds);
+                                    _logger.LogInformation("Removed stale TV duplicate folder for movie {Dir}", probeTvDir);
                                 }
-                                catch (IOException) { /* ignore */ }
                             }
+                            catch (IOException)
+                            {
+                                // Ignore transient lock
+                            }
+                        }
+                        else if (!isMovie && Directory.Exists(probeMovieDir) && info.Episodes.Count > 2 && !SeerrRequestGuard.IsSubscribedFolder(probeMovieDir, config.ConsumetSubscribedShows))
+                        {
+                            try
+                            {
+                                var movieIds = CanonicalTvRootHelper.ReadSeriesIds(probeMovieDir);
+                                Directory.Delete(probeMovieDir, true);
+                                SeerrRequestGuard.AppendTombstone(SeerrRequestGuard.ResolveDataDir(), probeMovieDir, "tv-duplicate-cleanup", movieIds);
+                                _logger.LogInformation("Removed stale movie duplicate folder for TV series {Dir}", probeMovieDir);
+                            }
+                            catch (IOException)
+                            {
+                                // Ignore transient lock
+                            }
+                        }
+                        var existedBefore = Directory.Exists(targetShowDir);
+                        try
+                        {
+                            Directory.CreateDirectory(targetShowDir);
+                        }
+                        catch (IOException ex) when (!isMovie && targetShowDir.StartsWith("/data/tv", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _logger.LogWarning(ex, "FUSE/cloud_pool write error for {Dir}; falling back to local {LocalRoot}", targetShowDir, resolvedTvRoot);
+                            targetShowDir = Path.Combine(resolvedTvRoot, safeTitle);
+                            existedBefore = Directory.Exists(targetShowDir);
+                            Directory.CreateDirectory(targetShowDir);
+                        }
+                        ConsumetTrendingHelper.UpdateTrendingMarker(targetShowDir, showSlug, subscribedSet.Contains(showSlug), existedBefore);
+                        var nfoPath = Path.Combine(targetShowDir, isMovie ? "movie.nfo" : "tvshow.nfo");
+                        var existingMainNfoExists = File.Exists(nfoPath);
+                        var canOverwriteMainNfo = !existingMainNfoExists ||
+                            (needsEnrich && seasonNumber == 1 && episodeOffset == 0 && enriched != null &&
+                             (!string.IsNullOrWhiteSpace(enriched.Plot) ||
+                              !string.IsNullOrWhiteSpace(enriched.TvdbId) ||
+                              !string.IsNullOrWhiteSpace(enriched.ImdbId) ||
+                              !string.IsNullOrWhiteSpace(enriched.TmdbId)));
+                        if (canOverwriteMainNfo)
+                        {
+                            var nfoShowTitle = System.Text.RegularExpressions.Regex.Replace(displayShowTitle, @"\s*\((?:19|20)\d{2}\)\s*$", string.Empty).Trim();
+                            var nfoOriginalTitle = System.Text.RegularExpressions.Regex.Replace(enriched?.OriginalTitle ?? showTitle, @"\s*\((?:19|20)\d{2}\)\s*$", string.Empty).Trim();
+                            var content = isMovie
+                                ? AnimeStorageLinker.BuildMovieNfo(nfoShowTitle, showPlot, nfoOriginalTitle, showGenres, enriched?.Studio, showPoster, enriched?.ImdbId, enriched?.Rating, enriched?.TmdbId, enriched?.Year, enriched?.RuntimeMinutes)
+                                : AnimeStorageLinker.BuildTvShowNfo(nfoShowTitle, showPlot, nfoOriginalTitle, showGenres, enriched?.Studio, showPoster, enriched?.TvdbId, enriched?.ImdbId, enriched?.Rating, enriched?.TmdbId, enriched?.Year);
+                            await AnimeStorageLinker.WriteIfChangedAsync(nfoPath, content, cancellationToken).ConfigureAwait(false);
+                        }
+
+                        await ConsumetMetadataEnricher.DownloadArtworkIfMissingAsync(_httpClient, targetShowDir, showPoster, showBanner, _logger, cancellationToken).ConfigureAwait(false);
+
+                        var ep0Watch = info.Episodes.Count > 0 && (config.EnableMultiVersionFiles || isMovie)
+                            ? await ConsumetMetadataEnricher.FetchWatchMetadataAsync(
+                                _httpClient,
+                                ConsumetMetadataEnricher.BuildConsumetStrmUrl(info.Episodes[0].Id, baseUrl, provider, config.PublicServerUrl),
+                                baseUrl,
+                                _logger,
+                                cancellationToken).ConfigureAwait(false)
+                            : null;
+                        var hasDub = !string.IsNullOrWhiteSpace(ep0Watch?.DubUrl);
+
+                        if (isMovie)
+                        {
+                            if (!ConsumetLibraryHygieneHelper.IsWatchPlayable(ep0Watch))
+                            {
+                                _logger.LogInformation("Skipping unplayable movie {Title} ({Slug}): no playable stream sources returned.", showTitle, showSlug);
+                                if (!existedBefore && !isSubscribed && Directory.Exists(targetShowDir))
+                                {
+                                    try
+                                    {
+                                        Directory.Delete(targetShowDir, recursive: true);
+                                        SeerrRequestGuard.AppendTombstone(SeerrRequestGuard.ResolveDataDir(), targetShowDir, "unplayable-new-movie", null);
+                                    }
+                                    catch (IOException) { /* ignore */ }
+                                }
+                                return totalSynced;
+                            }
+
+                            var ep = info.Episodes[0];
+                            var strmFile = Path.Combine(targetShowDir, $"{safeTitle}.strm");
+                            var streamUrl = await ResolveOrReadEpisodeUrlAsync(strmFile, ep.Id, baseUrl, provider, config.PublicServerUrl, cancellationToken).ConfigureAwait(false);
+                            if (!string.IsNullOrWhiteSpace(streamUrl))
+                            {
+                                await ConsumetMetadataEnricher.WriteMultiVersionStrmAsync(targetShowDir, safeTitle, streamUrl, hasDub, cancellationToken).ConfigureAwait(false);
+                                ConsumetEpisodeFallbackEnricher.CleanupDuplicateMovieFiles(targetShowDir, safeTitle);
+                                totalSynced++;
+                            }
+
                             return totalSynced;
                         }
-
-                        var ep = info.Episodes[0];
-                        var strmFile = Path.Combine(targetShowDir, $"{safeTitle}.strm");
-                        var streamUrl = await ResolveOrReadEpisodeUrlAsync(strmFile, ep.Id, baseUrl, provider, config.PublicServerUrl, cancellationToken).ConfigureAwait(false);
-                        if (!string.IsNullOrWhiteSpace(streamUrl))
-                        {
-                            await ConsumetMetadataEnricher.WriteMultiVersionStrmAsync(targetShowDir, safeTitle, streamUrl, hasDub, cancellationToken).ConfigureAwait(false);
-                            ConsumetEpisodeFallbackEnricher.CleanupDuplicateMovieFiles(targetShowDir, safeTitle);
-                            totalSynced++;
-                        }
-
-                        return totalSynced;
+                        var seasonSynced = await SyncSeasonEpisodesAsync(
+                            config, baseUrl, provider, info, enriched, showTitle, displayShowTitle, safeTitle,
+                            showPlot, showPoster, seasonNumber, episodeOffset, hasDub, targetShowDir, tvDirIndex, cancellationToken).ConfigureAwait(false);
+                        return totalSynced + seasonSynced;
                     }
-                    var seasonSynced = await SyncSeasonEpisodesAsync(
-                        config, baseUrl, provider, info, enriched, showTitle, displayShowTitle, safeTitle,
-                        showPlot, showPoster, seasonNumber, episodeOffset, hasDub, targetShowDir, tvDirIndex, cancellationToken).ConfigureAwait(false);
-                    return totalSynced + seasonSynced;
+                    finally
+                    {
+                        dirGate.Release();
+                    }
                 }
     }
 }

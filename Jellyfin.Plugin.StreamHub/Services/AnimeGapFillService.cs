@@ -203,6 +203,12 @@ public sealed partial class AnimeGapFillService
                             var watch = await ConsumetMetadataEnricher.FetchWatchMetadataAsync(http, baseStrmUrl, config.ConsumetApiUrl, _logger, cancellationToken).ConfigureAwait(false);
                             seriesHasDub = !string.IsNullOrWhiteSpace(watch?.DubUrl);
                             DubProbeCache[info.Id] = (DateTime.UtcNow, seriesHasDub.Value);
+                            if (DubProbeCache.Count > 512)
+                            {
+                                var cutoff = DateTime.UtcNow.AddHours(-6);
+                                foreach (var kv in DubProbeCache) if (kv.Value.FetchedUtc < cutoff) DubProbeCache.TryRemove(kv.Key, out _);
+                                if (DubProbeCache.Count > 512) foreach (var kv in DubProbeCache.OrderBy(x => x.Value.FetchedUtc).Take(DubProbeCache.Count - 512)) DubProbeCache.TryRemove(kv.Key, out _);
+                            }
                             if (!seriesHasDub.Value)
                             {
                                 continue;

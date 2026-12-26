@@ -136,17 +136,17 @@ public class NarutoKaiStreamProvider : IAnimeStreamProvider
     }
 
     /// <inheritdoc />
-    public Task<IEnumerable<MediaSourceInfo>> GetMediaSourcesAsync(BaseItem item, CancellationToken cancellationToken)
+    public async Task<IEnumerable<MediaSourceInfo>> GetMediaSourcesAsync(BaseItem item, CancellationToken cancellationToken)
     {
         if (item is not Episode || string.IsNullOrWhiteSpace(item.Path))
         {
-            return Task.FromResult(Enumerable.Empty<MediaSourceInfo>());
+            return Enumerable.Empty<MediaSourceInfo>();
         }
 
         if (!item.Path.Contains("Naruto Kai", StringComparison.OrdinalIgnoreCase) &&
             !item.Path.Contains("narutokai", StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult(Enumerable.Empty<MediaSourceInfo>());
+            return Enumerable.Empty<MediaSourceInfo>();
         }
 
         var path = item.Path;
@@ -155,7 +155,7 @@ public class NarutoKaiStreamProvider : IAnimeStreamProvider
         {
             try
             {
-                var strmUrl = File.ReadAllText(path).Trim();
+                var strmUrl = (await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)).Trim();
                 var isHls = strmUrl.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) || strmUrl.Contains("/master.m3u8", StringComparison.OrdinalIgnoreCase);
                 sources.Add(new MediaSourceInfo
                 {
@@ -178,7 +178,7 @@ public class NarutoKaiStreamProvider : IAnimeStreamProvider
             }
         }
 
-        return Task.FromResult<IEnumerable<MediaSourceInfo>>(sources);
+        return sources;
     }
 
     private string ResolveShowDirectory(PluginConfiguration config, string storageRoot)

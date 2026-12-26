@@ -39,6 +39,11 @@ public partial class ConsumetStreamProvider
         (Dictionary<string, string> Exact, Dictionary<string, string> Tokens) tvDirIndex,
         CancellationToken cancellationToken)
     {
+        if (info.Episodes is null || info.Episodes.Count == 0)
+        {
+            return 0;
+        }
+
         var totalSynced = 0;
                     var seasonFolder = $"Season {seasonNumber:D2}";
                     var targetSeasonDir = Path.Combine(targetShowDir, seasonFolder);
@@ -76,9 +81,9 @@ public partial class ConsumetStreamProvider
                             enriched?.Episodes.TryGetValue(effectiveEpNum, out epMeta);
                         }
 
-                        var epTitle = !string.IsNullOrWhiteSpace(epMeta?.Title) ? epMeta.Title : rawEpTitle;
+                        var epTitle = !string.IsNullOrWhiteSpace(epMeta?.Title) ? epMeta!.Title : rawEpTitle;
                         var fileNameTitle = AnimeNfoBuilder.IsGenericOrBrokenEpisodeTitle(rawEpTitle, displayShowTitle) && !string.IsNullOrWhiteSpace(epMeta?.Title)
-                            ? epMeta.Title
+                            ? epMeta!.Title
                             : rawEpTitle;
                         var cleanFileTitle = Sanitize(fileNameTitle).TrimEnd('-', ' ');
                         var fileNameBase = string.IsNullOrWhiteSpace(cleanFileTitle)
@@ -107,31 +112,33 @@ public partial class ConsumetStreamProvider
                         var dubNfo = Path.Combine(writeDir, $"{fileNameBase} - [English (Dub)].nfo");
                         var subNfo = Path.Combine(writeDir, $"{fileNameBase} - [Japanese (Sub)].nfo");
                         var targetNfoForCheck = splitMulti ? subNfo : nfoFile;
-                        var existingEpNfoIncomplete = !File.Exists(targetNfoForCheck) ||
-                            File.ReadAllText(targetNfoForCheck) is var epTxt &&
-                            (epTxt.Contains("<lockdata>false</lockdata>", StringComparison.OrdinalIgnoreCase) ||
-                             epTxt.Contains("<plot />", StringComparison.OrdinalIgnoreCase) ||
-                             epTxt.Contains("<plot></plot>", StringComparison.OrdinalIgnoreCase) ||
-                             !epTxt.Contains("<title>", StringComparison.OrdinalIgnoreCase));
+                        var existingTargetNfoText = await TryReadTextAsync(targetNfoForCheck, cancellationToken).ConfigureAwait(false);
+                        var existingEpNfoIncomplete = existingTargetNfoText == null ||
+                            existingTargetNfoText.Contains("<lockdata>false</lockdata>", StringComparison.OrdinalIgnoreCase) ||
+                            existingTargetNfoText.Contains("<plot />", StringComparison.OrdinalIgnoreCase) ||
+                            existingTargetNfoText.Contains("<plot></plot>", StringComparison.OrdinalIgnoreCase) ||
+                            !existingTargetNfoText.Contains("<title>", StringComparison.OrdinalIgnoreCase);
                         var hasBetterEpMeta = epMeta != null && (!string.IsNullOrWhiteSpace(epMeta.Title) || !string.IsNullOrWhiteSpace(epMeta.Overview));
                         var epTitleIsGeneric = AnimeNfoBuilder.IsGenericOrBrokenEpisodeTitle(epTitle, displayShowTitle);
-                        var epPlot = !string.IsNullOrWhiteSpace(epMeta?.Overview) ? epMeta.Overview : (ep.Description ?? showPlot);
+                        var epPlot = !string.IsNullOrWhiteSpace(epMeta?.Overview) ? epMeta!.Overview : (ep.Description ?? showPlot);
                         var hasMeaningfulEpMeta = hasBetterEpMeta || !epTitleIsGeneric || !string.IsNullOrWhiteSpace(epPlot);
                         var needNfoWrite = hasMeaningfulEpMeta && (
-                            !File.Exists(targetNfoForCheck) ||
+                            existingTargetNfoText == null ||
                             (existingEpNfoIncomplete && (hasBetterEpMeta || enriched != null)) ||
                             (splitMulti && (!File.Exists(dubNfo) || !File.Exists(subNfo))));
                         if (needNfoWrite)
                         {
-                            var epNfo = (enriched == null && File.Exists(nfoFile))
-                                ? await File.ReadAllTextAsync(nfoFile, cancellationToken).ConfigureAwait(false)
-                                : AnimeStorageLinker.BuildEpisodeNfo(
+                            var existingNfoText = enriched == null
+                                ? await TryReadTextAsync(nfoFile, cancellationToken).ConfigureAwait(false)
+                                : null;
+                            var epNfo = existingNfoText
+                                ?? AnimeStorageLinker.BuildEpisodeNfo(
                                     epTitle,
                                     displayShowTitle,
                                     seasonNumber,
                                     effectiveEpNum,
                                     epPlot,
-                                    !string.IsNullOrWhiteSpace(epMeta?.ImageUrl) ? epMeta.ImageUrl : (ep.Image ?? showPoster),
+                                    !string.IsNullOrWhiteSpace(epMeta?.ImageUrl) ? epMeta!.ImageUrl : (ep.Image ?? showPoster),
                                     rating: epMeta?.Rating ?? enriched?.Rating,
                                     aired: epMeta?.AirDate);
 
@@ -153,34 +160,55 @@ public partial class ConsumetStreamProvider
                     }
 
                     PruneEmptySeasonAndShowDir(writeDir, targetShowDir, matchedRealShowDir);
-                    _libraryMonitor?.ReportFileSystemChanged(targetShowDir);
-        return totalSynced;
+                    var notifyPath = Directory.Exists(targetShowDir) ? targetShowDir : Path.GetDirectoryName(targetShowDir);
+                    if (!string.IsNullOrWhiteSpace(notifyPath))
+                    {
+                        _libraryMonitor?.ReportFileSystemChanged(notifyPath);
+                    }
+
+                    return totalSynced;
+    }
+
+    private static async Task<string?> TryReadTextAsync(string path, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
     }
 
     private static string ResolveShowDir(string tvRoot, string title, (Dictionary<string, string> Exact, Dictionary<string, string> Tokens) tvDirIndex)
     {
-                        var exactTv = Path.Combine("/data/tv", title);
-                        if (Directory.Exists(exactTv)) return exactTv;
-                        var norm = new string(CleanDirKey(title).Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
-                        if (tvDirIndex.Exact.TryGetValue(norm, out var cachedExact) &&
-                            cachedExact.StartsWith("/data/tv", StringComparison.OrdinalIgnoreCase))
-                        {
-                            return cachedExact;
-                        }
+        var exactRoot = Path.Combine(tvRoot, title);
+        if (Directory.Exists(exactRoot)) return exactRoot;
 
-                        var normTokens = StripStopWords(CleanDirKey(title));
-                        if (normTokens.Length >= 20 &&
-                            tvDirIndex.Tokens.TryGetValue(normTokens, out var cachedTok) &&
-                            cachedTok.StartsWith("/data/tv", StringComparison.OrdinalIgnoreCase))
-                        {
-                            return cachedTok;
-                        }
+        var norm = new string(CleanDirKey(title).Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        tvDirIndex.Exact.TryGetValue(norm, out var cachedExact);
+        if (cachedExact != null && cachedExact.StartsWith(tvRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return cachedExact;
+        }
 
-                        var exactRoot = Path.Combine(tvRoot, title);
-                        if (Directory.Exists(exactRoot)) return exactRoot;
-                        if (cachedExact != null) return cachedExact;
-                        if (normTokens.Length >= 20 && tvDirIndex.Tokens.TryGetValue(normTokens, out var fallbackTok)) return fallbackTok;
-                        return exactRoot;
+        var normTokens = StripStopWords(CleanDirKey(title));
+        string? cachedTok = null;
+        if (normTokens.Length >= 20)
+        {
+            tvDirIndex.Tokens.TryGetValue(normTokens, out cachedTok);
+            if (cachedTok != null && cachedTok.StartsWith(tvRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                return cachedTok;
+            }
+        }
+
+        var exactTv = Path.Combine("/data/tv", title);
+        if (Directory.Exists(exactTv)) return exactTv;
+        if (cachedExact != null) return cachedExact;
+        if (cachedTok != null) return cachedTok;
+        return exactRoot;
     }
 
     private static string ResolveMovieDir(string moviesRoot, string title)

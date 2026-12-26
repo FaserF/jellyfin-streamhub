@@ -355,7 +355,7 @@ public sealed class DownloadQueueManager : IDownloadQueueManager, IDisposable
                     {
                         using var coordinator = new FaserF.Jellyfin.Common.Library.DebouncedRefreshCoordinator(libraryManager, logger: _logger);
                         coordinator.ReportChangedPaths(destDirs);
-                        await coordinator.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+                        await coordinator.FlushAsync(_shutdownCts.Token).ConfigureAwait(false);
                     }
                 }
             }

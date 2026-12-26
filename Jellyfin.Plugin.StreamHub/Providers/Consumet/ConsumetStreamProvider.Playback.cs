@@ -58,23 +58,50 @@ public partial class ConsumetStreamProvider
         return (exact, tokens);
     }
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime FetchedUtc, ConsumetWatchResponse Watch)> WatchCache = new();
-
+    private const int MaxStrmCacheEntries = 512;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresUtc, long LastWriteTicks, string Content)> StrmContentCache = new(StringComparer.OrdinalIgnoreCase);
 
-    private static async Task<string> ReadStrmCachedAsync(string path, CancellationToken cancellationToken)
+    private static async Task<string?> ReadStrmCachedAsync(string path, CancellationToken cancellationToken)
     {
-        var lastWriteTicks = File.GetLastWriteTimeUtc(path).Ticks;
-        if (StrmContentCache.TryGetValue(path, out var cached) &&
-            cached.ExpiresUtc > DateTime.UtcNow &&
-            cached.LastWriteTicks == lastWriteTicks)
+        try
         {
-            return cached.Content;
-        }
+            var lastWriteTicks = File.GetLastWriteTimeUtc(path).Ticks;
+            var now = DateTime.UtcNow;
+            if (StrmContentCache.TryGetValue(path, out var cached) &&
+                cached.ExpiresUtc > now &&
+                cached.LastWriteTicks == lastWriteTicks)
+            {
+                return cached.Content;
+            }
 
-        var content = (await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)).Trim();
-        StrmContentCache[path] = (DateTime.UtcNow.AddMinutes(5), lastWriteTicks, content);
-        return content;
+            var content = (await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)).Trim();
+            StrmContentCache[path] = (now.AddMinutes(5), lastWriteTicks, content);
+            if (StrmContentCache.Count > MaxStrmCacheEntries)
+            {
+                foreach (var kv in StrmContentCache)
+                {
+                    if (kv.Value.ExpiresUtc <= now)
+                    {
+                        StrmContentCache.TryRemove(kv.Key, out _);
+                    }
+                }
+
+                if (StrmContentCache.Count > MaxStrmCacheEntries)
+                {
+                    foreach (var kv in StrmContentCache.OrderBy(x => x.Value.ExpiresUtc).Take(StrmContentCache.Count - MaxStrmCacheEntries))
+                    {
+                        StrmContentCache.TryRemove(kv.Key, out _);
+                    }
+                }
+            }
+
+            return content;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            StrmContentCache.TryRemove(path, out _);
+            return null;
+        }
     }
 
     /// <inheritdoc />
@@ -82,8 +109,7 @@ public partial class ConsumetStreamProvider
     {
         if ((item is not Episode && item is not MediaBrowser.Controller.Entities.Movies.Movie) ||
             string.IsNullOrWhiteSpace(item.Path) ||
-            !item.Path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase) ||
-            !File.Exists(item.Path))
+            !item.Path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase))
         {
             return Array.Empty<MediaSourceInfo>();
         }
@@ -383,7 +409,9 @@ public partial class ConsumetStreamProvider
             response = null;
             try
             {
-                response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                attemptCts.CancelAfter(TimeSpan.FromSeconds(30));
+                response = await _httpClient.GetAsync(url, attemptCts.Token).ConfigureAwait(false);
                 if (response.IsSuccessStatusCode)
                 {
                     return response;

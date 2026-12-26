@@ -61,7 +61,7 @@ internal static partial class AnimeStorageLinker
         var physicalStrm = Path.Combine(physicalDir, $"{fileNameBase}.strm");
         if (File.Exists(physicalStrm))
         {
-            try { File.Delete(physicalStrm); } catch { }
+            try { File.Delete(physicalStrm); } catch (IOException) { /* busy or locked */ }
         }
 
         if (!string.IsNullOrWhiteSpace(symlinkDir))
@@ -69,7 +69,7 @@ internal static partial class AnimeStorageLinker
             var symlinkStrm = Path.Combine(symlinkDir, $"{fileNameBase}.strm");
             if (File.Exists(symlinkStrm))
             {
-                try { File.Delete(symlinkStrm); } catch { }
+                try { File.Delete(symlinkStrm); } catch (IOException) { /* busy or locked */ }
             }
         }
     }

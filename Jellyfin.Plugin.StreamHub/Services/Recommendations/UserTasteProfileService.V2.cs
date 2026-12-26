@@ -15,6 +15,7 @@ namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 public partial class UserTasteProfileService
 {
     private const int EpisodePageSize = 250;
+    private const int MaxTasteCacheEntries = 256;
     private static readonly TimeSpan RollupCacheTtl = TimeSpan.FromMinutes(15);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (DateTime ExpiresUtc, Dictionary<Guid, EpisodeRollup> Data)> RollupCache = new();
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (DateTime ExpiresUtc, List<CatchUpEpisodeItem> Data)> CatchUpCache = new();
@@ -72,6 +73,7 @@ public partial class UserTasteProfileService
                             AncestorIds = new[] { series.Id },
                             IncludeItemTypes = new[] { BaseItemKind.Episode },
                             Recursive = true,
+                            OrderBy = [(ItemSortBy.SortName, Jellyfin.Database.Implementations.Enums.SortOrder.Ascending)],
                             StartIndex = offset,
                             Limit = EpisodePageSize,
                             EnableTotalRecordCount = false,
@@ -147,7 +149,9 @@ public partial class UserTasteProfileService
             var result = acc.ToDictionary(
                 kv => kv.Key,
                 kv => new EpisodeRollup(kv.Value.Played, kv.Value.Total, Math.Max(1, kv.Value.MaxPlay), kv.Value.RewatchEps, kv.Value.LastPlayed, kv.Value.HasPartial, kv.Value.Regulars));
-            RollupCache[user.Id] = (DateTime.UtcNow.Add(RollupCacheTtl), result);
+            var nowRoll = DateTime.UtcNow;
+            RollupCache[user.Id] = (nowRoll.Add(RollupCacheTtl), result);
+            TrimCache(RollupCache, nowRoll);
             return result;
         }
         finally
@@ -243,7 +247,9 @@ public partial class UserTasteProfileService
         var evaluated = EvaluateCatchUpEpisodes(continuingInputs, excludedTags, config);
         if (!hasCustomTags)
         {
-            CatchUpCache[userId] = (DateTime.UtcNow.Add(RollupCacheTtl), evaluated);
+            var nowCu = DateTime.UtcNow;
+            CatchUpCache[userId] = (nowCu.Add(RollupCacheTtl), evaluated);
+            TrimCache(CatchUpCache, nowCu);
         }
 
         return evaluated;
@@ -454,43 +460,5 @@ public partial class UserTasteProfileService
         var trimmed = (ep.Name ?? string.Empty).Trim();
         return string.Equals(trimmed, "TBA", StringComparison.OrdinalIgnoreCase)
                || string.Equals(trimmed, "TBD", StringComparison.OrdinalIgnoreCase);
-    }
-
-    internal static bool IsLikelyAnimeItem(BaseItem item, IReadOnlyList<string> genres, IReadOnlyList<string> tags)
-    {
-        if (TasteProfileHelpers.IsLikelyAnime(genres, null, item.Path, null))
-        {
-            return true;
-        }
-
-        if (item.ProviderIds != null &&
-            (item.ProviderIds.ContainsKey("AniList") ||
-             item.ProviderIds.ContainsKey("AniDB") ||
-             item.ProviderIds.ContainsKey("MyAnimeList") ||
-             item.ProviderIds.ContainsKey("Kitsu")))
-        {
-            return true;
-        }
-
-        return tags.Any(t =>
-            string.Equals(t, "anime", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(t, "isekai", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(t, "manga", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(t, "light novel", StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static DateTimeOffset? ToUtcOffset(DateTime? dt)
-    {
-        if (!dt.HasValue)
-        {
-            return null;
-        }
-
-        return dt.Value.Kind switch
-        {
-            DateTimeKind.Utc => new DateTimeOffset(dt.Value, TimeSpan.Zero),
-            DateTimeKind.Local => dt.Value.ToUniversalTime(),
-            _ => new DateTimeOffset(DateTime.SpecifyKind(dt.Value, DateTimeKind.Utc))
-        };
     }
 }

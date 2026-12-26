@@ -26,6 +26,24 @@ namespace Jellyfin.Plugin.StreamHub.Providers.Consumet;
 public partial class ConsumetStreamProvider : IAnimeStreamProvider
 {
     internal static readonly AsyncLocal<string?> RequestedSlugContext = new();
+    private const int MaxShowDirLocks = 512;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> ShowDirLocks = new(StringComparer.OrdinalIgnoreCase);
+
+    private static SemaphoreSlim AcquireShowDirLock(string showDir)
+    {
+        if (ShowDirLocks.Count > MaxShowDirLocks)
+        {
+            foreach (var kv in ShowDirLocks)
+            {
+                if (kv.Value.CurrentCount == 1)
+                {
+                    ShowDirLocks.TryRemove(kv.Key, out _);
+                }
+            }
+        }
+
+        return ShowDirLocks.GetOrAdd(showDir, _ => new SemaphoreSlim(1, 1));
+    }
     private readonly HttpClient _httpClient;
     private readonly ILibraryManager _libraryManager;
     private readonly ILogger<ConsumetStreamProvider> _logger;
@@ -118,7 +136,7 @@ public partial class ConsumetStreamProvider : IAnimeStreamProvider
 
         var syncCtx = new SyncShowContext(
             config, context, baseUrl, provider, targetBaseDir, resolvedTvRootGlobal,
-            tvDirIndex, subscribedSet, isLocalProxy);
+            tvDirIndex, subscribedSet, excludedTokens, isLocalProxy);
 
         var tasks = shows.Select(async (showSlug, i) =>
         {

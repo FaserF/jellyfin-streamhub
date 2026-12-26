@@ -359,10 +359,6 @@ public partial class PluginConfiguration : BasePluginConfiguration
     /// Gets or sets the maximum tail gap in seconds between the detected outro end and EOF that will be absorbed into the outro segment (default: 90, clamped 0..300).
     /// </summary>
     public int AnimeOutroTailExtensionSeconds { get; set; } = 90;
-
-    /// <summary>
-    /// Gets or sets the Consumet integration mode ("DedicatedLibrary" [Default] or "Integrated").
-    /// </summary>
 }
 
 

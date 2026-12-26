@@ -347,7 +347,6 @@ public class AnimeSyncService : IAnimeSyncService
         {
             "/data/animekai",
             "/data/rezero",
-            "/opt/docker/data/animekai",
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnimeKaiStorage")
         };
 
@@ -362,9 +361,9 @@ public class AnimeSyncService : IAnimeSyncService
                     return candidate;
                 }
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Try next
+                _logger.LogDebug(ex, "Skipping unavailable anime storage candidate {Path}", candidate);
             }
         }
 

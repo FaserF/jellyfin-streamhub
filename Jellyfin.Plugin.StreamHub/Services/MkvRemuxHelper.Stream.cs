@@ -358,12 +358,30 @@ internal static partial class MkvRemuxHelper
                     return null;
                 }
 
-                var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
-                await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-                var stderr = await stderrTask.ConfigureAwait(false);
+                string stderr;
+                int exitCode;
+                using var remuxCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                remuxCts.CancelAfter(TimeSpan.FromMinutes(20));
+                try
+                {
+                    var stderrTask = proc.StandardError.ReadToEndAsync(remuxCts.Token);
+                    await proc.WaitForExitAsync(remuxCts.Token).ConfigureAwait(false);
+                    stderr = await stderrTask.ConfigureAwait(false);
+                    exitCode = proc.ExitCode;
+                }
+                catch
+                {
+                    try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { /* already exited */ }
+                    if (File.Exists(partPath))
+                    {
+                        try { File.Delete(partPath); } catch (IOException) { /* busy */ }
+                    }
+
+                    throw;
+                }
 
                 // External subtitle CDNs frequently return 403/404; retry immediately without subs so MKV caching & prefetch never stall.
-                if (ShouldRetryWithoutSubtitles(proc.ExitCode, stderr, activeSubs.Count > 0))
+                if (ShouldRetryWithoutSubtitles(exitCode, stderr, activeSubs.Count > 0))
                 {
                     logger.LogWarning(
                         "Retrying Consumet MKV remux without external subtitles for {Provider}/{Ep} ({Cat}) after subtitle input error: {Err}",
@@ -378,9 +396,25 @@ internal static partial class MkvRemuxHelper
                     using var retryProc = Process.Start(retryPsi);
                     if (retryProc != null)
                     {
-                        var retryErrTask = retryProc.StandardError.ReadToEndAsync(cancellationToken);
-                        await retryProc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-                        stderr = await retryErrTask.ConfigureAwait(false);
+                        using var retryCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        retryCts.CancelAfter(TimeSpan.FromMinutes(20));
+                        try
+                        {
+                            var retryErrTask = retryProc.StandardError.ReadToEndAsync(retryCts.Token);
+                            await retryProc.WaitForExitAsync(retryCts.Token).ConfigureAwait(false);
+                            stderr = await retryErrTask.ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                            try { if (!retryProc.HasExited) retryProc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { /* already exited */ }
+                            if (File.Exists(partPath))
+                            {
+                                try { File.Delete(partPath); } catch (IOException) { /* busy */ }
+                            }
+
+                            throw;
+                        }
+
                         var retryValid = retryProc.ExitCode == 0 && File.Exists(partPath) &&
                             await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(partPath, durationSeconds, logger, cancellationToken).ConfigureAwait(false);
                         if (retryValid)

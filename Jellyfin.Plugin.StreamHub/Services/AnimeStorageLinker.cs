@@ -225,7 +225,7 @@ internal static partial class AnimeStorageLinker
                     score += 50;
                 if (loc.Contains("emby", StringComparison.OrdinalIgnoreCase) || vfName.Contains("emby", StringComparison.OrdinalIgnoreCase) || loc.Contains("mediathek", StringComparison.OrdinalIgnoreCase) || loc.Contains("youtube", StringComparison.OrdinalIgnoreCase))
                     score -= 80;
-                try { if (Directory.GetDirectories(loc, "*Re*ZERO*", SearchOption.TopDirectoryOnly).Length > 0) score += 40; } catch { }
+                try { if (Directory.GetDirectories(loc, "*Re*ZERO*", SearchOption.TopDirectoryOnly).Length > 0) score += 40; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* inaccessible mount */ }
                 candidates.Add((loc.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), score));
             }
         }

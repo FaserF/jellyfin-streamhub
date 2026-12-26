@@ -310,7 +310,13 @@ public class YouTubeFanDubService
             var items = payload?.Items ?? new List<YtVideoDto>();
             if (items.Count > 0)
             {
-                PlaylistCache[playlistId] = (DateTime.UtcNow.AddMinutes(30), items);
+                var now = DateTime.UtcNow;
+                PlaylistCache[playlistId] = (now.AddMinutes(30), items);
+                if (PlaylistCache.Count > 256)
+                {
+                    foreach (var kv in PlaylistCache) if (kv.Value.ExpiresUtc <= now) PlaylistCache.TryRemove(kv.Key, out _);
+                    if (PlaylistCache.Count > 256) foreach (var kv in PlaylistCache.OrderBy(x => x.Value.ExpiresUtc).Take(PlaylistCache.Count - 256)) PlaylistCache.TryRemove(kv.Key, out _);
+                }
             }
 
             return items;

@@ -241,7 +241,7 @@ public class RezeroDownloadService : IRezeroDownloadService
                 File.Delete(path);
             }
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Ignore cleanup failure for transient .part files
         }

@@ -432,7 +432,7 @@ public class AnimeDownloadEmulationService
                     string.Equals(e.Attribute("type")?.Value, "animekai-token", StringComparison.OrdinalIgnoreCase))
                 ?.Value?.Trim();
         }
-        catch (Exception)
+        catch (System.Xml.XmlException)
         {
             return null;
         }

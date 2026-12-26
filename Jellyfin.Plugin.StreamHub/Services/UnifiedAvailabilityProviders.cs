@@ -14,11 +14,13 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 /// </summary>
 internal static class UnifiedAvailabilityProviders
 {
-    private static readonly string[] DefaultEmbyRoots =
-    [
-        "/data/emby/profiles",
-        "/opt/docker/data/media/emby/profiles",
-    ];
+    private static IReadOnlyList<string> GetEmbyRoots()
+    {
+        var envRoot = Environment.GetEnvironmentVariable("EMBY_PROFILES_DIR");
+        return !string.IsNullOrWhiteSpace(envRoot)
+            ? [envRoot.Trim(), "/data/emby/profiles"]
+            : ["/data/emby/profiles"];
+    }
 
     internal static int ComputeUpgradeRank(IReadOnlyList<string> qualities, bool hasDub, bool hasSub)
     {
@@ -52,7 +54,7 @@ internal static class UnifiedAvailabilityProviders
         string query,
         string mediaType,
         ConcurrentBag<SourceAvailabilityMatch> matches,
-        List<string> warnings)
+        ConcurrentBag<string> warnings)
     {
         try
         {
@@ -63,7 +65,7 @@ internal static class UnifiedAvailabilityProviders
             }
 
             var subDir = string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movies" : "tv";
-            foreach (var root in DefaultEmbyRoots)
+            foreach (var root in GetEmbyRoots())
             {
                 if (!Directory.Exists(root))
                 {

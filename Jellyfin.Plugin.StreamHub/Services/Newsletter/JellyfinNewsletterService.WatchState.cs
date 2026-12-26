@@ -98,6 +98,7 @@ public sealed partial class JellyfinNewsletterService
                     AncestorIds = new[] { seriesId },
                     IncludeItemTypes = new[] { BaseItemKind.Episode },
                     Recursive = true,
+                    OrderBy = [(ItemSortBy.SortName, Jellyfin.Database.Implementations.Enums.SortOrder.Ascending)],
                     StartIndex = offset,
                     Limit = epPageSize,
                     EnableTotalRecordCount = false,

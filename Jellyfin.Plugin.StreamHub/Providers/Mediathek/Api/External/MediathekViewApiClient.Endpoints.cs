@@ -132,7 +132,7 @@ public partial class MediathekViewApiClient
             _logger.LogDebug("Retrieving stream size for URL: {StreamUrl}", streamUrl);
             var url = StreamSizeEndpoint + Uri.EscapeDataString(streamUrl);
 
-            var response = await _resiliencePolicy.ExecuteAsync(
+            using var response = await _resiliencePolicy.ExecuteAsync(
                 async ct => await _httpClient.GetAsync(url, ct).ConfigureAwait(false),
                 cancellationToken).ConfigureAwait(false);
 
@@ -189,7 +189,7 @@ public partial class MediathekViewApiClient
 
             _logger.LogDebug("Retrieving channels from: {Url}", ChannelsEndpoint);
 
-            var response = await _resiliencePolicy.ExecuteAsync(
+            using var response = await _resiliencePolicy.ExecuteAsync(
                 async ct => await _httpClient.GetAsync(ChannelsEndpoint, ct).ConfigureAwait(false),
                 cancellationToken).ConfigureAwait(false);
 
@@ -242,7 +242,7 @@ public partial class MediathekViewApiClient
 
             _logger.LogDebug("Retrieving topics from: {Url}", TopicsEndpoint);
 
-            var response = await _resiliencePolicy.ExecuteAsync(
+            using var response = await _resiliencePolicy.ExecuteAsync(
                 async ct => await _httpClient.GetAsync(TopicsEndpoint, ct).ConfigureAwait(false),
                 cancellationToken).ConfigureAwait(false);
 
@@ -282,7 +282,7 @@ public partial class MediathekViewApiClient
         {
             _logger.LogDebug("Retrieving Zapp channels from: {Url}", ZappChannelsEndpoint);
 
-            var response = await _resiliencePolicy.ExecuteAsync(
+            using var response = await _resiliencePolicy.ExecuteAsync(
                 async ct => await _httpClient.GetAsync(ZappChannelsEndpoint, ct).ConfigureAwait(false),
                 cancellationToken).ConfigureAwait(false);
 
@@ -322,7 +322,7 @@ public partial class MediathekViewApiClient
             var url = ZappShowsEndpoint + channelId;
             _logger.LogDebug("Retrieving current Zapp show for channel {ChannelId} from: {Url}", channelId, url);
 
-            var response = await _resiliencePolicy.ExecuteAsync(
+            using var response = await _resiliencePolicy.ExecuteAsync(
                 async ct => await _httpClient.GetAsync(url, ct).ConfigureAwait(false),
                 cancellationToken).ConfigureAwait(false);
 

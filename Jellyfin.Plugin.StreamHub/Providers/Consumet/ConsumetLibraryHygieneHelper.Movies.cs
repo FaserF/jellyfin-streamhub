@@ -16,7 +16,8 @@ internal static partial class ConsumetLibraryHygieneHelper
                     var files = Directory.GetFiles(movieDir);
                     var mediaStems = new HashSet<string>(
                         files.Where(f => !f.EndsWith("-trailer.strm", StringComparison.OrdinalIgnoreCase) && EpisodeMediaExts.Contains(Path.GetExtension(f)))
-                             .Select(f => Path.GetFileNameWithoutExtension(f)!),
+                             .Select(Path.GetFileNameWithoutExtension)
+                             .OfType<string>(),
                         StringComparer.OrdinalIgnoreCase);
                     foreach (var f in files)
                     {

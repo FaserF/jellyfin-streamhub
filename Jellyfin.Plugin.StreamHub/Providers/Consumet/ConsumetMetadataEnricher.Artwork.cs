@@ -37,15 +37,17 @@ internal static partial class ConsumetMetadataEnricher
     {
         try
         {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(TimeSpan.FromSeconds(15));
             using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.ani.zip/mappings?anilist_id={aniListId}");
             req.Headers.TryAddWithoutValidation("User-Agent", "AnimeKai-Jellyfin/1.0");
-            using var resp = await httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            using var resp = await httpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
                 return (null, null, null, null, null, null);
             }
 
-            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
             var root = doc.RootElement;
 
             string? imdbId = null;
@@ -110,6 +112,10 @@ internal static partial class ConsumetMetadataEnricher
 
             return (imdbId, tmdbId, tvdbId, poster, banner, seasonNumber);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             logger.LogDebug(ex, "ani.zip lookup failed for AniList {Id}", aniListId);
@@ -126,11 +132,17 @@ internal static partial class ConsumetMetadataEnricher
 
         try
         {
-            var bytes = await httpClient.GetByteArrayAsync(url, cancellationToken).ConfigureAwait(false);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(TimeSpan.FromSeconds(20));
+            var bytes = await httpClient.GetByteArrayAsync(url, cts.Token).ConfigureAwait(false);
             if (bytes.Length > 1024)
             {
-                await File.WriteAllBytesAsync(destPath, bytes, cancellationToken).ConfigureAwait(false);
+                await File.WriteAllBytesAsync(destPath, bytes, cts.Token).ConfigureAwait(false);
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -214,22 +226,25 @@ internal static partial class ConsumetMetadataEnricher
         bool expectMovie,
         CancellationToken cancellationToken)
     {
+        using var alCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        alCts.CancelAfter(TimeSpan.FromSeconds(15));
+        using var reqContent = new StringContent(
+            JsonSerializer.Serialize(new { query = AniListQuery, variables = new { search } }),
+            Encoding.UTF8,
+            "application/json");
         using var req = new HttpRequestMessage(HttpMethod.Post, "https://graphql.anilist.co")
         {
-            Content = new StringContent(
-                JsonSerializer.Serialize(new { query = AniListQuery, variables = new { search } }),
-                Encoding.UTF8,
-                "application/json")
+            Content = reqContent
         };
         req.Headers.TryAddWithoutValidation("User-Agent", "AnimeKai-Jellyfin/1.0");
 
-        using var alResp = await httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        using var alResp = await httpClient.SendAsync(req, alCts.Token).ConfigureAwait(false);
         if (!alResp.IsSuccessStatusCode)
         {
             return null;
         }
 
-        using var alDoc = JsonDocument.Parse(await alResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+        using var alDoc = JsonDocument.Parse(await alResp.Content.ReadAsStringAsync(alCts.Token).ConfigureAwait(false));
         if (!alDoc.RootElement.TryGetProperty("data", out var dataEl) ||
             !dataEl.TryGetProperty("Page", out var pageEl) ||
             !pageEl.TryGetProperty("media", out var mediaArray) ||

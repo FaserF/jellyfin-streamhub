@@ -61,109 +61,6 @@ internal static partial class DirectMkvCacheHelper
         return await EnsureCachedMkvCoreAsync(safeKey, buildDiskArgs, logger, cancellationToken).ConfigureAwait(false);
     }
 
-    internal readonly record struct DualAudioSyncDecision(bool UseDubVideo, bool IncludeAltAudio, double? SubDurationSec, double? DubDurationSec);
-
-    private const double MaxDualAudioDurationDeltaSeconds = 0.50;
-
-    internal static async Task<double?> ProbeDurationSecondsAsync(
-        string url,
-        string userAgent,
-        ILogger? logger,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(url)) return null;
-        var ffprobePath = File.Exists("/usr/lib/jellyfin-ffmpeg/ffprobe") ? "/usr/lib/jellyfin-ffmpeg/ffprobe" : "ffprobe";
-        var psi = new ProcessStartInfo
-        {
-            FileName = ffprobePath,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        psi.ArgumentList.Add("-v");
-        psi.ArgumentList.Add("error");
-        psi.ArgumentList.Add("-user_agent");
-        psi.ArgumentList.Add(userAgent ?? string.Empty);
-        psi.ArgumentList.Add("-rw_timeout");
-        psi.ArgumentList.Add("6000000");
-        psi.ArgumentList.Add("-show_entries");
-        psi.ArgumentList.Add("format=duration");
-        psi.ArgumentList.Add("-of");
-        psi.ArgumentList.Add("default=noprint_wrappers=1:nokey=1");
-        psi.ArgumentList.Add(url);
-
-        try
-        {
-            using var proc = Process.Start(psi);
-            if (proc is null)
-            {
-                return null;
-            }
-
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(TimeSpan.FromSeconds(6));
-            var outputTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
-            await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false);
-            var raw = (await outputTask.ConfigureAwait(false)).Trim();
-            if (double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dur) &&
-                dur > 10.0 && double.IsFinite(dur))
-            {
-                return dur;
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            logger?.LogDebug(ex, "ffprobe duration check failed for DirectStream URL");
-        }
-
-        return null;
-    }
-
-    internal static DualAudioSyncDecision EvaluateDualAudioSync(double? subDurationSec, double? dubDurationSec, bool preferEng)
-    {
-        if (subDurationSec is > 10 && dubDurationSec is > 10)
-        {
-            var delta = Math.Abs(dubDurationSec.Value - subDurationSec.Value);
-            if (delta <= MaxDualAudioDurationDeltaSeconds)
-            {
-                return new DualAudioSyncDecision(UseDubVideo: false, IncludeAltAudio: true, subDurationSec, dubDurationSec);
-            }
-
-            // Duration mismatch (e.g. Crunchyroll intro bumper in dub only): never cross-mux mismatched video/audio.
-            return new DualAudioSyncDecision(UseDubVideo: preferEng, IncludeAltAudio: false, subDurationSec, dubDurationSec);
-        }
-
-        // Unverified durations: keep native A/V pair for the preferred language to avoid silent desync.
-        return new DualAudioSyncDecision(UseDubVideo: preferEng, IncludeAltAudio: false, subDurationSec, dubDurationSec);
-    }
-
-    internal static async Task<DualAudioSyncDecision> ResolveDualAudioSyncAsync(
-        Playback subTicket,
-        Playback dubTicket,
-        bool preferEng,
-        string label,
-        ILogger? logger,
-        CancellationToken cancellationToken)
-    {
-        var subTask = ProbeDurationSecondsAsync(subTicket.Url, subTicket.Secret, logger, cancellationToken);
-        var dubTask = ProbeDurationSecondsAsync(dubTicket.Url, dubTicket.Secret, logger, cancellationToken);
-        await Task.WhenAll(subTask, dubTask).ConfigureAwait(false);
-        var decision = EvaluateDualAudioSync(subTask.Result, dubTask.Result, preferEng);
-        if (!decision.IncludeAltAudio)
-        {
-            logger?.LogInformation(
-                "DirectStream dual-audio sync guard for {Label}: sub={Sub}s dub={Dub}s preferEng={PreferEng} -> useDubVideo={UseDubVideo} (omitting mismatched alt track)",
-                label,
-                decision.SubDurationSec?.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) ?? "?",
-                decision.DubDurationSec?.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) ?? "?",
-                preferEng,
-                decision.UseDubVideo);
-        }
-
-        return decision;
-    }
-
     internal static List<string> BuildFfmpegArgs(
         Playback ticket,
         ResolvedVideo resolved,
@@ -414,15 +311,28 @@ internal static partial class DirectMkvCacheHelper
                 return null;
             }
 
-            var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
-            await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-            var stderr = (await stderrTask.ConfigureAwait(false)).Trim();
+            string stderr;
+            int exitCode;
+            using var remuxCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            remuxCts.CancelAfter(TimeSpan.FromMinutes(20));
+            try
+            {
+                var stderrTask = proc.StandardError.ReadToEndAsync(remuxCts.Token);
+                await proc.WaitForExitAsync(remuxCts.Token).ConfigureAwait(false);
+                stderr = (await stderrTask.ConfigureAwait(false)).Trim();
+                exitCode = proc.ExitCode;
+            }
+            catch
+            {
+                KillProcess(proc);
+                throw;
+            }
 
-            var validMkv = proc.ExitCode == 0 &&
+            var validMkv = exitCode == 0 &&
                 File.Exists(partPath) &&
                 await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(partPath, null, logger, cancellationToken).ConfigureAwait(false);
 
-            if (!validMkv && MkvRemuxHelper.ShouldRetryWithoutSubtitles(proc.ExitCode, stderr, hasSubtitles: args.Any(a => a.Contains(".vtt", StringComparison.OrdinalIgnoreCase))))
+            if (!validMkv && MkvRemuxHelper.ShouldRetryWithoutSubtitles(exitCode, stderr, hasSubtitles: args.Any(a => a.Contains(".vtt", StringComparison.OrdinalIgnoreCase))))
             {
                 logger.LogWarning("DirectStream MKV cache remux retrying without external subtitles for {Key} after subtitle error", safeKey);
                 if (File.Exists(partPath))
@@ -454,9 +364,20 @@ internal static partial class DirectMkvCacheHelper
                 using var retryProc = StartFfmpeg(ffmpegPath, stripped);
                 if (retryProc is not null)
                 {
-                    var retryErrTask = retryProc.StandardError.ReadToEndAsync(cancellationToken);
-                    await retryProc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-                    stderr = (await retryErrTask.ConfigureAwait(false)).Trim();
+                    using var retryCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    retryCts.CancelAfter(TimeSpan.FromMinutes(20));
+                    try
+                    {
+                        var retryErrTask = retryProc.StandardError.ReadToEndAsync(retryCts.Token);
+                        await retryProc.WaitForExitAsync(retryCts.Token).ConfigureAwait(false);
+                        stderr = (await retryErrTask.ConfigureAwait(false)).Trim();
+                    }
+                    catch
+                    {
+                        KillProcess(retryProc);
+                        throw;
+                    }
+
                     validMkv = retryProc.ExitCode == 0 &&
                         File.Exists(partPath) &&
                         await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(partPath, null, logger, cancellationToken).ConfigureAwait(false);
@@ -465,7 +386,7 @@ internal static partial class DirectMkvCacheHelper
 
             if (!validMkv)
             {
-                logger.LogWarning("DirectStream MKV cache remux failed ({Code}) for {Key}: {Err}", proc.ExitCode, safeKey, stderr);
+                logger.LogWarning("DirectStream MKV cache remux failed ({Code}) for {Key}: {Err}", exitCode, safeKey, stderr);
                 if (File.Exists(partPath))
                 {
                     try { File.Delete(partPath); } catch (IOException) { /* busy */ }

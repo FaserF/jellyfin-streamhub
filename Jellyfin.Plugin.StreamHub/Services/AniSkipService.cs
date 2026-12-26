@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -125,6 +126,7 @@ public class AniSkipService
                     {
                         IReadOnlyList<AniSkipSegment> empty = Array.Empty<AniSkipSegment>();
                         Cache[key] = (DateTime.UtcNow.AddHours(6), empty);
+                        TrimCache();
                         return empty;
                     }
 
@@ -152,6 +154,7 @@ public class AniSkipService
                     }
 
                     Cache[key] = (DateTime.UtcNow.AddHours(12), list);
+                    TrimCache();
                     return list;
                 }
             }
@@ -167,6 +170,14 @@ public class AniSkipService
             _logger.LogDebug(ex, "AniSkip lookup failed for MAL {MalId} ep {Episode} (len={Length})", malId, episodeNumber, roundedLength);
             return Array.Empty<AniSkipSegment>();
         }
+    }
+
+    private static void TrimCache()
+    {
+        if (Cache.Count <= 512) return;
+        var now = DateTime.UtcNow;
+        foreach (var kv in Cache) if (kv.Value.ExpiresUtc <= now) Cache.TryRemove(kv.Key, out _);
+        if (Cache.Count > 512) foreach (var kv in Cache.OrderBy(x => x.Value.ExpiresUtc).Take(Cache.Count - 512)) Cache.TryRemove(kv.Key, out _);
     }
 
     private sealed class AniSkipResponse

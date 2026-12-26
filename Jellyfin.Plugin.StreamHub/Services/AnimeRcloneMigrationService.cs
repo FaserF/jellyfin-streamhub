@@ -96,6 +96,14 @@ public partial class AnimeRcloneMigrationService
 
         RecalculateSummary(report);
         _plans[report.PlanId] = report;
+        if (_plans.Count > 32)
+        {
+            foreach (var k in _plans.OrderBy(x => x.Value.CreatedUtc).Take(_plans.Count - 32).Select(x => x.Key).ToList())
+            {
+                _plans.TryRemove(k, out _);
+            }
+        }
+
         _latestPlanId = report.PlanId;
         return report;
     }

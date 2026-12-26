@@ -230,7 +230,7 @@ public class VpnRoutingService
             await tcp.ConnectAsync(uri.Host, uri.Port, cts.Token).ConfigureAwait(false);
             return tcp.Connected;
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is SocketException or OperationCanceledException or IOException)
         {
             return false;
         }

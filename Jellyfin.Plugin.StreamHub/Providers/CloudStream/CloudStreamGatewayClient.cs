@@ -47,11 +47,17 @@ public class CloudStreamGatewayClient
         var url = $"/cs/feeds?type={Uri.EscapeDataString(type)}&category={Uri.EscapeDataString(category)}&page={page}&providers={providers}";
         try
         {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(15));
             using var req = CreateRequest(url);
-            using var resp = await _httpClient.SendAsync(req, ct).ConfigureAwait(false);
+            using var resp = await _httpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode) return new List<CloudStreamMediaItem>();
-            var payload = await resp.Content.ReadFromJsonAsync<CloudStreamFeedResponse>(cancellationToken: ct).ConfigureAwait(false);
+            var payload = await resp.Content.ReadFromJsonAsync<CloudStreamFeedResponse>(cancellationToken: cts.Token).ConfigureAwait(false);
             return payload?.Results ?? new List<CloudStreamMediaItem>();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
         {
@@ -68,11 +74,17 @@ public class CloudStreamGatewayClient
         var url = $"/cs/search?q={Uri.EscapeDataString(query)}&type={Uri.EscapeDataString(type)}&providers={providers}";
         try
         {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(15));
             using var req = CreateRequest(url);
-            using var resp = await _httpClient.SendAsync(req, ct).ConfigureAwait(false);
+            using var resp = await _httpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode) return new List<CloudStreamMediaItem>();
-            var payload = await resp.Content.ReadFromJsonAsync<CloudStreamFeedResponse>(cancellationToken: ct).ConfigureAwait(false);
+            var payload = await resp.Content.ReadFromJsonAsync<CloudStreamFeedResponse>(cancellationToken: cts.Token).ConfigureAwait(false);
             return payload?.Results ?? new List<CloudStreamMediaItem>();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
         {
@@ -86,10 +98,16 @@ public class CloudStreamGatewayClient
         var url = $"/cs/info?provider={Uri.EscapeDataString(provider)}&id={Uri.EscapeDataString(id)}";
         try
         {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(15));
             using var req = CreateRequest(url);
-            using var resp = await _httpClient.SendAsync(req, ct).ConfigureAwait(false);
+            using var resp = await _httpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode) return null;
-            return await resp.Content.ReadFromJsonAsync<CloudStreamMediaInfo>(cancellationToken: ct).ConfigureAwait(false);
+            return await resp.Content.ReadFromJsonAsync<CloudStreamMediaInfo>(cancellationToken: cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
         {
@@ -107,10 +125,16 @@ public class CloudStreamGatewayClient
         var url = $"/cs/watch?provider={Uri.EscapeDataString(provider)}&episodeId={Uri.EscapeDataString(episodeId)}{mediaParam}&fallback={(fallback ? "true" : "false")}&extractors={extractors}";
         try
         {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(20));
             using var req = CreateRequest(url);
-            using var resp = await _httpClient.SendAsync(req, ct).ConfigureAwait(false);
+            using var resp = await _httpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode) return null;
-            return await resp.Content.ReadFromJsonAsync<CloudStreamWatchResponse>(cancellationToken: ct).ConfigureAwait(false);
+            return await resp.Content.ReadFromJsonAsync<CloudStreamWatchResponse>(cancellationToken: cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
         {

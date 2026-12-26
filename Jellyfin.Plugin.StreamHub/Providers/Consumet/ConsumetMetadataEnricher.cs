@@ -50,130 +50,7 @@ internal static partial class ConsumetMetadataEnricher
         }
         """;
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime FetchedUtc, ConsumetWatchResponse Watch)> WatchCache = new();
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> WatchNegativeCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime FetchedUtc, EnrichedSeriesMeta Meta)> SeriesCache = new(StringComparer.OrdinalIgnoreCase);
-
-    internal static async Task<ConsumetWatchResponse?> FetchWatchMetadataAsync(
-        HttpClient httpClient,
-        string strmUrl,
-        string? consumetApiUrl,
-        ILogger logger,
-        CancellationToken cancellationToken,
-        double timeoutSeconds = 12,
-        string? preferredAudio = null)
-    {
-        string baseWatchUrl;
-        var m3u8Match = System.Text.RegularExpressions.Regex.Match(
-            strmUrl,
-            @"^(https?://[^/]+)/anime/([^/]+)/stream/([^/]+)/master\.m3u8",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (m3u8Match.Success)
-        {
-            baseWatchUrl = $"{m3u8Match.Groups[1].Value}/anime/{m3u8Match.Groups[2].Value}/watch/{Uri.EscapeDataString(m3u8Match.Groups[3].Value)}";
-        }
-        else
-        {
-            var mkvMatch = System.Text.RegularExpressions.Regex.Match(
-                strmUrl,
-                @"/AnimeKai/(?:Stream/consumet|ConsumetHls)/([^/]+)/([^/?]+)(?:\.mkv|/master\.m3u8)",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            if (!mkvMatch.Success)
-            {
-                return null;
-            }
-
-            var baseUrl = string.IsNullOrWhiteSpace(consumetApiUrl) ? "http://consumet-proxy:3000/" : (consumetApiUrl.EndsWith('/') ? consumetApiUrl : consumetApiUrl + "/");
-            baseWatchUrl = $"{baseUrl}anime/{mkvMatch.Groups[1].Value}/watch/{Uri.EscapeDataString(mkvMatch.Groups[2].Value)}";
-        }
-
-        var primaryCat = string.Equals(preferredAudio?.Trim(), "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
-        var alternateCat = primaryCat == "dub" ? "sub" : "dub";
-
-        var primary = await FetchSingleWatchCategoryAsync(httpClient, baseWatchUrl, primaryCat, logger, cancellationToken, timeoutSeconds).ConfigureAwait(false);
-        var needsFallback = primary == null ||
-                            primary.Intro == null ||
-                            primary.Outro == null ||
-                            primary.DurationSeconds is null or <= 0;
-        if (!needsFallback)
-        {
-            return primary;
-        }
-
-        var alternate = await FetchSingleWatchCategoryAsync(httpClient, baseWatchUrl, alternateCat, logger, cancellationToken, timeoutSeconds).ConfigureAwait(false);
-        if (primary == null)
-        {
-            return alternate;
-        }
-
-        if (alternate == null)
-        {
-            return primary;
-        }
-
-        return new ConsumetWatchResponse
-        {
-            Sources = primary.Sources is { Count: > 0 } ? primary.Sources : (alternate.Sources ?? new()),
-            Subtitles = primary.Subtitles is { Count: > 0 } ? primary.Subtitles : (alternate.Subtitles ?? new()),
-            DurationSeconds = primary.DurationSeconds is > 0 ? primary.DurationSeconds : alternate.DurationSeconds,
-            Intro = primary.Intro ?? alternate.Intro,
-            Outro = primary.Outro ?? alternate.Outro
-        };
-    }
-
-    private static async Task<ConsumetWatchResponse?> FetchSingleWatchCategoryAsync(
-        HttpClient httpClient,
-        string baseWatchUrl,
-        string category,
-        ILogger logger,
-        CancellationToken cancellationToken,
-        double timeoutSeconds)
-    {
-        var sep = baseWatchUrl.Contains('?', StringComparison.Ordinal) ? '&' : '?';
-        var watchUrl = $"{baseWatchUrl}{sep}category={Uri.EscapeDataString(category)}";
-
-        if (WatchCache.TryGetValue(watchUrl, out var cached) && (DateTime.UtcNow - cached.FetchedUtc).TotalMinutes < 30)
-        {
-            return cached.Watch;
-        }
-
-        if (WatchNegativeCache.TryGetValue(watchUrl, out var retryAfter) && DateTime.UtcNow < retryAfter)
-        {
-            return null;
-        }
-
-        try
-        {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 30)));
-            var res = await httpClient.GetAsync(watchUrl, cts.Token).ConfigureAwait(false);
-            if (!res.IsSuccessStatusCode)
-            {
-                WatchNegativeCache[watchUrl] = DateTime.UtcNow.AddSeconds(60);
-                return null;
-            }
-
-            var json = await res.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
-            var watch = JsonSerializer.Deserialize<ConsumetWatchResponse>(json);
-            if (watch != null)
-            {
-                WatchCache[watchUrl] = (DateTime.UtcNow, watch);
-                WatchNegativeCache.TryRemove(watchUrl, out _);
-            }
-
-            return watch;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            WatchNegativeCache[watchUrl] = DateTime.UtcNow.AddSeconds(60);
-            logger.LogDebug(ex, "Could not fetch Consumet watch metadata from {Url}", watchUrl);
-            return null;
-        }
-    }
 
     internal static Task<EnrichedSeriesMeta?> FetchAsync(
         HttpClient httpClient,
@@ -295,7 +172,7 @@ internal static partial class ConsumetMetadataEnricher
                     var jikanMovie = await TryFetchJikanMovieMetaAsync(httpClient, cleanTitle, logger, cancellationToken).ConfigureAwait(false);
                     if (jikanMovie != null)
                     {
-                        SeriesCache[cacheKey] = (DateTime.UtcNow, jikanMovie);
+                        SetSeriesCache(cacheKey, jikanMovie);
                         return jikanMovie;
                     }
                 }
@@ -321,7 +198,7 @@ internal static partial class ConsumetMetadataEnricher
                             nfoHints?.TvdbId,
                             fallbackEps,
                             false);
-                        SeriesCache[cacheKey] = (DateTime.UtcNow, fbResult);
+                        SetSeriesCache(cacheKey, fbResult);
                         return fbResult;
                     }
                 }
@@ -498,7 +375,7 @@ internal static partial class ConsumetMetadataEnricher
                 malId,
                 releaseYear,
                 runtimeMinutes);
-            SeriesCache[cacheKey] = (DateTime.UtcNow, result);
+            SetSeriesCache(cacheKey, result);
             return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

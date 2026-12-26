@@ -32,7 +32,28 @@ namespace Jellyfin.Plugin.StreamHub.Providers;
 /// </summary>
 public class AnimeMediaSegmentProvider : IMediaSegmentProvider
 {
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid SeriesId, int Season), int> MalIdCache = new();
+    private const int MaxMalIdCacheEntries = 512;
+    private static readonly TimeSpan MalIdCacheTtl = TimeSpan.FromHours(6);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid SeriesId, int Season), (DateTime ExpiresUtc, int MalId)> MalIdCache = new();
+
+    private static void SetMalIdCache((Guid SeriesId, int Season) key, int malId)
+    {
+        var now = DateTime.UtcNow;
+        MalIdCache[key] = (now.Add(MalIdCacheTtl), malId);
+        if (MalIdCache.Count <= MaxMalIdCacheEntries) return;
+        foreach (var kv in MalIdCache)
+        {
+            if (kv.Value.ExpiresUtc <= now) MalIdCache.TryRemove(kv.Key, out _);
+        }
+
+        if (MalIdCache.Count > MaxMalIdCacheEntries)
+        {
+            foreach (var kv in MalIdCache.OrderBy(x => x.Value.ExpiresUtc).Take(MalIdCache.Count - MaxMalIdCacheEntries))
+            {
+                MalIdCache.TryRemove(kv.Key, out _);
+            }
+        }
+    }
     private static readonly Regex DirectAniListRx = new(@"aniListId=(\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex CleanTitleNoiseRx = new(@"\s*(?:\(\d{4}\)|\[tvdb(?:id)?-\d+\]|\[tmdb(?:id)?-\d+\]|\[EmbySeries-[^\]]+\])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
@@ -275,9 +296,9 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
     {
         var seasonNum = episode.ParentIndexNumber ?? 1;
         var cacheKey = (episode.SeriesId, seasonNum);
-        if (MalIdCache.TryGetValue(cacheKey, out var cachedMal) && cachedMal > 0)
+        if (MalIdCache.TryGetValue(cacheKey, out var cachedMal) && cachedMal.ExpiresUtc > DateTime.UtcNow && cachedMal.MalId > 0)
         {
-            return cachedMal;
+            return cachedMal.MalId;
         }
 
         // Direct Series ProviderIds (Season 1 MAL ID or AniList ID for any season)
@@ -286,7 +307,7 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
             (seriesIds.TryGetValue("Mal", out var malStr) || seriesIds.TryGetValue("MyAnimeList", out malStr)) &&
             int.TryParse(malStr, out var parsedMal) && parsedMal > 0)
         {
-            MalIdCache[cacheKey] = parsedMal;
+            SetMalIdCache(cacheKey, parsedMal);
             return parsedMal;
         }
 
@@ -315,7 +336,7 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
                     var anime = await _aniListCatalog.GetAsync(aniListId.Value, cancellationToken).ConfigureAwait(false);
                     if (anime.MalId is > 0)
                     {
-                        MalIdCache[cacheKey] = anime.MalId.Value;
+                        SetMalIdCache(cacheKey, anime.MalId.Value);
                         return anime.MalId.Value;
                     }
                 }
@@ -346,9 +367,9 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
         }
 
         int? season1MalId = null;
-        if (seasonNum > 1 && MalIdCache.TryGetValue((episode.SeriesId, 1), out var s1))
+        if (seasonNum > 1 && MalIdCache.TryGetValue((episode.SeriesId, 1), out var s1) && s1.ExpiresUtc > DateTime.UtcNow)
         {
-            season1MalId = s1;
+            season1MalId = s1.MalId;
         }
 
         var allowBaseFallback = seasonNum <= 1 || (episode.IndexNumber is > 24);
@@ -358,7 +379,7 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
             var meta = await ConsumetMetadataEnricher.FetchAsync(_httpClient, queryTitle, _logger, cancellationToken).ConfigureAwait(false);
             if (meta?.MalId is > 0 && (seasonNum <= 1 || meta.MalId != season1MalId))
             {
-                MalIdCache[cacheKey] = meta.MalId.Value;
+                SetMalIdCache(cacheKey, meta.MalId.Value);
                 return meta.MalId.Value;
             }
 
@@ -367,7 +388,7 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
                 meta = await ConsumetMetadataEnricher.FetchAsync(_httpClient, cand, _logger, cancellationToken).ConfigureAwait(false);
                 if (meta?.MalId is > 0)
                 {
-                    MalIdCache[cacheKey] = meta.MalId.Value;
+                    SetMalIdCache(cacheKey, meta.MalId.Value);
                     return meta.MalId.Value;
                 }
             }

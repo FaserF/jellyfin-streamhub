@@ -237,7 +237,7 @@ internal static partial class MkvDualAudioHelper
 
             return (bestIdx, audioTracks);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException)
         {
             return (0, audioTracks);
         }

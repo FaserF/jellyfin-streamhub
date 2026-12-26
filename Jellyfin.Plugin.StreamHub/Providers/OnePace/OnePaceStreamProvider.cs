@@ -226,17 +226,17 @@ public class OnePaceStreamProvider : IAnimeStreamProvider
     }
 
     /// <inheritdoc />
-    public Task<IEnumerable<MediaSourceInfo>> GetMediaSourcesAsync(BaseItem item, CancellationToken cancellationToken)
+    public async Task<IEnumerable<MediaSourceInfo>> GetMediaSourcesAsync(BaseItem item, CancellationToken cancellationToken)
     {
         if (item is not Episode || string.IsNullOrWhiteSpace(item.Path))
         {
-            return Task.FromResult(Enumerable.Empty<MediaSourceInfo>());
+            return Enumerable.Empty<MediaSourceInfo>();
         }
 
         if (!item.Path.Contains("One Pace", StringComparison.OrdinalIgnoreCase) &&
             !item.Path.Contains("onepace", StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult(Enumerable.Empty<MediaSourceInfo>());
+            return Enumerable.Empty<MediaSourceInfo>();
         }
 
         // Return multi-quality or multi-language versions if available
@@ -246,7 +246,7 @@ public class OnePaceStreamProvider : IAnimeStreamProvider
         {
             try
             {
-                var strmUrl = File.ReadAllText(path).Trim();
+                var strmUrl = (await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)).Trim();
                 var m = PixeldrainRegex.Match(strmUrl);
                 if (m.Success)
                 {
@@ -273,7 +273,7 @@ public class OnePaceStreamProvider : IAnimeStreamProvider
             }
         }
 
-        return Task.FromResult<IEnumerable<MediaSourceInfo>>(sources);
+        return sources;
     }
 
     internal async Task<List<OnePaceArc>> FetchCatalogAsync(string url, CancellationToken cancellationToken)

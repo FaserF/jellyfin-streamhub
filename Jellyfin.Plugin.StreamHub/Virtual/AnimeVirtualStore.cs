@@ -132,6 +132,7 @@ public sealed class AnimeVirtualStore
             null,
             DateTime.UtcNow);
         _entries[id] = entry;
+        EvictIfNeeded();
         return entry;
     }
 
@@ -155,6 +156,7 @@ public sealed class AnimeVirtualStore
             null,
             DateTime.UtcNow);
         _entries[id] = entry;
+        EvictIfNeeded();
         return entry;
     }
 
@@ -302,6 +304,14 @@ public sealed class AnimeVirtualStore
         foreach (var kv in _entries)
         {
             if (kv.Value.CachedAtUtc < cutoff)
+            {
+                _entries.TryRemove(kv.Key, out _);
+            }
+        }
+
+        if (_entries.Count > 2000)
+        {
+            foreach (var kv in _entries.OrderBy(x => x.Value.CachedAtUtc).Take(_entries.Count - 2000))
             {
                 _entries.TryRemove(kv.Key, out _);
             }

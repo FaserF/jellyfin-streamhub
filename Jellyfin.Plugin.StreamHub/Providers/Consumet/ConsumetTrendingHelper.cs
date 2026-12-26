@@ -143,6 +143,22 @@ public static class ConsumetTrendingHelper
 
                 if ((now - marker.LastSeenUtc).TotalDays >= effectiveGrace)
                 {
+                    if (Jellyfin.Plugin.StreamHub.Services.SeerrRequestGuard.IsSubscribedFolder(dir, string.Join(',', subscribedSlugs)))
+                    {
+                        logger.LogInformation("Skipping trending prune for subscribed folder {Dir} (slug {Slug})", dir, marker.Slug);
+                        continue;
+                    }
+
+                    var hasRealVideo = Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+                        .Any(f => f.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) ||
+                                  f.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ||
+                                  f.EndsWith(".avi", StringComparison.OrdinalIgnoreCase));
+                    if (hasRealVideo)
+                    {
+                        logger.LogInformation("Skipping trending prune for folder with real video files {Dir} (slug {Slug})", dir, marker.Slug);
+                        continue;
+                    }
+
                     try
                     {
                         Directory.Delete(dir, recursive: true);

@@ -198,9 +198,9 @@ public partial class MediathekViewApiClient : IMediathekViewApiClient
             var apiQuery = apiQueryDto.ToModel();
             var json = JsonSerializer.Serialize(apiQuery);
             _logger.LogDebug("Performing API search with payload: {Json}", json);
-            var content = new StringContent(json, Encoding.UTF8, "application/json");
+            using var content = new StringContent(json, Encoding.UTF8, "application/json");
 
-            var response = await _resiliencePolicy.ExecuteAsync(
+            using var response = await _resiliencePolicy.ExecuteAsync(
                 async ct => await _httpClient.PostAsync(SearchEndpoint, content, ct).ConfigureAwait(false),
                 cancellationToken).ConfigureAwait(false);
 

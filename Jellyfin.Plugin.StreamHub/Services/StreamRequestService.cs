@@ -117,26 +117,34 @@ public partial class StreamRequestService
         }
     }
 
+    private readonly object _persistLock = new();
+
     private void PersistPendingRequests()
     {
-        try
+        lock (_persistLock)
         {
-            var path = PendingStorePath;
-            if (string.IsNullOrWhiteSpace(path))
+            try
             {
-                return;
-            }
+                var path = PendingStorePath;
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    return;
+                }
 
-            var pending = _requests.Values
-                .Where(r => string.Equals(r.Status, "Pending", StringComparison.OrdinalIgnoreCase)
-                         || string.Equals(r.Status, "PendingRelease", StringComparison.OrdinalIgnoreCase)
-                         || string.Equals(r.Status, "Syncing", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            System.IO.File.WriteAllText(path, JsonSerializer.Serialize(pending));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "Could not persist pending stream requests");
+                var pending = _requests.Values
+                    .Where(r => string.Equals(r.Status, "Pending", StringComparison.OrdinalIgnoreCase)
+                             || string.Equals(r.Status, "PendingRelease", StringComparison.OrdinalIgnoreCase)
+                             || string.Equals(r.Status, "Syncing", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                var json = JsonSerializer.Serialize(pending);
+                var tmpPath = $"{path}.{Environment.ProcessId}.tmp";
+                System.IO.File.WriteAllText(tmpPath, json);
+                System.IO.File.Move(tmpPath, path, overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Could not persist pending stream requests");
+            }
         }
     }
 

@@ -71,7 +71,7 @@ public partial class NewznabIndexerService
             var json = Encoding.UTF8.GetString(Convert.FromBase64String(b64));
             return JsonSerializer.Deserialize<NzbPayloadToken>(json);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is FormatException or JsonException)
         {
             return null;
         }
@@ -234,7 +234,23 @@ public partial class NewznabIndexerService
             }
             if (list.Count > 0)
             {
-                SearchCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), list);
+                var now = DateTime.UtcNow;
+                SearchCache[cacheKey] = (now.AddMinutes(5), list);
+                if (SearchCache.Count > 256)
+                {
+                    foreach (var kv in SearchCache) if (kv.Value.ExpiresUtc <= now) SearchCache.TryRemove(kv.Key, out _);
+                    if (SearchCache.Count > 256) foreach (var kv in SearchCache.OrderBy(x => x.Value.ExpiresUtc).Take(SearchCache.Count - 256)) SearchCache.TryRemove(kv.Key, out _);
+                }
+
+                if (ExternalTitleCache.Count > 512)
+                {
+                    foreach (var k in ExternalTitleCache.Keys.Take(ExternalTitleCache.Count - 256)) ExternalTitleCache.TryRemove(k, out _);
+                }
+
+                if (ExternalYearCache.Count > 512)
+                {
+                    foreach (var k in ExternalYearCache.Keys.Take(ExternalYearCache.Count - 256)) ExternalYearCache.TryRemove(k, out _);
+                }
             }
         }
         catch (Exception ex)
