@@ -169,11 +169,9 @@ public partial class NewznabIndexerService
                 try
                 {
                     var rawResults = await SearchConsumetAsync(resolvedQuery, config, animeCts.Token).ConfigureAwait(false);
-                    var excludedTokens = ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
-                    var filteredRaw = excludedTokens.Length == 0
-                        ? rawResults
-                        : rawResults.Where(r => !ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, r.Title) &&
-                                                !ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, r.Id)).ToList();
+                    var filteredRaw = rawResults
+                        .Where(r => !StreamHubPolicyGate.IsExcluded(config, r.Title, r.Id, resolvedQuery))
+                        .ToList();
                     var results = RankAndFilterConsumetResults(filteredRaw, resolvedQuery, season);
                     var infos = await Task.WhenAll(
                         results.Take(3).Select(async show =>

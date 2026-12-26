@@ -222,7 +222,7 @@ public partial class ConsumetStreamProvider
                         : null;
 
                     // Only apply MinYear filtering to non-subscribed auto-trending discovery.
-                    if (SeerrRequestGuard.ShouldSkipTrendingMinYear(requiresYearCheck, isSubscribed, enriched?.Year, minYear))
+                    if (StreamHubPolicyGate.ShouldBlockYear(config, enriched?.Year, isSubscribed, blockUnknownYear: true))
                     {
                         _logger.LogInformation(
                             "Skipping trending show {Title} ({Slug}) due to MinYear {MinYear} (resolved year: {Year}).",

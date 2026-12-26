@@ -70,4 +70,44 @@ public class AvailabilityController : ControllerBase
             cancellationToken: cancellationToken).ConfigureAwait(false);
         return Ok(report);
     }
+
+    /// <summary>
+    /// Returns only sources offering a strictly better quality or real dub upgrade over the current item.
+    /// </summary>
+    [HttpGet("Upgrades")]
+    [Authorize]
+    public async Task<ActionResult<object>> CheckUpgradesAsync(
+        [FromQuery] string query,
+        [FromQuery] string? currentQuality = null,
+        [FromQuery] bool currentHasDub = false,
+        [FromQuery] string? mediaType = "tv",
+        [FromQuery] string? tmdbId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return BadRequest(new { error = "query is required" });
+        }
+
+        var report = await _availabilityService.CheckAllSourcesAsync(
+            query, mediaType, tmdbId, reportToSeerr: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var upgrades = new List<SourceAvailabilityMatch>();
+        foreach (var src in report.Sources)
+        {
+            if (UnifiedAvailabilityProviders.IsUpgradeOver(src, currentQuality, currentHasDub))
+            {
+                upgrades.Add(src);
+            }
+        }
+
+        return Ok(new
+        {
+            query = report.Query,
+            currentQuality,
+            currentHasDub,
+            upgradeCount = upgrades.Count,
+            upgrades,
+            checkedAtUtc = report.CheckedAtUtc,
+        });
+    }
 }

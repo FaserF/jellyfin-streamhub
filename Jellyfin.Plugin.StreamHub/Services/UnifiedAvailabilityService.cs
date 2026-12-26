@@ -52,7 +52,7 @@ public sealed class UnifiedAvailabilityService
 
     public static IReadOnlyList<string> ListConfiguredSources(PluginConfiguration config)
     {
-        var list = new List<string> { "jellyfin" };
+        var list = new List<string> { "jellyfin", "emby" };
         if (!string.IsNullOrWhiteSpace(config.SeerrUrl) && !string.IsNullOrWhiteSpace(config.SeerrApiKey))
         {
             list.Add("seerr");
@@ -97,6 +97,7 @@ public sealed class UnifiedAvailabilityService
         var tasks = new List<Task>
         {
             CheckJellyfinLibrarySafeAsync(query, normType, tmdbId, tvdbId, imdbId, matches, warnings),
+            Task.Run(() => UnifiedAvailabilityProviders.CheckEmbyProfiles(query, normType, matches, warnings), cancellationToken),
         };
 
         if (sourcesChecked.Contains("seerr", StringComparer.OrdinalIgnoreCase))
@@ -116,7 +117,17 @@ public sealed class UnifiedAvailabilityService
 
         await Task.WhenAll(tasks).ConfigureAwait(false);
 
-        var ordered = matches.OrderByDescending(m => m.Score).ThenByDescending(m => m.Available).ToList();
+        if (StreamHubPolicyGate.IsExcluded(config, query, tmdbId, tvdbId, imdbId))
+        {
+            warnings.Add("blocked: matched ConsumetExcludedShows");
+        }
+
+        var ordered = matches
+            .Where(m => !StreamHubPolicyGate.IsExcluded(config, m.Title, m.MatchedId))
+            .OrderByDescending(m => UnifiedAvailabilityProviders.ComputeUpgradeRank(m.Qualities, m.HasDub, m.HasSub))
+            .ThenByDescending(m => m.Score)
+            .ThenByDescending(m => m.Available)
+            .ToList();
         var allQualities = ordered.SelectMany(m => m.Qualities).Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(RankQuality).ToList();
         var allAudio = ordered.SelectMany(m => m.AudioLanguages).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var hasEnDub = ordered.Any(m => m.HasDub && m.AudioLanguages.Any(l => l.Equals("eng", StringComparison.OrdinalIgnoreCase)));
