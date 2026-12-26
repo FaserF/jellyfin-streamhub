@@ -137,7 +137,7 @@ public partial class StreamRequestService
                              || string.Equals(r.Status, "Syncing", StringComparison.OrdinalIgnoreCase))
                     .ToList();
                 var json = JsonSerializer.Serialize(pending);
-                var tmpPath = $"{path}.{Environment.ProcessId}.tmp";
+                var tmpPath = $"{path}.{Guid.NewGuid():N}.tmp";
                 System.IO.File.WriteAllText(tmpPath, json);
                 System.IO.File.Move(tmpPath, path, overwrite: true);
             }

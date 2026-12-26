@@ -21,25 +21,12 @@ public partial class AnimeController
         return string.IsNullOrEmpty(cleaned) ? "item" : (cleaned.Length > 120 ? cleaned[..120] : cleaned);
     }
 
-    private static void PruneRezeroLocks(string activeKey)
+    private static readonly SemaphoreSlim[] RezeroLockStripes = Enumerable.Range(0, MaxRezeroRemuxLocks).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private static SemaphoreSlim AcquireRezeroLock(string key)
     {
-        if (RezeroRemuxLocks.Count <= MaxRezeroRemuxLocks)
-        {
-            return;
-        }
-
-        foreach (var kvp in RezeroRemuxLocks)
-        {
-            if (RezeroRemuxLocks.Count <= MaxRezeroRemuxLocks / 2)
-            {
-                break;
-            }
-
-            if (!string.Equals(kvp.Key, activeKey, StringComparison.Ordinal) && kvp.Value.CurrentCount == 1)
-            {
-                RezeroRemuxLocks.TryRemove(kvp.Key, out _);
-            }
-        }
+        var hash = StringComparer.Ordinal.GetHashCode(key);
+        return RezeroLockStripes[(hash & int.MaxValue) % RezeroLockStripes.Length];
     }
 
     internal static bool TryNormalizeRelativeAssetPath(string? rawAsset, out string normalized)
@@ -96,7 +83,9 @@ public partial class AnimeController
             decoded = next;
         }
 
-        return !decoded.Any(c => char.IsControl(c) || c is '/' or '\\' or '?' or '#')
+        return string.Equals(decoded, decoded.Trim(), StringComparison.Ordinal)
+            && !string.Equals(decoded, ".", StringComparison.Ordinal)
+            && !decoded.Any(c => char.IsControl(c) || c is '/' or '\\' or '?' or '#')
             && !decoded.Contains("..", StringComparison.Ordinal);
     }
 

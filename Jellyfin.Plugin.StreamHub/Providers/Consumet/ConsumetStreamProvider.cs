@@ -26,23 +26,13 @@ namespace Jellyfin.Plugin.StreamHub.Providers.Consumet;
 public partial class ConsumetStreamProvider : IAnimeStreamProvider
 {
     internal static readonly AsyncLocal<string?> RequestedSlugContext = new();
-    private const int MaxShowDirLocks = 512;
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> ShowDirLocks = new(StringComparer.OrdinalIgnoreCase);
+    private const int ShowDirLockStripes = 64;
+    private static readonly SemaphoreSlim[] ShowDirLocks = Enumerable.Range(0, ShowDirLockStripes).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     private static SemaphoreSlim AcquireShowDirLock(string showDir)
     {
-        if (ShowDirLocks.Count > MaxShowDirLocks)
-        {
-            foreach (var kv in ShowDirLocks)
-            {
-                if (kv.Value.CurrentCount == 1)
-                {
-                    ShowDirLocks.TryRemove(kv.Key, out _);
-                }
-            }
-        }
-
-        return ShowDirLocks.GetOrAdd(showDir, _ => new SemaphoreSlim(1, 1));
+        var hash = StringComparer.OrdinalIgnoreCase.GetHashCode(showDir);
+        return ShowDirLocks[(hash & int.MaxValue) % ShowDirLockStripes];
     }
     private readonly HttpClient _httpClient;
     private readonly ILibraryManager _libraryManager;

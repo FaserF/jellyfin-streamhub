@@ -54,10 +54,10 @@ public class ProgressiveFileStreamerTests
                     await fs.FlushAsync(TestContext.Current.CancellationToken);
                 }
 
-                await Task.Delay(100);
+                await Task.Delay(100, TestContext.Current.CancellationToken);
                 File.Move(partPath, finalPath, overwrite: true);
                 tcs.SetResult(finalPath);
-            });
+            }, TestContext.Current.CancellationToken);
 
             var http = new DefaultHttpContext();
             using var body = new MemoryStream();

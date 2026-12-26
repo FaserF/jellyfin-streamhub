@@ -98,7 +98,10 @@ public class CloudStreamController : ControllerBase
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        psi.ArgumentList.Add("-nostdin");
         psi.ArgumentList.Add("-y");
+        psi.ArgumentList.Add("-protocol_whitelist");
+        psi.ArgumentList.Add("https,tls,tcp,crypto");
         psi.ArgumentList.Add("-i");
         psi.ArgumentList.Add(srcUri.AbsoluteUri);
         psi.ArgumentList.Add("-c");
@@ -109,10 +112,12 @@ public class CloudStreamController : ControllerBase
 
         using var proc = Process.Start(psi);
         if (proc == null) return StatusCode(500, new { error = "Failed to start ffmpeg" });
+        using var dlCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        dlCts.CancelAfter(TimeSpan.FromMinutes(30));
         var stderrTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
         try
         {
-            await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+            await proc.WaitForExitAsync(dlCts.Token).ConfigureAwait(false);
         }
         finally
         {

@@ -117,7 +117,26 @@ public class MovieTvController : ControllerBase
         }
 
         proc.Start();
-        var stderrTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
+        var stderrTail = new System.Text.StringBuilder();
+        var stderrTask = Task.Run(async () =>
+        {
+            var buf = new char[1024];
+            int n;
+            try
+            {
+                while ((n = await proc.StandardError.ReadAsync(buf.AsMemory(), CancellationToken.None).ConfigureAwait(false)) > 0)
+                {
+                    if (stderrTail.Length < 4096)
+                    {
+                        stderrTail.Append(buf, 0, Math.Min(n, 4096 - stderrTail.Length));
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+            {
+                // Process torn down during disconnect
+            }
+        }, CancellationToken.None);
         try
         {
             await proc.StandardOutput.BaseStream.CopyToAsync(Response.Body, cancellationToken).ConfigureAwait(false);
@@ -141,17 +160,10 @@ public class MovieTvController : ControllerBase
                 }
             }
 
-            try
+            await Task.WhenAny(stderrTask, Task.Delay(TimeSpan.FromSeconds(2), CancellationToken.None)).ConfigureAwait(false);
+            if (stderrTask.IsCompletedSuccessfully && stderrTail.Length > 0 && !cancellationToken.IsCancellationRequested)
             {
-                var stderr = await stderrTask.ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(stderr) && !cancellationToken.IsCancellationRequested)
-                {
-                    _logger.LogDebug("MovieTv ffmpeg stderr: {Stderr}", stderr.Length > 1000 ? stderr[..1000] : stderr);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
-            {
-                // Process torn down during disconnect
+                _logger.LogDebug("MovieTv ffmpeg stderr: {Stderr}", stderrTail.ToString());
             }
         }
     }

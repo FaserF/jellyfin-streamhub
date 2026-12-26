@@ -64,17 +64,11 @@ class HttpProxyHttpsAgent extends https.Agent {
             let buffer = Buffer.alloc(0);
             const onData = (chunk) => {
                 if (buffer.length + chunk.length > MAX_CONNECT_HEADER_BYTES) {
-                    const candidate = Buffer.concat([buffer, chunk]);
-                    const end = candidate.indexOf('\r\n\r\n');
-                    if (end === -1 || end > MAX_CONNECT_HEADER_BYTES) {
-                        socket.removeListener('data', onData);
-                        socket.destroy();
-                        return done(new Error('VPN proxy CONNECT response headers exceeded 64KB limit'));
-                    }
-                    buffer = candidate;
-                } else {
-                    buffer = Buffer.concat([buffer, chunk]);
+                    socket.removeListener('data', onData);
+                    socket.destroy();
+                    return done(new Error('VPN proxy CONNECT response headers exceeded 64KB limit'));
                 }
+                buffer = Buffer.concat([buffer, chunk]);
                 const headerEnd = buffer.indexOf('\r\n\r\n');
                 if (headerEnd === -1) return;
 

@@ -394,26 +394,28 @@ function timingSafeEquals(a, b) {
     return crypto.timingSafeEqual(bufA, bufB);
 }
 
-const SIGNED_QUERY_KEYS = ['mediaId', 'u'];
+const SIGNED_QUERY_KEYS = ['category', 'mediaId', 'u'];
 function canonicalizeStreamQuery(query) {
     if (!query || typeof query !== 'object') return '';
     const params = [];
     for (const key of SIGNED_QUERY_KEYS) {
         const raw = query[key];
         if (raw === undefined || raw === null) continue;
-        const val = String(Array.isArray(raw) ? raw[0] : raw);
+        if (Array.isArray(raw)) return null;
+        const val = String(raw);
         if (val !== '') params.push(`${key}=${encodeURIComponent(val)}`);
     }
     return params.join('&');
 }
 
 /**
- * Signs a stream path (and canonicalized u/mediaId query params) with HMAC-SHA256.
+ * Signs a stream path (and canonicalized category/u/mediaId query params) with HMAC-SHA256.
  */
 function signStreamPath(pathOnly, expiresUnix, query = null) {
     const secret = process.env.CONSUMET_STREAM_SECRET || process.env.CONSUMET_PROXY_API_KEY || '';
     if (!secret) return '';
     const canon = canonicalizeStreamQuery(query);
+    if (canon === null) return '';
     const payload = canon ? `${pathOnly}?${canon}:${expiresUnix}` : `${pathOnly}:${expiresUnix}`;
     return crypto.createHmac('sha256', secret).update(payload).digest('hex');
 }
@@ -422,9 +424,10 @@ function verifyStreamSignature(req) {
     const q = (req && req.query) || {};
     const sig = q.sig;
     const exp = parseInt(q.exp, 10);
-    if (!sig || !exp || Number.isNaN(exp)) return false;
+    if (!sig || !exp || Number.isNaN(exp) || Array.isArray(sig)) return false;
     if (Math.floor(Date.now() / 1000) > exp) return false;
     const expected = signStreamPath(req.path, exp, q);
+    if (!expected) return false;
     return timingSafeEquals(sig, expected);
 }
 

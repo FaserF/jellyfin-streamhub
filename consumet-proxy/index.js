@@ -68,6 +68,7 @@ app.post('/vpn/start', vpnStartLimiter, async (req, res) => {
 
 // Ensure VPN is started on-demand for all uncertain anime scraping/streaming routes
 app.use('/anime/:provider', async (req, res, next) => {
+    if (req.method === 'OPTIONS') return next();
     try {
         await vpnClient.ensureVpnStarted(req.params.provider);
         next();
@@ -297,6 +298,7 @@ app.get('/anime/:provider/stream/:episodeId/seg_:id.ts', async (req, res) => {
         if (!segUrl) return res.status(404).send('Segment not found');
         const { status, body } = await fetchSegmentBuffer(segUrl, entry.referer, 3, provider);
         if (clientClosed || res.writableEnded || res.destroyed) return;
+        if (status >= 400) return res.status(status).send(`Upstream HTTP ${status}`);
         res.writeHead(status, {
             'Content-Type': 'video/mp2t',
             'Content-Length': body.length,

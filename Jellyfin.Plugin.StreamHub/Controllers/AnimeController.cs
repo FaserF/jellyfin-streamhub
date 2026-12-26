@@ -258,8 +258,7 @@ public partial class AnimeController : ControllerBase
 
         if (!System.IO.File.Exists(cachePath))
         {
-            PruneRezeroLocks(safeKey);
-            var gate = RezeroRemuxLocks.GetOrAdd(safeKey, _ => new SemaphoreSlim(1, 1));
+            var gate = AcquireRezeroLock(safeKey);
             await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {

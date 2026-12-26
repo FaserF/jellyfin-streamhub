@@ -322,9 +322,10 @@
                     var meta = mediaType + (eps ? " \u2022 " + eps + " eps" : "") + (rating ? " \u2022 \u2605 " + Number(rating).toFixed(1) : "");
                     var reqBtn = h("button", { type: "button", className: "raised button-submit btnRecRequest sh-rec-btn", "data-title": title, "data-slug": slug, "data-tmdb": tmdbId, "data-type": mediaType, text: "Request" });
                     var disBtn = h("button", { type: "button", className: "raised btnRecDismiss sh-rec-btn", "data-title": title, text: "Already Seen / Dismiss" });
+                    var safePoster = safeHttpsUrl(poster);
                     var card = h("div", { className: "recCard sh-rec-card", "data-idx": idx }, [
                         h("div", { className: "sh-rec-card-head" }, [
-                            poster ? h("img", { src: poster, alt: title, className: "sh-rec-poster" }) : null,
+                            safePoster ? h("img", { src: safePoster, alt: title, className: "sh-rec-poster" }) : null,
                             h("div", { className: "sh-rec-body" }, [
                                 h("div", { className: "sh-rec-title", text: title + (year ? " (" + year + ")" : "") }),
                                 h("div", { className: "sh-rec-meta", text: meta }),

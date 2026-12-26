@@ -121,7 +121,8 @@ public partial class AnimeController
                 if ((int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location is { } location)
                 {
                     if (hop == MaxSubtitleRedirects || !Uri.TryCreate(currentUri, location, out var nextUri)
-                        || nextUri.Scheme != Uri.UriSchemeHttps || !MkvRemuxHelper.IsAllowedDirectProxyHost(nextUri.Host))
+                        || nextUri.Scheme != Uri.UriSchemeHttps || !nextUri.IsDefaultPort
+                        || !string.IsNullOrEmpty(nextUri.UserInfo) || !MkvRemuxHelper.IsAllowedDirectProxyHost(nextUri.Host))
                     {
                         resp.Dispose();
                         return BadRequest();

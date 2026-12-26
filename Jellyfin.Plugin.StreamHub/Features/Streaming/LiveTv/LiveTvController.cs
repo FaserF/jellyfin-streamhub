@@ -27,8 +27,9 @@ public sealed class LiveTvController(LiveTvPlaylistService playlistService) : Co
         CancellationToken ct = default)
     {
         var remoteIp = HttpContext.Connection.RemoteIpAddress;
-        var isLoopback = remoteIp is not null && IPAddress.IsLoopback(remoteIp);
-        if (User?.Identity?.IsAuthenticated != true && !isLoopback)
+        var hasForwarded = Request.Headers.ContainsKey("X-Forwarded-For") || Request.Headers.ContainsKey("X-Real-IP");
+        var isDirectLoopback = remoteIp is not null && IPAddress.IsLoopback(remoteIp) && !hasForwarded;
+        if (User?.Identity?.IsAuthenticated != true && !isDirectLoopback)
         {
             return Unauthorized();
         }

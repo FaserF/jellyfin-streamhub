@@ -50,8 +50,10 @@ internal static partial class DirectMkvCacheHelper
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             cts.CancelAfter(TimeSpan.FromSeconds(6));
             var outputTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
+            var stderrTask = proc.StandardError.ReadToEndAsync(cts.Token);
             await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false);
             var raw = (await outputTask.ConfigureAwait(false)).Trim();
+            _ = await stderrTask.ConfigureAwait(false);
             if (double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dur) &&
                 dur > 10.0 && double.IsFinite(dur))
             {

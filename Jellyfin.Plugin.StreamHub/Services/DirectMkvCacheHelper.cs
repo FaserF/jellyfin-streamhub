@@ -378,6 +378,7 @@ internal static partial class DirectMkvCacheHelper
                         throw;
                     }
 
+                    exitCode = retryProc.ExitCode;
                     validMkv = retryProc.ExitCode == 0 &&
                         File.Exists(partPath) &&
                         await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(partPath, null, logger, cancellationToken).ConfigureAwait(false);
