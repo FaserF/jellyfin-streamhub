@@ -77,7 +77,9 @@ internal static partial class MkvRemuxHelper
         psi.ArgumentList.Add("error");
         psi.ArgumentList.Add("-y");
         psi.ArgumentList.Add("-fflags");
-        psi.ArgumentList.Add("+genpts");
+        psi.ArgumentList.Add("+genpts+discardcorrupt");
+        psi.ArgumentList.Add("-err_detect");
+        psi.ArgumentList.Add("ignore_err");
         psi.ArgumentList.Add("-avoid_negative_ts");
         psi.ArgumentList.Add("make_zero");
         psi.ArgumentList.Add("-start_at_zero");
@@ -88,7 +90,10 @@ internal static partial class MkvRemuxHelper
         psi.ArgumentList.Add("-allowed_extensions");
         psi.ArgumentList.Add("ALL");
         AddHttpHeaders(psi, headers);
-        foreach (var opt in new[] { "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "429,500,502,503,504", "-reconnect_delay_max", "2", "-rw_timeout", "15000000", "-i", streamUrl })
+        var primaryOpts = streamUrl.Contains(".m3u8", StringComparison.OrdinalIgnoreCase)
+            ? new[] { "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "429,500,502,503,504", "-reconnect_delay_max", "5", "-rw_timeout", "20000000", "-m3u8_hold_counters", "5", "-i", streamUrl }
+            : new[] { "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "429,500,502,503,504", "-reconnect_delay_max", "5", "-rw_timeout", "20000000", "-i", streamUrl };
+        foreach (var opt in primaryOpts)
         {
             psi.ArgumentList.Add(opt);
         }

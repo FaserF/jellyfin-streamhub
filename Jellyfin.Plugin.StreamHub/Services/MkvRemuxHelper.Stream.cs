@@ -155,6 +155,56 @@ internal static partial class MkvRemuxHelper
         EnsureConsumetMkvAsync(consumetBaseUrl, provider, episodeId, "sub", logger, cancellationToken);
 
     private static readonly ConcurrentDictionary<string, DateTime> ConsumetNegativeCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, Task<string?>> InProgressConsumetRemuxes = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static Task<string?>? GetInProgressTask(string provider, string episodeId, string category = "sub", string? ytDubId = null)
+    {
+        var key = BuildConsumetCacheKey(provider, episodeId, category, ytDubId);
+        return InProgressConsumetRemuxes.TryGetValue(key, out var task) && !task.IsCompleted ? task : null;
+    }
+
+    internal static string BuildConsumetCacheKey(string provider, string episodeId, string category = "sub", string? ytDubId = null)
+    {
+        var cat = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase) ? "dub" : "sub";
+        var suffix = cat == "dub" ? "_dub" : string.Empty;
+        var ytSuffix = !string.IsNullOrWhiteSpace(ytDubId) ? $"_yt_{ytDubId}" : string.Empty;
+        return $"{provider}_{episodeId}{suffix}{ytSuffix}".Replace('/', '_').Replace('\\', '_').Replace(' ', '_');
+    }
+
+    internal static Task<string?> StartOrJoinBackgroundRemux(
+        string consumetBaseUrl,
+        string provider,
+        string episodeId,
+        string category,
+        ILogger logger,
+        string? ytDubId = null,
+        string? ytDubAudioUrl = null,
+        ConsumetDynamicDirectResolver? dynamicResolver = null,
+        bool isPrefetch = false)
+    {
+        var key = BuildConsumetCacheKey(provider, episodeId, category, ytDubId);
+        return InProgressConsumetRemuxes.GetOrAdd(key, _ => Task.Run(async () =>
+        {
+            try
+            {
+                return await EnsureConsumetMkvAsync(
+                    consumetBaseUrl,
+                    provider,
+                    episodeId,
+                    category,
+                    logger,
+                    CancellationToken.None,
+                    ytDubId,
+                    ytDubAudioUrl,
+                    dynamicResolver,
+                    isPrefetch).ConfigureAwait(false);
+            }
+            finally
+            {
+                InProgressConsumetRemuxes.TryRemove(key, out Task<string?>? _);
+            }
+        }));
+    }
 
     internal static bool IsInConsumetNegativeCache(string provider, string episodeId, string category)
     {
@@ -175,11 +225,16 @@ internal static partial class MkvRemuxHelper
             return false;
         }
 
-        // Only retry when an external subtitle input (in#1+ without altAudio, or in#2+ with altAudio) fails HTTP access.
+        // Retry without external subtitles on any subtitle HTTP, timeout, or format error so MKV caching never stalls.
         return stderr.Contains("403 Forbidden", StringComparison.OrdinalIgnoreCase)
             || stderr.Contains("404 Not Found", StringComparison.OrdinalIgnoreCase)
-            || stderr.Contains("Server returned 403", StringComparison.OrdinalIgnoreCase)
-            || stderr.Contains("Server returned 404", StringComparison.OrdinalIgnoreCase);
+            || stderr.Contains("429 Too Many", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Server returned 4", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Server returned 5", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Connection timed out", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Operation timed out", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains(".vtt", StringComparison.OrdinalIgnoreCase) && stderr.Contains("Invalid data found", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("subtitles", StringComparison.OrdinalIgnoreCase) && stderr.Contains("Invalid data found", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static void ClearConsumetNegativeCache() => ConsumetNegativeCache.Clear();
@@ -242,6 +297,7 @@ internal static partial class MkvRemuxHelper
         var gate = RemuxLocks.GetOrAdd($"c_{safeKey}", _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         var partPath = $"{cachePath}.part";
+        MkvDualAudioHelper.RegisterActivePart(partPath);
         try
         {
             if (File.Exists(cachePath))
@@ -374,6 +430,7 @@ internal static partial class MkvRemuxHelper
         }
         finally
         {
+            MkvDualAudioHelper.UnregisterActivePart(partPath);
             gate.Release();
             globalGate.Release();
         }

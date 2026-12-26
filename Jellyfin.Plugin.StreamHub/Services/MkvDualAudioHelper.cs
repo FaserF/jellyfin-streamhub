@@ -80,10 +80,30 @@ internal static partial class MkvDualAudioHelper
         return ConsumetMetadataEnricher.MapSubtitleLanguage(title);
     }
 
-    internal const int DefaultMaxCacheFiles = 4;
-    internal const long DefaultMaxCacheBytes = 3L * 1024 * 1024 * 1024;
-    internal static readonly SemaphoreSlim GlobalActiveRemuxGate = new(1, 1);
+    internal const int DefaultMaxCacheFiles = 8;
+    internal const long DefaultMaxCacheBytes = 6L * 1024 * 1024 * 1024;
+    internal static readonly SemaphoreSlim GlobalActiveRemuxGate = new(3, 3);
     internal static readonly SemaphoreSlim GlobalPrefetchGate = new(1, 1);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> ActivePartPaths = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static void RegisterActivePart(string partPath)
+    {
+        if (!string.IsNullOrWhiteSpace(partPath))
+        {
+            ActivePartPaths[Path.GetFullPath(partPath)] = 1;
+        }
+    }
+
+    internal static void UnregisterActivePart(string partPath)
+    {
+        if (!string.IsNullOrWhiteSpace(partPath))
+        {
+            ActivePartPaths.TryRemove(Path.GetFullPath(partPath), out _);
+        }
+    }
+
+    internal static bool IsPartActive(string partPath) =>
+        !string.IsNullOrWhiteSpace(partPath) && ActivePartPaths.ContainsKey(Path.GetFullPath(partPath));
 
     internal static void PruneCache(string cacheDir, int maxFiles, long maxBytes = DefaultMaxCacheBytes)
     {
@@ -95,7 +115,12 @@ internal static partial class MkvDualAudioHelper
         var dirInfo = new DirectoryInfo(cacheDir);
         foreach (var stalePart in dirInfo.GetFiles("*.part"))
         {
-            if (stalePart.LastWriteTimeUtc < DateTime.UtcNow.AddMinutes(-2))
+            if (IsPartActive(stalePart.FullName))
+            {
+                continue;
+            }
+
+            if (stalePart.LastWriteTimeUtc < DateTime.UtcNow.AddMinutes(-15))
             {
                 try { stalePart.Delete(); } catch (IOException) { /* busy */ }
             }
@@ -165,15 +190,14 @@ internal static partial class MkvDualAudioHelper
         }
 
         var cacheKey = $"{next.Provider}:{next.EpisodeId}:{category}:{next.YtDubId ?? string.Empty}";
-        var now = DateTime.UtcNow;
-        if (PrefetchCooldowns.TryGetValue(cacheKey, out var until) && now < until)
+        var nextCachePath = MkvRemuxHelper.GetConsumetCachePath(next.Provider, next.EpisodeId, category, next.YtDubId);
+        if (File.Exists(nextCachePath))
         {
             return;
         }
 
-        PrefetchCooldowns[cacheKey] = now.AddMinutes(30);
-        var nextCachePath = MkvRemuxHelper.GetConsumetCachePath(next.Provider, next.EpisodeId, category, next.YtDubId);
-        if (File.Exists(nextCachePath))
+        var now = DateTime.UtcNow;
+        if (PrefetchCooldowns.TryGetValue(cacheKey, out var until) && now < until)
         {
             return;
         }
@@ -190,6 +214,7 @@ internal static partial class MkvDualAudioHelper
                 return;
             }
 
+            PrefetchCooldowns[cacheKey] = DateTime.UtcNow.AddMinutes(15);
             try
             {
                 if (MkvRemuxHelper.IsInConsumetNegativeCache(next.Provider, next.EpisodeId, category))
@@ -203,7 +228,6 @@ internal static partial class MkvDualAudioHelper
                 var cached = await MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, next.Provider, next.EpisodeId, category, logger, CancellationToken.None, next.YtDubId, ytAudioUrl, dynamicResolver, isPrefetch: true).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(cached))
                 {
-                    // Use short retry cooldown on transient failures/lock contention instead of skipping for 30m.
                     PrefetchCooldowns[cacheKey] = DateTime.UtcNow.AddMinutes(2);
                 }
             }

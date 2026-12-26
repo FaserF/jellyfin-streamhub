@@ -115,7 +115,7 @@ public class MkvValidationTests
         {
             var stalePart = Path.Combine(dir, "failed.mkv.part");
             File.WriteAllBytes(stalePart, new byte[16]);
-            File.SetLastWriteTimeUtc(stalePart, DateTime.UtcNow.AddMinutes(-5));
+            File.SetLastWriteTimeUtc(stalePart, DateTime.UtcNow.AddMinutes(-20));
 
             var now = DateTime.UtcNow;
             for (var i = 1; i <= 5; i++)

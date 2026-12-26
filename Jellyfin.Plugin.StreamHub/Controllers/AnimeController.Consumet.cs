@@ -77,88 +77,73 @@ public partial class AnimeController
             return Ok();
         }
 
-        if (System.IO.File.Exists($"{cachePath}.part") &&
-            !(Request.Headers.TryGetValue("Range", out var initRange) &&
-              initRange.ToString().StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) &&
-              !initRange.ToString().StartsWith("bytes=0-", StringComparison.OrdinalIgnoreCase)))
+        var partPath = $"{cachePath}.part";
+        var hasNonZeroRange = Request.Headers.TryGetValue("Range", out var rangeValues)
+            && rangeValues.ToString().StartsWith("bytes=", StringComparison.OrdinalIgnoreCase)
+            && !rangeValues.ToString().StartsWith("bytes=0-", StringComparison.OrdinalIgnoreCase);
+
+        void SchedulePrefetch()
         {
-            var inFlightTask = MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, provider, episodeId, cat, _logger, CancellationToken.None, ytDub, ytDubAudioUrl, _dynamicDirectResolver);
-            try
+            if (Config.EnableNextEpisodePrefetch)
             {
-                var finished = await Task.WhenAny(inFlightTask, Task.Delay(TimeSpan.FromSeconds(8), cancellationToken)).ConfigureAwait(false);
-                if (finished == inFlightTask)
-                {
-                    var readyPath = await inFlightTask.ConfigureAwait(false);
-                    if (!string.IsNullOrWhiteSpace(readyPath) && System.IO.File.Exists(readyPath))
-                    {
-                        return PhysicalFile(readyPath, "video/x-matroska", enableRangeProcessing: true);
-                    }
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return StatusCode(499);
+                MkvDualAudioHelper.ScheduleNextEpisodePrefetch(consumetUrl, provider, episodeId, cat, ytBase, _logger, _dynamicDirectResolver);
             }
         }
 
-        if (Request.Headers.TryGetValue("Range", out var rangeValues))
-        {
-            var rangeStr = rangeValues.ToString();
-            if (rangeStr.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) &&
-                !rangeStr.StartsWith("bytes=0-", StringComparison.OrdinalIgnoreCase))
-            {
-                // Wait briefly for in-flight MKV cache completion instead of redirecting MKV Range requests to an HLS playlist (which resets players to 0:00).
-                var rangeRemuxTask = MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, provider, episodeId, cat, _logger, CancellationToken.None, ytDub, ytDubAudioUrl, _dynamicDirectResolver);
-                try
-                {
-                    var rangeCompleted = await Task.WhenAny(rangeRemuxTask, Task.Delay(TimeSpan.FromSeconds(20), cancellationToken)).ConfigureAwait(false);
-                    if (rangeCompleted == rangeRemuxTask)
-                    {
-                        var readyPath = await rangeRemuxTask.ConfigureAwait(false);
-                        if (!string.IsNullOrWhiteSpace(readyPath) && System.IO.File.Exists(readyPath))
-                        {
-                            return PhysicalFile(readyPath, "video/x-matroska", enableRangeProcessing: true);
-                        }
-                    }
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    return StatusCode(499);
-                }
+        // Start or join ONE background ffmpeg remux writing to .part at full CDN speed (-c:v copy -c:a copy),
+        // then tail the growing file with Range resume support instead of running duplicate/unseekable live pipes.
+        var remuxTask = MkvRemuxHelper.GetInProgressTask(provider, episodeId, cat, ytDub)
+            ?? MkvRemuxHelper.StartOrJoinBackgroundRemux(consumetUrl, provider, episodeId, cat, _logger, ytDub, ytDubAudioUrl, _dynamicDirectResolver);
 
-                Response.Headers["Accept-Ranges"] = "none";
-                Response.Headers["Retry-After"] = "2";
-                return StatusCode(StatusCodes.Status503ServiceUnavailable);
-            }
+        ProgressiveFileStreamer.TryParseRangeStart(Request.Headers.Range.ToString(), out var startOffset, out var endOffset);
+        var streamedFromCache = await ProgressiveFileStreamer.StreamGrowingFileAsync(
+            partPath,
+            cachePath,
+            remuxTask,
+            Response,
+            startOffset,
+            endOffset,
+            $"consumet:{provider}/{episodeId} ({cat})",
+            _logger,
+            cancellationToken,
+            onStreamStarted: SchedulePrefetch).ConfigureAwait(false);
+        if (streamedFromCache)
+        {
+            return new EmptyResult();
         }
 
-        // Stream live immediately with a single ffmpeg process (DirectStream-first via _dynamicDirectResolver),
-        // and queue background caching of the current episode once live playback ends (or next episode if cached).
+        if (System.IO.File.Exists(cachePath))
+        {
+            SchedulePrefetch();
+            return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
+        }
+
+        if (hasNonZeroRange)
+        {
+            Response.Headers["Accept-Ranges"] = "none";
+            Response.Headers["Retry-After"] = "2";
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+
+        // Fallback to live pipe only if the disk remux failed before writing initial headers.
         Response.StatusCode = StatusCodes.Status200OK;
         Response.ContentType = "video/x-matroska";
         Response.Headers["Accept-Ranges"] = "none";
         Response.Headers["X-Accel-Buffering"] = "no";
         Response.Headers["Cache-Control"] = "no-store";
-        var liveSw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-        await MkvRemuxHelper.StreamConsumetLiveMkvAsync(
-            consumetUrl,
-            provider,
-            episodeId,
-            cat,
-            Response.Body,
-            _logger,
-            cancellationToken,
-            ytDubAudioUrl,
-            onLiveStarted: () =>
-            {
-                if (Config.EnableNextEpisodePrefetch)
-                {
-                    MkvDualAudioHelper.ScheduleNextEpisodePrefetch(consumetUrl, provider, episodeId, cat, ytBase, _logger, _dynamicDirectResolver);
-                }
-            },
-            dynamicResolver: _dynamicDirectResolver).ConfigureAwait(false);
+            await MkvRemuxHelper.StreamConsumetLiveMkvAsync(
+                consumetUrl,
+                provider,
+                episodeId,
+                cat,
+                Response.Body,
+                _logger,
+                cancellationToken,
+                ytDubAudioUrl,
+                onLiveStarted: SchedulePrefetch,
+                dynamicResolver: _dynamicDirectResolver).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || Response.HasStarted)
         {
@@ -167,11 +152,6 @@ public partial class AnimeController
         catch (IOException) when (Response.HasStarted)
         {
             _logger.LogDebug("Socket closed during live Consumet stream {Provider}/{EpId}", provider, episodeId);
-        }
-
-        if (liveSw.Elapsed > TimeSpan.FromSeconds(5) && !System.IO.File.Exists(cachePath) && !MkvRemuxHelper.IsInConsumetNegativeCache(provider, episodeId, cat))
-        {
-            _ = Task.Run(() => MkvRemuxHelper.EnsureConsumetMkvAsync(consumetUrl, provider, episodeId, cat, _logger, CancellationToken.None, ytDub, ytDubAudioUrl, _dynamicDirectResolver, isPrefetch: true));
         }
 
         return new EmptyResult();

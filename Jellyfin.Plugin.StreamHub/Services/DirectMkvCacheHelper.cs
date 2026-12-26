@@ -71,11 +71,7 @@ internal static partial class DirectMkvCacheHelper
         ILogger? logger,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(url))
-        {
-            return null;
-        }
-
+        if (string.IsNullOrWhiteSpace(url)) return null;
         var ffprobePath = File.Exists("/usr/lib/jellyfin-ffmpeg/ffprobe") ? "/usr/lib/jellyfin-ffmpeg/ffprobe" : "ffprobe";
         var psi = new ProcessStartInfo
         {
@@ -186,7 +182,8 @@ internal static partial class DirectMkvCacheHelper
         var args = new List<string>
         {
             "-nostdin", "-hide_banner", "-loglevel", "warning",
-            "-fflags", "+genpts",
+            "-fflags", "+genpts+discardcorrupt",
+            "-err_detect", "ignore_err",
             "-avoid_negative_ts", "make_zero",
             "-start_at_zero",
             "-analyzeduration", isPipe ? "1500000" : "5000000",
@@ -194,9 +191,14 @@ internal static partial class DirectMkvCacheHelper
             "-user_agent", primaryTicket.Secret,
             "-reconnect", "1", "-reconnect_streamed", "1",
             "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "429,500,502,503,504",
-            "-reconnect_delay_max", "5", "-rw_timeout", "20000000",
-            "-i", primaryTicket.Url
+            "-reconnect_delay_max", "5", "-rw_timeout", "20000000"
         };
+        if (primaryTicket.Url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase))
+        {
+            args.AddRange(["-m3u8_hold_counters", "5"]);
+        }
+
+        args.AddRange(["-i", primaryTicket.Url]);
 
         var subStartIndex = 1;
         if (secondaryTicket is not null)
@@ -389,6 +391,7 @@ internal static partial class DirectMkvCacheHelper
         var gate = RemuxLocks.GetOrAdd(safeKey, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         var partPath = Path.Combine(CacheDir, $"{safeKey}.mkv.part");
+        MkvDualAudioHelper.RegisterActivePart(partPath);
         try
         {
             if (File.Exists(cachePath))
@@ -488,6 +491,7 @@ internal static partial class DirectMkvCacheHelper
         }
         finally
         {
+            MkvDualAudioHelper.UnregisterActivePart(partPath);
             gate.Release();
             globalGate.Release();
         }

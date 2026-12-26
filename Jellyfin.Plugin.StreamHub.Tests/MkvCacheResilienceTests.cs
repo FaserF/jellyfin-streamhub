@@ -1,0 +1,64 @@
+using System;
+using System.IO;
+using Jellyfin.Plugin.StreamHub.Services;
+using Xunit;
+
+namespace Jellyfin.Plugin.StreamHub.Tests;
+
+public class MkvCacheResilienceTests
+{
+    [Theory]
+    [InlineData(1, "Server returned 403 Forbidden", true, true)]
+    [InlineData(1, "Server returned 404 Not Found", true, true)]
+    [InlineData(1, "Server returned 429 Too Many Requests", true, true)]
+    [InlineData(1, "Server returned 502 Bad Gateway", true, true)]
+    [InlineData(1, "Connection timed out", true, true)]
+    [InlineData(1, "Operation timed out", true, true)]
+    [InlineData(1, "http://example/sub.vtt: Invalid data found when processing input", true, true)]
+    [InlineData(0, "Server returned 403 Forbidden", true, false)]
+    [InlineData(1, "Server returned 403 Forbidden", false, false)]
+    public void ShouldRetryWithoutSubtitles_HandlesHttpTimeoutsAndInvalidData(int exitCode, string stderr, bool hasSubs, bool expected)
+    {
+        Assert.Equal(expected, MkvRemuxHelper.ShouldRetryWithoutSubtitles(exitCode, stderr, hasSubs));
+    }
+
+    [Fact]
+    public void PruneCache_ProtectsActiveAndRecentPartFiles()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "mkv_prune_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var activePart = Path.Combine(dir, "active.mkv.part");
+        var recentPart = Path.Combine(dir, "recent.mkv.part");
+        var stalePart = Path.Combine(dir, "stale.mkv.part");
+        try
+        {
+            File.WriteAllText(activePart, "active");
+            File.WriteAllText(recentPart, "recent");
+            File.WriteAllText(stalePart, "stale");
+
+            File.SetLastWriteTimeUtc(activePart, DateTime.UtcNow.AddMinutes(-30));
+            File.SetLastWriteTimeUtc(recentPart, DateTime.UtcNow.AddMinutes(-5));
+            File.SetLastWriteTimeUtc(stalePart, DateTime.UtcNow.AddMinutes(-30));
+
+            MkvDualAudioHelper.RegisterActivePart(activePart);
+            MkvDualAudioHelper.PruneCache(dir, maxFiles: 8, maxBytes: 6L * 1024 * 1024 * 1024);
+
+            Assert.True(File.Exists(activePart), "Active .part must never be pruned");
+            Assert.True(File.Exists(recentPart), "Recent .part (< 15 min) must be kept");
+            Assert.False(File.Exists(stalePart), "Inactive stale .part (> 15 min) should be pruned");
+        }
+        finally
+        {
+            MkvDualAudioHelper.UnregisterActivePart(activePart);
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ConcurrencyAndCacheDefaults_AllowParallelRemuxAndLargerCache()
+    {
+        Assert.True(MkvDualAudioHelper.DefaultMaxCacheFiles >= 8);
+        Assert.True(MkvDualAudioHelper.DefaultMaxCacheBytes >= 6L * 1024 * 1024 * 1024);
+        Assert.True(MkvDualAudioHelper.GlobalActiveRemuxGate.CurrentCount >= 3);
+    }
+}

@@ -119,35 +119,60 @@ public sealed partial class DirectStreamController
         }
 
         var inProgress = DirectMkvCacheHelper.GetInProgressTask(cacheKey);
-        var isNonZeroRange = IsNonZeroRangeRequest();
         if (inProgress is not null)
         {
-            var waitSeconds = isNonZeroRange ? 45 : 8;
-            try
+            var partPath = $"{cachePath}.part";
+            ProgressiveFileStreamer.TryParseRangeStart(Request.Headers.Range.ToString(), out var startOffset, out var endOffset);
+            var streamed = await ProgressiveFileStreamer.StreamGrowingFileAsync(
+                partPath,
+                cachePath,
+                inProgress,
+                Response,
+                startOffset,
+                endOffset,
+                cacheKey,
+                logger,
+                cancellationToken,
+                onStreamStarted: () => TriggerPostCacheCallback(onAfterCached, cacheKey)).ConfigureAwait(false);
+            if (streamed)
             {
-                var done = await Task.WhenAny(inProgress, Task.Delay(TimeSpan.FromSeconds(waitSeconds), cancellationToken)).ConfigureAwait(false);
-                if (done == inProgress)
-                {
-                    var readyPath = await inProgress.ConfigureAwait(false);
-                    if (!string.IsNullOrWhiteSpace(readyPath) && System.IO.File.Exists(readyPath))
-                    {
-                        return PhysicalFile(readyPath, "video/x-matroska", enableRangeProcessing: true);
-                    }
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return StatusCode(499);
+                return new EmptyResult();
             }
 
-            if (isNonZeroRange)
+            if (System.IO.File.Exists(cachePath))
+            {
+                return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
+            }
+
+            if (IsNonZeroRangeRequest())
             {
                 Response.Headers["Accept-Ranges"] = "none";
-                return StatusCode(StatusCodes.Status416RangeNotSatisfiable);
+                Response.Headers["Retry-After"] = "2";
+                return StatusCode(StatusCodes.Status503ServiceUnavailable);
             }
         }
 
         return null;
+    }
+
+    private void TriggerPostCacheCallback(Func<Task>? onAfterCached, string cacheKey)
+    {
+        if (onAfterCached is null)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await onAfterCached().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Post-cache callback failed for {CacheKey}", cacheKey);
+            }
+        });
     }
 
     private bool IsNonZeroRangeRequest()
@@ -192,57 +217,41 @@ public sealed partial class DirectStreamController
                 useDubVideo: syncDecision.UseDubVideo,
                 includeAltAudio: syncDecision.IncludeAltAudio);
 
+        var remuxTask = DirectMkvCacheHelper.StartOrJoinBackgroundRemux(cacheKey, BuildDiskArgs, logger);
+        ProgressiveFileStreamer.TryParseRangeStart(Request.Headers.Range.ToString(), out var reqStartOffset, out var reqEndOffset);
+        var streamedFromCache = await ProgressiveFileStreamer.StreamGrowingFileAsync(
+            partPath,
+            cachePath,
+            remuxTask,
+            Response,
+            reqStartOffset,
+            reqEndOffset,
+            label,
+            logger,
+            cancellationToken,
+            onStreamStarted: () => TriggerPostCacheCallback(onAfterCached, cacheKey)).ConfigureAwait(false);
+        if (streamedFromCache)
+        {
+            return new EmptyResult();
+        }
+
+        if (System.IO.File.Exists(cachePath))
+        {
+            TriggerPostCacheCallback(onAfterCached, cacheKey);
+            return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
+        }
+
         if (IsNonZeroRangeRequest())
         {
-            var rangeRemuxTask = DirectMkvCacheHelper.StartOrJoinBackgroundRemux(cacheKey, BuildDiskArgs, logger);
-            try
-            {
-                var completed = await Task.WhenAny(rangeRemuxTask, Task.Delay(TimeSpan.FromSeconds(45), cancellationToken)).ConfigureAwait(false);
-                if (completed == rangeRemuxTask)
-                {
-                    var readyPath = await rangeRemuxTask.ConfigureAwait(false);
-                    if (!string.IsNullOrWhiteSpace(readyPath) && System.IO.File.Exists(readyPath))
-                    {
-                        return PhysicalFile(readyPath, "video/x-matroska", enableRangeProcessing: true);
-                    }
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return StatusCode(499);
-            }
-
             Response.Headers["Accept-Ranges"] = "none";
-            return StatusCode(StatusCodes.Status416RangeNotSatisfiable);
+            Response.Headers["Retry-After"] = "2";
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
 
         Response.StatusCode = StatusCodes.Status200OK;
         Response.ContentType = "video/x-matroska";
         Response.Headers["Accept-Ranges"] = "none";
 
-        void QueueCurrentAndNextCache()
-        {
-            var remuxTask = DirectMkvCacheHelper.StartOrJoinBackgroundRemux(cacheKey, BuildDiskArgs, logger);
-            if (onAfterCached is not null)
-            {
-                _ = remuxTask.ContinueWith(async t =>
-                {
-                    if (t.Status == TaskStatus.RanToCompletion && !string.IsNullOrWhiteSpace(t.Result))
-                    {
-                        try
-                        {
-                            await onAfterCached().ConfigureAwait(false);
-                        }
-                        catch (Exception ex)
-                        {
-                            logger.LogWarning(ex, "Post-cache callback failed for {CacheKey}", cacheKey);
-                        }
-                    }
-                }, TaskScheduler.Default).Unwrap();
-            }
-        }
-
-        var liveSw = Stopwatch.StartNew();
         await DirectMkvCacheHelper.StreamLiveAsync(
             includeDub => DirectMkvCacheHelper.BuildFfmpegArgs(
                 ticket,
@@ -259,12 +268,7 @@ public sealed partial class DirectStreamController
             label,
             logger,
             cancellationToken,
-            onLiveStarted: QueueCurrentAndNextCache).ConfigureAwait(false);
-
-        if (liveSw.Elapsed > TimeSpan.FromSeconds(5) && !System.IO.File.Exists(cachePath))
-        {
-            QueueCurrentAndNextCache();
-        }
+            onLiveStarted: () => TriggerPostCacheCallback(onAfterCached, cacheKey)).ConfigureAwait(false);
 
         return new EmptyResult();
     }
