@@ -224,7 +224,6 @@ public partial class AnimeController : ControllerBase
         return Ok(record);
     }
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> RezeroRemuxLocks = new();
     private const string RezeroCacheDir = "/tmp/animekai-rezero-cache";
     private const int MaxCachedRezeroFiles = 2;
 
@@ -362,7 +361,6 @@ public partial class AnimeController : ControllerBase
             finally
             {
                 gate.Release();
-                PruneRezeroLocks(safeKey);
             }
         }
 
