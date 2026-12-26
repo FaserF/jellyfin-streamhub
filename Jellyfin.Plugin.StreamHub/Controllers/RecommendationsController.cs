@@ -142,6 +142,7 @@ public class RecommendationsController : ControllerBase
     /// from persistent cache with 0 live AI tokens when warm.
     /// </summary>
     [HttpGet("EveningFeed")]
+    [HttpGet("Evening")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]

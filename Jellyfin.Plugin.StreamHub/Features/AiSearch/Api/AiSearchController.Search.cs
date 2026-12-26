@@ -32,6 +32,24 @@ namespace Jellyfin.Plugin.StreamHub.Features.AiSearch.Api;
 
 public partial class AiSearchController
 {
+    /// <summary>GET compatibility alias for SmartHome Launcher clients calling /AiSearch/Search.</summary>
+    [HttpGet("Search")]
+    [Authorize(AuthenticationSchemes = "CustomAuthentication")]
+    public Task<ActionResult> SearchGet(
+        [FromQuery] string query = "",
+        [FromQuery] int limit = 24,
+        [FromQuery] string scope = "movies",
+        CancellationToken cancellationToken = default)
+    {
+        return Recommend(new RecommendRequest
+        {
+            Prompt = query,
+            MaxResults = Math.Clamp(limit, 1, 50),
+            Scope = scope,
+            Mode = "normal"
+        }, cancellationToken);
+    }
+
     private async Task<List<BaseItem>?> SemanticCandidatesAsync(
         PluginConfiguration c,
         string prompt,

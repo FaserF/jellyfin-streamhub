@@ -87,6 +87,7 @@ public sealed class NewsletterSelfServiceController : ControllerBase
     /// Returns the structured 3-section personalized weekly digest JSON (reusing cached recommendations with 0 extra AI tokens).
     /// </summary>
     [HttpGet("Digest")]
+    [HttpGet("/StreamHub/Recommendations/Digest")]
     [Authorize]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
