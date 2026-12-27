@@ -428,7 +428,7 @@ internal static partial class MkvRemuxHelper
                             var retryLen = new FileInfo(cachePath).Length;
                             StreamCacheEventHub.NotifyReady(safeKey, provider, episodeId, cachePath, retryLen);
                             var retrySizeMb = retryLen / (1024.0 * 1024.0);
-                            logger.LogInformation("Cached Consumet MKV {Provider}/{Ep} ({Cat}, subs=omitted, prefetch={Prefetch}, size={SizeMb:F1}MB, elapsed={ElapsedMs}ms)", provider, episodeId, cat, isPrefetch, retrySizeMb, sw.ElapsedMilliseconds);
+                            logger.LogInformation("Cached Consumet MKV {Provider}/{Ep} (req={Cat}, eff={EffectiveCat}, subs=omitted, prefetch={Prefetch}, size={SizeMb:F1}MB, elapsed={ElapsedMs}ms)", provider, episodeId, cat, targetAudioPref, isPrefetch, retrySizeMb, sw.ElapsedMilliseconds);
                             return cachePath;
                         }
                     }
@@ -463,7 +463,7 @@ internal static partial class MkvRemuxHelper
                 var finalLen = new FileInfo(cachePath).Length;
                 StreamCacheEventHub.NotifyReady(safeKey, provider, episodeId, cachePath, finalLen);
                 var sizeMb = finalLen / (1024.0 * 1024.0);
-                logger.LogInformation("Cached Consumet MKV {Provider}/{Ep} ({Cat}, prefetch={Prefetch}, size={SizeMb:F1}MB, elapsed={ElapsedMs}ms)", provider, episodeId, cat, isPrefetch, sizeMb, sw.ElapsedMilliseconds);
+                logger.LogInformation("Cached Consumet MKV {Provider}/{Ep} (req={Cat}, eff={EffectiveCat}, prefetch={Prefetch}, size={SizeMb:F1}MB, elapsed={ElapsedMs}ms)", provider, episodeId, cat, targetAudioPref, isPrefetch, sizeMb, sw.ElapsedMilliseconds);
                 return cachePath;
             }
 

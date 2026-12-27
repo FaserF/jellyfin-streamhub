@@ -86,6 +86,8 @@ public class ConsumetPrefetchTests
     [InlineData("/data/emby/Movies/Test.mkv", true)]
     [InlineData("/data/youtube/Channel/Video.mp4", true)]
     [InlineData("/data/mediathek/Show/Ep1.strm", true)]
+    [InlineData("/data/tv/Frieren/Season 02/S02E04 - Other People's Homes [EmbyEpisode-episode-tvdb-424536-2-4].strm", true)]
+    [InlineData("/data/movies/Test/Test [EmbyMovie-movie-tmdb-123].strm", true)]
     [InlineData("/data/tv/Masamune/Season 02/Ep1.strm", false)]
     public void IsExternalPluginLibraryPath_SkipsEmbyYouTubeMediathek(string path, bool expected)
     {

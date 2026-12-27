@@ -136,7 +136,9 @@ public sealed class StreamAutoUpgradeService(
         }
 
         var migrated = 0;
-        if (!config.HygieneDryRun && config.Streaming.EnableStreamingChannels)
+        var canMigrateDirect = config.Streaming.EnableStreamingChannels
+            || (config.EnableConsumet && config.ConsumetDynamicDirectEnabled);
+        if (!config.HygieneDryRun && canMigrateDirect)
         {
             var result = await migrationService.MigrateConsumetToDirectAsync(config, dryRun: false, cancellationToken).ConfigureAwait(false);
             migrated = result.ConvertedFiles;

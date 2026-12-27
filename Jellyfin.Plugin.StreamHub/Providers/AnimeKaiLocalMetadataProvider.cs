@@ -104,6 +104,10 @@ public abstract class AbstractAnimeKaiLocalProvider<TItem> : ILocalMetadataProvi
                 }
             }
         }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            _logger.LogDebug(ex, "AnimeKai LocalNFO: NFO disappeared before read at {Path}", nfoPath);
+        }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "AnimeKai LocalNFO: Failed to parse NFO at {Path}", nfoPath);

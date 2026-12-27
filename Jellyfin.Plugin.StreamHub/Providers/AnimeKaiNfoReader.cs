@@ -32,6 +32,9 @@ internal static class AnimeKaiNfoReader
 
         return path.Contains("/emby", StringComparison.OrdinalIgnoreCase) ||
                path.Contains("\\emby", StringComparison.OrdinalIgnoreCase) ||
+               path.Contains("[EmbyEpisode-", StringComparison.OrdinalIgnoreCase) ||
+               path.Contains("[EmbyMovie-", StringComparison.OrdinalIgnoreCase) ||
+               path.Contains("[EmbySeries-", StringComparison.OrdinalIgnoreCase) ||
                path.Contains("/youtube", StringComparison.OrdinalIgnoreCase) ||
                path.Contains("\\youtube", StringComparison.OrdinalIgnoreCase) ||
                path.Contains("mediathek", StringComparison.OrdinalIgnoreCase);
