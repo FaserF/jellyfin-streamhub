@@ -22,7 +22,7 @@ public sealed class StreamAutoUpgradeTask(StreamAutoUpgradeService upgradeServic
         new TaskTriggerInfo
         {
             Type = TaskTriggerInfoType.DailyTrigger,
-            TimeOfDayTicks = TimeSpan.FromHours(4).Ticks
+            TimeOfDayTicks = TimeSpan.FromHours(4).Add(TimeSpan.FromMinutes(5)).Ticks
         }
     ];
 

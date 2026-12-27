@@ -221,17 +221,32 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
             {
                 var folderName = Path.GetFileName(dir);
                 if (PreservedFanEditFolders.Contains(folderName)) continue;
-                var hasRealVideo = Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories)
-                    .Any(f => videoExts.Contains(Path.GetExtension(f)));
+                var hasRealVideo = false;
+                var strms = new List<string>();
+                foreach (var file in Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories))
+                {
+                    var ext = Path.GetExtension(file);
+                    if (videoExts.Contains(ext))
+                    {
+                        hasRealVideo = true;
+                        break;
+                    }
+
+                    if (ext.Equals(".strm", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(Path.GetFileName(file), "trailer.strm", StringComparison.OrdinalIgnoreCase))
+                    {
+                        strms.Add(file);
+                    }
+                }
+
                 if (hasRealVideo) continue;
 
                 if (JunkRecapFolderRx.IsMatch(folderName))
                 {
                     try
                     {
-                        var strmCount = Directory.EnumerateFiles(dir, "*.strm", SearchOption.AllDirectories).Count();
                         Directory.Delete(dir, recursive: true);
-                        removed += strmCount;
+                        removed += strms.Count;
                         logger.LogInformation("Pruned junk recap/playback STRM folder '{Dir}'.", dir);
                     }
                     catch (IOException ex) { logger.LogDebug(ex, "Could not delete junk recap folder {Dir}", dir); }
@@ -240,8 +255,6 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
 
                 var key = NormalizeTitleKey(folderName);
                 if (!localSeries.TryGetValue(key, out var localInfo)) continue;
-                var strms = Directory.EnumerateFiles(dir, "*.strm", SearchOption.AllDirectories)
-                    .Where(f => !string.Equals(Path.GetFileName(f), "trailer.strm", StringComparison.OrdinalIgnoreCase)).ToList();
 
                 if (localInfo.RealEps.Count == 0)
                 {
