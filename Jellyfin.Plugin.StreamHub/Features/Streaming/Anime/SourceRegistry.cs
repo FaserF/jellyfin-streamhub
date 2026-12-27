@@ -22,6 +22,11 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
     public static bool IsEnabled(string id) => IsEnabled(id, StreamingRuntime.Config);
     public static bool IsEnabled(string id, StreamingConfiguration? config) =>
         config is { EnableStreamingChannels: true } && config.IsProviderEnabled(id);
+    public static bool IsEnabledForSeerr(string id, StreamingConfiguration? config = null)
+    {
+        var cfg = config ?? StreamingRuntime.Config;
+        return cfg is not null && (cfg.IsProviderEnabled(id) || cfg.IsSeerrProviderEnabled(id));
+    }
     public static bool AnyEnabled => Order.Any(IsEnabled);
     public static string CacheKey => string.Join('-', Order.Select(id => IsEnabled(id)));
 
@@ -32,16 +37,17 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
         var separator = key.IndexOf(':');
         return separator < 0 ? ("animegg", key) : (key[..separator], key[(separator + 1)..]);
     }
-    public IAnimeSource Get(string key, out string id)
+    public IAnimeSource Get(string key, out string id, bool allowSeerrScan = false)
     {
         var parsed = Split(key);
         id = parsed.Id;
-        if (!IsEnabled(parsed.Provider) || !sources.TryGetValue(parsed.Provider, out var source))
+        var enabled = allowSeerrScan ? IsEnabledForSeerr(parsed.Provider) : IsEnabled(parsed.Provider);
+        if (!enabled || !sources.TryGetValue(parsed.Provider, out var source))
             throw new ProviderException("This provider is disabled or unavailable. Choose another provider under the title.");
         return source;
     }
-    public Task<IReadOnlyList<SourceEpisode>> EpisodesAsync(string key, Anime anime, CancellationToken ct)
-        => EpisodesAsync(Get(key, out var id), id, anime, ct);
+    public Task<IReadOnlyList<SourceEpisode>> EpisodesAsync(string key, Anime anime, CancellationToken ct, bool allowSeerrScan = false)
+        => EpisodesAsync(Get(key, out var id, allowSeerrScan), id, anime, ct);
     // A site that is down answers from what it said before, or at once that it is down; nobody waits on it.
     private Task<IReadOnlyList<SourceEpisode>> EpisodesAsync(IAnimeSource source, string id, Anime anime, CancellationToken ct)
     {
@@ -57,10 +63,10 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
             return Task.FromResult(matches.TryPeek(key, out var known) ? known : new SourceMatches(source.Id, source.Name, [], health.Describe(source.Id)));
         return matches.GetAsync(key, TimeSpan.FromHours(6), token => MatchAsync(source, anime, token), ct);
     }
-    public Task<IReadOnlyList<ResolvedVideo>> ResolveAsync(string key, CancellationToken ct)
-        => Get(key, out var id).ResolveAsync(id, ct);
-    public Task<IReadOnlyList<ResolvedVideo>> ResolveDubAsync(string key, CancellationToken ct)
-        => Get(key, out var id).ResolveDubAsync(id, ct);
+    public Task<IReadOnlyList<ResolvedVideo>> ResolveAsync(string key, CancellationToken ct, bool allowSeerrScan = false)
+        => Get(key, out var id, allowSeerrScan).ResolveAsync(id, ct);
+    public Task<IReadOnlyList<ResolvedVideo>> ResolveDubAsync(string key, CancellationToken ct, bool allowSeerrScan = false)
+        => Get(key, out var id, allowSeerrScan).ResolveDubAsync(id, ct);
 
     public async Task<AnimePlayback?> TryResolveDubAsync(Anime anime, decimal? number, string preferred, CancellationToken ct)
     {

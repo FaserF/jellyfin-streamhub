@@ -51,6 +51,7 @@ public sealed partial class UnifiedAvailabilityService
                     continue;
                 }
 
+                var (qualities, audioLangs, subLangs, hasDub, hasSub) = UnifiedAvailabilityDirectAdapter.ExtractJellyfinLibraryStreams(item);
                 matches.Add(new SourceAvailabilityMatch(
                     Source: "jellyfin",
                     Kind: "library",
@@ -58,11 +59,11 @@ public sealed partial class UnifiedAvailabilityService
                     MatchedId: item.Id.ToString("N"),
                     MediaType: mediaType,
                     Available: true,
-                    Qualities: Array.Empty<string>(),
-                    AudioLanguages: Array.Empty<string>(),
-                    SubtitleLanguages: Array.Empty<string>(),
-                    HasDub: false,
-                    HasSub: true,
+                    Qualities: qualities,
+                    AudioLanguages: audioLangs,
+                    SubtitleLanguages: subLangs,
+                    HasDub: hasDub,
+                    HasSub: hasSub,
                     EpisodeCount: null,
                     Score: idMatch ? 100 : 88));
             }
@@ -143,6 +144,7 @@ public sealed partial class UnifiedAvailabilityService
 
     private async Task CheckConsumetSafeAsync(
         string query,
+        string? altTitle,
         string mediaType,
         PluginConfiguration config,
         ConcurrentBag<SourceAvailabilityMatch> matches,
@@ -154,24 +156,41 @@ public sealed partial class UnifiedAvailabilityService
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(12));
             var baseUrl = config.ConsumetApiUrl.TrimEnd('/');
-            var searchUrl = $"{baseUrl}/anime/hianime/search/{Uri.EscapeDataString(query)}";
-            using var resp = await _httpClient.GetAsync(searchUrl, cts.Token).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
+            var provider = !string.IsNullOrWhiteSpace(config.ConsumetProvider)
+                ? config.ConsumetProvider.Trim().ToLowerInvariant()
+                : "hianime";
+            var queries = new[] { query, altTitle }
+                .Where(q => !string.IsNullOrWhiteSpace(q))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            (string? Id, string? Title) top = default;
+            foreach (var q in queries)
             {
-                warnings.Add($"consumet: HTTP {(int)resp.StatusCode}");
-                return;
+                var searchUrl = $"{baseUrl}/anime/{Uri.EscapeDataString(provider)}/search/{Uri.EscapeDataString(q!)}";
+                using var resp = await _httpClient.GetAsync(searchUrl, cts.Token).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    warnings.Add($"consumet({provider}): HTTP {(int)resp.StatusCode}");
+                    continue;
+                }
+
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
+                if (!doc.RootElement.TryGetProperty("results", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                var normQ = ConsumetTitleResolver.NormalizeComparisonKey(q!);
+                top = arr.EnumerateArray()
+                    .Select(el => (Id: el.TryGetProperty("id", out var ie) ? ie.GetString() : null, Title: el.TryGetProperty("title", out var te) ? te.GetString() : null))
+                    .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x.Id) && !string.IsNullOrWhiteSpace(x.Title) && ConsumetTitleResolver.NormalizeComparisonKey(x.Title).Contains(normQ, StringComparison.Ordinal));
+                if (!string.IsNullOrWhiteSpace(top.Id))
+                {
+                    break;
+                }
             }
 
-            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
-            if (!doc.RootElement.TryGetProperty("results", out var arr) || arr.ValueKind != JsonValueKind.Array)
-            {
-                return;
-            }
-
-            var normQ = ConsumetTitleResolver.NormalizeComparisonKey(query);
-            var top = arr.EnumerateArray()
-                .Select(el => (Id: el.TryGetProperty("id", out var ie) ? ie.GetString() : null, Title: el.TryGetProperty("title", out var te) ? te.GetString() : null))
-                .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x.Id) && !string.IsNullOrWhiteSpace(x.Title) && ConsumetTitleResolver.NormalizeComparisonKey(x.Title).Contains(normQ, StringComparison.Ordinal));
             if (string.IsNullOrWhiteSpace(top.Id))
             {
                 return;
@@ -180,7 +199,7 @@ public sealed partial class UnifiedAvailabilityService
             int? epCount = null;
             bool hasDistinctDub = false;
             var qualities = new List<string>();
-            using var infoResp = await _httpClient.GetAsync($"{baseUrl}/anime/hianime/info/{Uri.EscapeDataString(top.Id)}", cts.Token).ConfigureAwait(false);
+            using var infoResp = await _httpClient.GetAsync($"{baseUrl}/anime/{Uri.EscapeDataString(provider)}/info/{Uri.EscapeDataString(top.Id)}", cts.Token).ConfigureAwait(false);
             if (infoResp.IsSuccessStatusCode)
             {
                 using var infoDoc = JsonDocument.Parse(await infoResp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
@@ -190,8 +209,8 @@ public sealed partial class UnifiedAvailabilityService
                     var firstId = epCount > 0 && eps[0].TryGetProperty("id", out var eid) ? eid.GetString() : null;
                     if (!string.IsNullOrWhiteSpace(firstId))
                     {
-                        var subTask = _httpClient.GetStringAsync($"{baseUrl}/anime/hianime/stream/{Uri.EscapeDataString(firstId)}/master.m3u8?category=sub", cts.Token);
-                        var dubTask = _httpClient.GetStringAsync($"{baseUrl}/anime/hianime/stream/{Uri.EscapeDataString(firstId)}/master.m3u8?category=dub", cts.Token);
+                        var subTask = _httpClient.GetStringAsync($"{baseUrl}/anime/{Uri.EscapeDataString(provider)}/stream/{Uri.EscapeDataString(firstId)}/master.m3u8?category=sub", cts.Token);
+                        var dubTask = _httpClient.GetStringAsync($"{baseUrl}/anime/{Uri.EscapeDataString(provider)}/stream/{Uri.EscapeDataString(firstId)}/master.m3u8?category=dub", cts.Token);
                         await Task.WhenAll(subTask, dubTask).ConfigureAwait(false);
                         var subM3u8 = await subTask.ConfigureAwait(false);
                         var dubM3u8 = await dubTask.ConfigureAwait(false);
@@ -205,7 +224,7 @@ public sealed partial class UnifiedAvailabilityService
 
             var audio = hasDistinctDub ? new[] { "jpn", "eng" } : new[] { "jpn" };
             matches.Add(new SourceAvailabilityMatch(
-                Source: "consumet",
+                Source: $"consumet:{provider}",
                 Kind: "streaming",
                 Title: System.Net.WebUtility.HtmlDecode(top.Title ?? query),
                 MatchedId: top.Id,
@@ -218,7 +237,7 @@ public sealed partial class UnifiedAvailabilityService
                 HasSub: true,
                 EpisodeCount: epCount,
                 Score: hasDistinctDub ? 85 : 80,
-                Notes: hasDistinctDub ? "Distinct dub & sub streams verified" : "Sub/JP stream only (dub matches sub URL)"));
+                Notes: hasDistinctDub ? $"Distinct dub & sub streams verified ({provider})" : $"Sub/JP stream only ({provider})"));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -228,61 +247,135 @@ public sealed partial class UnifiedAvailabilityService
 
     private async Task CheckProwlarrSafeAsync(
         string query,
+        string? altTitle,
+        int? season,
         string mediaType,
         ConcurrentBag<SourceAvailabilityMatch> matches,
         ConcurrentBag<string> warnings,
         CancellationToken ct)
     {
-        var baseUrl = Environment.GetEnvironmentVariable("PROWLARR_URL")?.TrimEnd('/');
+        var baseUrl = ResolveProwlarrBaseUrl();
         var apiKey = Environment.GetEnvironmentVariable("PROWLARR_API_KEY")?.Trim();
         if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(apiKey))
         {
             return;
         }
 
+        // Build budgeted, scoped queries to avoid Prowlarr ~363-result truncation and find DE/Romaji dub packs without spamming.
+        var scopedQueries = BuildProwlarrQueries(query, altTitle, season, mediaType);
+        var seenReleases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var byIndexer = new Dictionary<string, List<(string Title, string? Guid)>>(StringComparer.OrdinalIgnoreCase);
+
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(15));
-            using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/v1/search?query={Uri.EscapeDataString(query)}&type=search");
-            req.Headers.Add("X-Api-Key", apiKey);
-            using var resp = await _httpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
+            cts.CancelAfter(TimeSpan.FromSeconds(25));
+
+            foreach (var sq in scopedQueries)
             {
-                warnings.Add($"prowlarr: HTTP {(int)resp.StatusCode}");
-                return;
+                if (cts.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/v1/search?query={Uri.EscapeDataString(sq)}&type=search");
+                req.Headers.Add("X-Api-Key", apiKey);
+                using var resp = await _httpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    warnings.Add($"prowlarr({sq}): HTTP {(int)resp.StatusCode}");
+                    continue;
+                }
+
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
+                if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    var indexer = el.TryGetProperty("indexer", out var ix) ? (ix.GetString() ?? "prowlarr") : "prowlarr";
+                    if (string.Equals(indexer, "AnimeKai", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var title = el.TryGetProperty("title", out var te) ? (te.GetString() ?? string.Empty) : string.Empty;
+                    if (string.IsNullOrWhiteSpace(title) || BlockedReleaseRegex.IsMatch(title))
+                    {
+                        continue;
+                    }
+
+                    if (!MatchesRequestedTitle(title, query, altTitle))
+                    {
+                        continue;
+                    }
+
+                    var guid = el.TryGetProperty("guid", out var ge) ? ge.GetString() : null;
+                    var dedupKey = !string.IsNullOrWhiteSpace(guid) ? guid! : $"{indexer}|{title}";
+                    if (!seenReleases.Add(dedupKey))
+                    {
+                        continue;
+                    }
+
+                    if (!byIndexer.TryGetValue(indexer, out var list))
+                    {
+                        list = [];
+                        byIndexer[indexer] = list;
+                    }
+
+                    list.Add((title, guid));
+                }
             }
 
-            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
-            if (doc.RootElement.ValueKind != JsonValueKind.Array)
-            {
-                return;
-            }
-
-            var grouped = doc.RootElement.EnumerateArray()
-                .Where(el => !string.Equals(el.TryGetProperty("indexer", out var ix) ? ix.GetString() : null, "AnimeKai", StringComparison.OrdinalIgnoreCase))
-                .GroupBy(el => el.TryGetProperty("indexer", out var ix) ? (ix.GetString() ?? "prowlarr") : "prowlarr");
-
-            foreach (var grp in grouped)
+            foreach (var (indexer, releases) in byIndexer)
             {
                 var qSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var aSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var deEps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var enDubFound = false;
                 var hasDub = false;
                 var hasSub = false;
-                var sampleTitle = query;
-                foreach (var el in grp)
+                var sampleTitle = releases[0].Title;
+                foreach (var (t, _) in releases)
                 {
-                    var t = el.TryGetProperty("title", out var te) ? (te.GetString() ?? string.Empty) : string.Empty;
-                    sampleTitle = string.IsNullOrWhiteSpace(t) ? sampleTitle : t;
                     var (qs, aus, dub, sub) = ParseReleaseSignals(t);
                     foreach (var q in qs) qSet.Add(q);
                     foreach (var a in aus) aSet.Add(a);
                     hasDub |= dub;
                     hasSub |= sub;
+                    if (dub && aus.Any(a => a.Equals("deu", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        var epMatch = Regex.Match(t, @"S\d{2}E\d{2}", RegexOptions.IgnoreCase);
+                        if (epMatch.Success)
+                        {
+                            deEps.Add(epMatch.Value.ToUpperInvariant());
+                        }
+                        sampleTitle = t;
+                    }
+                    else if (dub && aus.Any(a => a.Equals("eng", StringComparison.OrdinalIgnoreCase)) && !enDubFound)
+                    {
+                        enDubFound = true;
+                        if (deEps.Count == 0)
+                        {
+                            sampleTitle = t;
+                        }
+                    }
+                }
+
+                var noteParts = new List<string> { $"{releases.Count} release(s) on {indexer}" };
+                if (deEps.Count > 0)
+                {
+                    noteParts.Add($"DE dual: {deEps.Count} ep(s)");
+                }
+                if (enDubFound)
+                {
+                    noteParts.Add("EN dual detected");
                 }
 
                 matches.Add(new SourceAvailabilityMatch(
-                    Source: grp.Key,
+                    Source: indexer,
                     Kind: "indexer",
                     Title: sampleTitle,
                     MatchedId: null,
@@ -293,15 +386,66 @@ public sealed partial class UnifiedAvailabilityService
                     SubtitleLanguages: hasSub ? ["eng"] : [],
                     HasDub: hasDub,
                     HasSub: hasSub,
-                    EpisodeCount: grp.Count(),
-                    Score: hasDub ? 78 : 60,
-                    Notes: $"{grp.Count()} releases on {grp.Key}"));
+                    EpisodeCount: deEps.Count > 0 ? deEps.Count : releases.Count,
+                    Score: deEps.Count > 0 ? 84 : (hasDub ? 78 : 60),
+                    Notes: string.Join(" | ", noteParts)));
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             warnings.Add($"prowlarr: {ex.Message}");
         }
+    }
+
+    internal static bool MatchesRequestedTitle(string releaseTitle, string query, string? altTitle)
+    {
+        var normRelease = ConsumetTitleResolver.NormalizeComparisonKey(releaseTitle);
+        if (string.IsNullOrEmpty(normRelease))
+        {
+            return false;
+        }
+
+        foreach (var candidate in new[] { query, altTitle })
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                continue;
+            }
+
+            var normCand = ConsumetTitleResolver.NormalizeComparisonKey(candidate);
+            if (normCand.Length >= 4 && normRelease.Contains(normCand, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static IReadOnlyList<string> BuildProwlarrQueries(string query, string? altTitle, int? season, string mediaType)
+    {
+        var list = new List<string>(4);
+        var cleanPrimary = query.Trim();
+        var sTag = !string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase) && season is > 0
+            ? $" S{season.Value:00}"
+            : string.Empty;
+        list.Add($"{cleanPrimary}{sTag}");
+        if (!string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase))
+        {
+            list.Add($"{cleanPrimary}{sTag} german");
+        }
+        else
+        {
+            list.Add($"{cleanPrimary} german");
+        }
+
+        if (!string.IsNullOrWhiteSpace(altTitle) &&
+            !string.Equals(altTitle.Trim(), cleanPrimary, StringComparison.OrdinalIgnoreCase))
+        {
+            list.Add($"{altTitle.Trim()} dual");
+        }
+
+        return list.Distinct(StringComparer.OrdinalIgnoreCase).Take(4).ToList();
     }
 
     private static List<string> ExtractVariantUrls(string m3u8) =>

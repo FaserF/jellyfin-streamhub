@@ -120,7 +120,14 @@ public sealed class SeerrDirectScanService(
         }
 
         var matches = await sourceRegistry.SearchAsync(anime, ct, allowedProviderIds: enabled).ConfigureAwait(false);
-        var normalizedTarget = AnimeSourceHelpers.NormalizeTitle(anime.Title);
+        var normalizedTargets = new[] { anime.Title }
+            .Concat(anime.Aliases ?? [])
+            .Select(AnimeSourceHelpers.NormalizeTitle)
+            .Where(t => !string.IsNullOrEmpty(t))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        (SeerrDirectScanResult Result, bool HasDub, int WatermarkRank)? best = null;
 
         foreach (var providerMatch in matches)
         {
@@ -129,28 +136,37 @@ public sealed class SeerrDirectScanService(
                 continue;
             }
 
-            var bestTitle = providerMatch.Titles.FirstOrDefault(t => AnimeSourceHelpers.NormalizeTitle(t.Title) == normalizedTarget)
+            var bestTitle = providerMatch.Titles.FirstOrDefault(t => normalizedTargets.Contains(AnimeSourceHelpers.NormalizeTitle(t.Title)))
                 ?? providerMatch.Titles[0];
 
             try
             {
+                using var providerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                providerCts.CancelAfter(TimeSpan.FromSeconds(10));
                 var key = SourceRegistry.Key(providerMatch.Id, bestTitle.Id);
-                var episodes = await sourceRegistry.EpisodesAsync(key, anime, ct).ConfigureAwait(false);
+                var episodes = await sourceRegistry.EpisodesAsync(key, anime, providerCts.Token, allowSeerrScan: true).ConfigureAwait(false);
                 var ep = episodes.FirstOrDefault(e => e.Number == episodeNumber);
                 if (ep is null)
                 {
                     continue;
                 }
 
-                var videos = AnimeSourceHelpers.FilterAndDeduplicate(
-                    await sourceRegistry.ResolveAsync(SourceRegistry.Key(providerMatch.Id, ep.Id), ct).ConfigureAwait(false));
+                var epKey = SourceRegistry.Key(providerMatch.Id, ep.Id);
+                var dubVideos = AnimeSourceHelpers.FilterAndDeduplicate(
+                    await TryResolveSafeAsync(() => sourceRegistry.ResolveDubAsync(epKey, providerCts.Token, allowSeerrScan: true)).ConfigureAwait(false));
+                var hasDub = dubVideos.Count > 0;
+                var videos = hasDub
+                    ? dubVideos
+                    : AnimeSourceHelpers.FilterAndDeduplicate(
+                        await sourceRegistry.ResolveAsync(epKey, providerCts.Token, allowSeerrScan: true).ConfigureAwait(false));
                 if (videos.Count == 0)
                 {
                     continue;
                 }
 
                 var height = FilmSources.LabelHeight(videos[0].Quality);
-                return new SeerrDirectScanResult(
+                var wmRank = WatermarkPolicyHelper.WatermarkRank(providerMatch.Id, config);
+                var candidate = new SeerrDirectScanResult(
                     true,
                     providerMatch.Id,
                     providerMatch.Name,
@@ -158,7 +174,15 @@ public sealed class SeerrDirectScanService(
                     height,
                     null,
                     false,
-                    $"Matched anime {anime.Title} Ep {episodeNumber} on {providerMatch.Name}");
+                    $"Matched anime {anime.Title} Ep {episodeNumber} on {providerMatch.Name} ({(hasDub ? "dub" : "sub")}, {height}p)");
+
+                if (best is null ||
+                    (hasDub && !best.Value.HasDub) ||
+                    (hasDub == best.Value.HasDub && height > best.Value.Result.Height) ||
+                    (hasDub == best.Value.HasDub && height == best.Value.Result.Height && wmRank < best.Value.WatermarkRank))
+                {
+                    best = (candidate, hasDub, wmRank);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -166,6 +190,23 @@ public sealed class SeerrDirectScanService(
             }
         }
 
+        if (best is not null)
+        {
+            return best.Value.Result;
+        }
+
         return new SeerrDirectScanResult(false, null, null, null, 0, null, false, "No anime episode match across enabled Seerr providers.");
+    }
+
+    private static async Task<IReadOnlyList<ResolvedVideo>> TryResolveSafeAsync(Func<Task<IReadOnlyList<ResolvedVideo>>> call)
+    {
+        try
+        {
+            return await call().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return [];
+        }
     }
 }

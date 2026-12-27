@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
+using Jellyfin.Plugin.StreamHub.Features.Streaming;
 using Jellyfin.Plugin.StreamHub.Services;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
@@ -25,9 +26,11 @@ public class AvailabilityController : ControllerBase
         IHttpClientFactory httpClientFactory,
         ILogger<UnifiedAvailabilityService> logger,
         ILibraryManager libraryManager,
-        SeerrBridgeService? seerrBridge = null)
+        SeerrBridgeService? seerrBridge = null,
+        FilmSources? filmSources = null,
+        SourceRegistry? sourceRegistry = null)
     {
-        _availabilityService = new UnifiedAvailabilityService(httpClientFactory, logger, libraryManager, seerrBridge);
+        _availabilityService = new UnifiedAvailabilityService(httpClientFactory, logger, libraryManager, seerrBridge, filmSources, sourceRegistry);
     }
 
     /// <summary>
@@ -53,6 +56,9 @@ public class AvailabilityController : ControllerBase
         [FromQuery] string? tvdbId = null,
         [FromQuery] string? imdbId = null,
         [FromQuery] bool reportToSeerr = false,
+        [FromQuery] string? altTitle = null,
+        [FromQuery] int? season = null,
+        [FromQuery] bool forceAll = false,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(query))
@@ -67,7 +73,10 @@ public class AvailabilityController : ControllerBase
             tvdbId,
             imdbId,
             reportToSeerr,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            cancellationToken: cancellationToken,
+            altTitle: altTitle,
+            season: season,
+            forceAll: forceAll).ConfigureAwait(false);
         return Ok(report);
     }
 

@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
+using Jellyfin.Plugin.StreamHub.Features.Streaming;
 using MediaBrowser.Controller.Library;
 using Microsoft.Extensions.Logging;
 
@@ -20,30 +21,53 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 public sealed partial class UnifiedAvailabilityService
 {
     private const int MaxCacheEntries = 512;
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(5);
-    private static readonly ConcurrentDictionary<string, (DateTime At, UnifiedAvailabilityReport Report)> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan PositiveCacheTtl = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan NegativeCacheTtl = TimeSpan.FromMinutes(15);
+    private static readonly ConcurrentDictionary<string, (DateTime At, TimeSpan Ttl, UnifiedAvailabilityReport Report)> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, Task<UnifiedAvailabilityReport>> InFlight = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly Regex QualityRegex = new(@"\b(2160p|4k|1080p|720p|480p|360p|remux|bluray|web-?dl|webrip)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex DualAudioRegex = new(@"\b(dual[- ]?audio|multi[- ]?audio|dubbed|eng(lish)?[.\s-]*dub|ger(man)?[.\s-]*dub)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex SubtitleOnlyBlockRegex = new(@"\[\s*multiple\s+subtitle\s*\]|\bmulti[- ]?sub(s|title|titles)?\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex DualAudioRegex = new(@"\b(dual[- ]?audio|multi[- ]?audio|dubbed|eng(lish)?[.\s-]*dub|ger(man)?[.\s-]*dub|german[.\s_-]+dl|dl[.\s_-]+german)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex SubtitleOnlyBlockRegex = new(@"\[\s*multiple\s+subtitle\s*\]|\bmulti[- ]?sub(s|title|titles)?\b|\bgersub\b|\bgerman\.sub\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex BlockedReleaseRegex = new(@"(-sample\b|\blinetv\b|\bmweb\b|\bandremor\b|\blazyremux\b|\bfriday\b)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex GermanAudioRegex = new(@"\b(german|deutsch|ger\.?dub|dl\.?ger|german\.dl)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex EnglishAudioRegex = new(@"\b(english|eng\.?dub|dual[- ]?audio)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private readonly ILibraryManager? _libraryManager;
     private readonly HttpClient _httpClient;
     private readonly SeerrBridgeService? _seerrBridge;
+    private readonly FilmSources? _filmSources;
+    private readonly SourceRegistry? _sourceRegistry;
     private readonly ILogger<UnifiedAvailabilityService> _logger;
 
     public UnifiedAvailabilityService(
         IHttpClientFactory httpClientFactory,
         ILogger<UnifiedAvailabilityService> logger,
         ILibraryManager? libraryManager = null,
-        SeerrBridgeService? seerrBridge = null)
+        SeerrBridgeService? seerrBridge = null,
+        FilmSources? filmSources = null,
+        SourceRegistry? sourceRegistry = null)
     {
         _httpClient = httpClientFactory.CreateClient();
         _logger = logger;
         _libraryManager = libraryManager;
         _seerrBridge = seerrBridge;
+        _filmSources = filmSources;
+        _sourceRegistry = sourceRegistry;
+    }
+
+    internal static string? ResolveProwlarrBaseUrl()
+    {
+        var envUrl = Environment.GetEnvironmentVariable("PROWLARR_URL")?.Trim().TrimEnd('/');
+        if (!string.IsNullOrWhiteSpace(envUrl))
+        {
+            return envUrl;
+        }
+
+        // Fallback to standard Docker service DNS when PROWLARR_API_KEY is injected without PROWLARR_URL.
+        return !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PROWLARR_API_KEY"))
+            ? "http://prowlarr:9696"
+            : null;
     }
 
     public static IReadOnlyList<string> ListConfiguredSources(PluginConfiguration config)
@@ -59,7 +83,21 @@ public sealed partial class UnifiedAvailabilityService
             list.Add("consumet");
         }
 
-        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PROWLARR_URL")) &&
+        foreach (var id in UnifiedAvailabilityDirectAdapter.GetEnabledDirectIds(config, StreamingProviderKind.Film))
+        {
+            list.Add($"direct:{id}");
+        }
+
+        foreach (var id in UnifiedAvailabilityDirectAdapter.GetEnabledDirectIds(config, StreamingProviderKind.Anime))
+        {
+            var tag = $"direct:{id}";
+            if (!list.Contains(tag, StringComparer.OrdinalIgnoreCase))
+            {
+                list.Add(tag);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(ResolveProwlarrBaseUrl()) &&
             !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PROWLARR_API_KEY")))
         {
             list.Add("prowlarr");
@@ -76,42 +114,91 @@ public sealed partial class UnifiedAvailabilityService
         string? imdbId = null,
         bool reportToSeerr = false,
         PluginConfiguration? configOverride = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? altTitle = null,
+        int? season = null,
+        bool forceAll = false)
     {
         var config = configOverride ?? Plugin.Instance?.Configuration ?? new PluginConfiguration();
         var normType = string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv";
-        var cacheKey = $"{normType}|{query.Trim().ToLowerInvariant()}|{tmdbId}|{tvdbId}|{imdbId}";
-        if (!reportToSeerr && Cache.TryGetValue(cacheKey, out var cached) && (DateTime.UtcNow - cached.At) < CacheTtl)
+        var cacheKey = $"{normType}|{query.Trim().ToLowerInvariant()}|{altTitle?.Trim().ToLowerInvariant()}|{season}|{tmdbId}|{tvdbId}|{imdbId}|{forceAll}";
+        if (!reportToSeerr && Cache.TryGetValue(cacheKey, out var cached) && (DateTime.UtcNow - cached.At) < cached.Ttl)
         {
             return cached.Report;
         }
 
-        var sourcesChecked = ListConfiguredSources(config);
-        var warnings = new ConcurrentBag<string>();
-        var matches = new ConcurrentBag<SourceAvailabilityMatch>();
-
-        var tasks = new List<Task>
+        if (!reportToSeerr)
         {
-            CheckJellyfinLibrarySafeAsync(query, normType, tmdbId, tvdbId, imdbId, matches, warnings),
-            Task.Run(() => UnifiedAvailabilityProviders.CheckEmbyProfiles(query, normType, matches, warnings), cancellationToken),
-        };
-
-        if (sourcesChecked.Contains("seerr", StringComparer.OrdinalIgnoreCase))
-        {
-            tasks.Add(CheckSeerrSafeAsync(query, normType, tmdbId, config, matches, warnings, cancellationToken));
+            return await InFlight.GetOrAdd(
+                cacheKey,
+                _ => CheckAllSourcesCoreAsync(query, normType, tmdbId, tvdbId, imdbId, false, config, altTitle, season, forceAll, cacheKey, CancellationToken.None))
+                .WaitAsync(cancellationToken)
+                .ConfigureAwait(false);
         }
 
-        if (sourcesChecked.Contains("consumet", StringComparer.OrdinalIgnoreCase))
-        {
-            tasks.Add(CheckConsumetSafeAsync(query, normType, config, matches, warnings, cancellationToken));
-        }
+        return await CheckAllSourcesCoreAsync(query, normType, tmdbId, tvdbId, imdbId, true, config, altTitle, season, forceAll, cacheKey, cancellationToken).ConfigureAwait(false);
+    }
 
-        if (sourcesChecked.Contains("prowlarr", StringComparer.OrdinalIgnoreCase))
+    private async Task<UnifiedAvailabilityReport> CheckAllSourcesCoreAsync(
+        string query,
+        string normType,
+        string? tmdbId,
+        string? tvdbId,
+        string? imdbId,
+        bool reportToSeerr,
+        PluginConfiguration config,
+        string? altTitle,
+        int? season,
+        bool forceAll,
+        string cacheKey,
+        CancellationToken cancellationToken)
+    {
+        try
         {
-            tasks.Add(CheckProwlarrSafeAsync(query, normType, matches, warnings, cancellationToken));
-        }
+            var sourcesChecked = ListConfiguredSources(config);
+            var warnings = new ConcurrentBag<string>();
+            var matches = new ConcurrentBag<SourceAvailabilityMatch>();
 
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+            // Phase 1: fast local + Seerr + Consumet + enabled direct providers (Dexter, Zoko, AnimeGG, AnimeHeaven, etc.)
+            var phase1 = new List<Task>
+            {
+                CheckJellyfinLibrarySafeAsync(query, normType, tmdbId, tvdbId, imdbId, matches, warnings),
+                Task.Run(() => UnifiedAvailabilityProviders.CheckEmbyProfiles(query, normType, matches, warnings), cancellationToken),
+            };
+
+            if (sourcesChecked.Contains("seerr", StringComparer.OrdinalIgnoreCase))
+            {
+                phase1.Add(CheckSeerrSafeAsync(query, normType, tmdbId, config, matches, warnings, cancellationToken));
+            }
+
+            if (sourcesChecked.Contains("consumet", StringComparer.OrdinalIgnoreCase))
+            {
+                phase1.Add(CheckConsumetSafeAsync(query, altTitle, normType, config, matches, warnings, cancellationToken));
+            }
+
+            if (_filmSources is not null)
+            {
+                phase1.Add(UnifiedAvailabilityDirectAdapter.CheckFilmSourcesAsync(
+                    _filmSources, query, normType, tmdbId, season, config, matches, warnings, cancellationToken));
+            }
+
+            if (_sourceRegistry is not null)
+            {
+                phase1.Add(UnifiedAvailabilityDirectAdapter.CheckDirectAnimeSourcesAsync(
+                    _sourceRegistry, query, altTitle, normType, config, matches, warnings, cancellationToken));
+            }
+
+            await Task.WhenAll(phase1).ConfigureAwait(false);
+
+            // Phase 2: scoped Prowlarr search only when needed (no preferred DE/EN dub at >=1080p yet, or forceAll=true).
+            var hasCutoffDub = matches.Any(m =>
+                m.Available && m.HasDub &&
+                m.AudioLanguages.Any(l => l is "deu" or "ger" or "de" or "eng" or "en") &&
+                m.Qualities.Any(q => RankQuality(q) >= 40));
+            if (sourcesChecked.Contains("prowlarr", StringComparer.OrdinalIgnoreCase) && (forceAll || !hasCutoffDub))
+            {
+                await CheckProwlarrSafeAsync(query, altTitle, season, normType, matches, warnings, cancellationToken).ConfigureAwait(false);
+            }
 
         if (StreamHubPolicyGate.IsExcluded(config, query, tmdbId, tvdbId, imdbId))
         {
@@ -168,9 +255,15 @@ public sealed partial class UnifiedAvailabilityService
             Warnings: warnings.ToList(),
             CheckedAtUtc: now);
 
-        Cache[cacheKey] = (now, report);
+        var ttl = ordered.Count > 0 ? PositiveCacheTtl : NegativeCacheTtl;
+        Cache[cacheKey] = (now, ttl, report);
         TrimCacheIfNeeded(now);
         return report;
+        }
+        finally
+        {
+            InFlight.TryRemove(cacheKey, out _);
+        }
     }
 
     internal static int ComputeAggregateSeerrStatus(IReadOnlyCollection<SourceAvailabilityMatch> matches)
@@ -242,7 +335,7 @@ public sealed partial class UnifiedAvailabilityService
             return;
         }
 
-        var cutoff = now - CacheTtl;
+        var cutoff = now - NegativeCacheTtl;
         foreach (var kv in Cache)
         {
             if (kv.Value.At < cutoff)
