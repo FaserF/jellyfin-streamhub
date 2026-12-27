@@ -104,4 +104,36 @@ public class ConsumetTitleResolverTests
 
         Assert.Equal("The Apothecary Diaries", title);
     }
+
+    [Theory]
+    [InlineData("Kusuriya no hitorigoto", true)]
+    [InlineData("Tensei kizoku kantei skill de nariagaru", true)]
+    [InlineData("Aharen san wa hakarenai", true)]
+    [InlineData("The Apothecary Diaries", false)]
+    [InlineData("Ningen Fushin: Adventurers Who Don't Believe in Humanity Will Save the World", false)]
+    public void LooksLikeRomaji_DetectsCommonRomajiAnimeTitles(string title, bool expected)
+    {
+        Assert.Equal(expected, ConsumetTitleResolver.LooksLikeRomaji(title, null));
+    }
+
+    [Fact]
+    public void SelectPreferredTitle_RespectsConfiguredLanguage()
+    {
+        Assert.Equal(
+            "The Apothecary Diaries",
+            ConsumetTitleResolver.SelectPreferredTitle(
+                null, "Die Tagebücher der Apothekerin", "The Apothecary Diaries", null, null, "Kusuriya no Hitorigoto", "fallback", "en", "薬屋のひとりごと"));
+        Assert.Equal(
+            "Die Tagebücher der Apothekerin",
+            ConsumetTitleResolver.SelectPreferredTitle(
+                null, "Die Tagebücher der Apothekerin", "The Apothecary Diaries", null, null, "Kusuriya no Hitorigoto", "fallback", "de", "薬屋のひとりごと"));
+        Assert.Equal(
+            "Kusuriya no Hitorigoto",
+            ConsumetTitleResolver.SelectPreferredTitle(
+                null, "Die Tagebücher der Apothekerin", "The Apothecary Diaries", null, null, "Kusuriya no Hitorigoto", "fallback", "romaji", "薬屋のひとりごと"));
+        Assert.Equal(
+            "薬屋のひとりごと",
+            ConsumetTitleResolver.SelectPreferredTitle(
+                null, "Die Tagebücher der Apothekerin", "The Apothecary Diaries", null, null, "Kusuriya no Hitorigoto", "fallback", "native", "薬屋のひとりごと"));
+    }
 }

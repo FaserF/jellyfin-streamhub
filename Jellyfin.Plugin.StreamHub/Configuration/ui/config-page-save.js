@@ -51,6 +51,7 @@
                         config.ConsumetApiUrl = page.querySelector("#txtConsumetApiUrl").value.trim();
                         config.ConsumetProvider = page.querySelector("#selectConsumetProvider").value;
                         config.ConsumetPreferredAudio = page.querySelector("#selectConsumetPreferredAudio").value || "sub";
+                        if (page.querySelector("#txtConsumetPreferredTitleLanguage")) config.ConsumetPreferredTitleLanguage = page.querySelector("#txtConsumetPreferredTitleLanguage").value.trim() || "en";
                         config.ConsumetEnableSubtitlesByDefault = page.querySelector("#chkConsumetDefaultSubtitles").checked;
                         if (page.querySelector("#chkWriteMediaSegmentChapters")) config.WriteMediaSegmentChapters = page.querySelector("#chkWriteMediaSegmentChapters").checked;
                         if (page.querySelector("#chkExtendAnimeOutroToEof")) config.ExtendAnimeOutroToEof = page.querySelector("#chkExtendAnimeOutroToEof").checked;

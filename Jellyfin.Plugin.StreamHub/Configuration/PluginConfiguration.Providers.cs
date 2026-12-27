@@ -32,6 +32,12 @@ public partial class PluginConfiguration
     public string ConsumetPreferredAudio { get; set; } = "sub";
 
     /// <summary>
+    /// Gets or sets the preferred display/folder title language for Consumet anime
+    /// ("en" [Default: English], "de" [German], "romaji", "native", or any ISO language code).
+    /// </summary>
+    public string ConsumetPreferredTitleLanguage { get; set; } = "en";
+
+    /// <summary>
     /// Gets or sets a value indicating whether a Consumet playback URL first tries a native direct API source before using Consumet (default: true).
     /// </summary>
     public bool ConsumetDynamicDirectEnabled { get; set; } = true;

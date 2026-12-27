@@ -18,6 +18,10 @@ internal static class ConsumetTitleResolver
         @"\b(?:no|wa|ga|wo|ni|de|to|e|kara|made|kedo|desu|chan|san|kun|sama)\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    private static readonly Regex RomajiKeywordRegex = new(
+        @"\b(?:tensei|kizoku|kantei|nariagaru|kusuriya|hitorigoto|ningen|fushin|boukensha|sekai|sukuu|hakarenai|kitan|shonen|shounen|shoujo|isekai|maou|yuusha|mahou|monogatari|densetsu|nikki|kouryaku|megami|hen|tachi|desu|naru|kimi|boku|ore|watashi|kanojo)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private static readonly Regex NonAlphaNumRegex = new(
         @"[^a-z0-9]+",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -53,11 +57,13 @@ internal static class ConsumetTitleResolver
             return true;
         }
 
-        // Heuristic: >= 2 strong Japanese particles in a short Latin title without common English glue words.
+        // Heuristic: >= 2 strong Japanese particles, or >= 1 particle + romaji keyword, or >= 2 romaji keywords,
+        // in a Latin title without common English glue words.
         var words = title.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (words.Length >= 3)
+        if (words.Length >= 2)
         {
             var particleHits = words.Count(w => RomajiParticleRegex.IsMatch(w));
+            var keywordHits = words.Count(w => RomajiKeywordRegex.IsMatch(w));
             var hasEnglishWord = words.Any(w => w.Equals("the", StringComparison.OrdinalIgnoreCase) ||
                                                 w.Equals("and", StringComparison.OrdinalIgnoreCase) ||
                                                 w.Equals("of", StringComparison.OrdinalIgnoreCase) ||
@@ -67,14 +73,22 @@ internal static class ConsumetTitleResolver
                                                 w.Equals("from", StringComparison.OrdinalIgnoreCase) ||
                                                 w.Equals("my", StringComparison.OrdinalIgnoreCase) ||
                                                 w.Equals("a", StringComparison.OrdinalIgnoreCase) ||
-                                                w.Equals("an", StringComparison.OrdinalIgnoreCase));
-            if (particleHits >= 2 && !hasEnglishWord)
+                                                w.Equals("an", StringComparison.OrdinalIgnoreCase) ||
+                                                w.Equals("who", StringComparison.OrdinalIgnoreCase) ||
+                                                w.Equals("will", StringComparison.OrdinalIgnoreCase));
+            if (!hasEnglishWord && (particleHits >= 2 || (particleHits >= 1 && keywordHits >= 1) || keywordHits >= 2))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    internal static string ResolvePreferredLanguage()
+    {
+        var configured = Plugin.Instance?.Configuration?.ConsumetPreferredTitleLanguage;
+        return string.IsNullOrWhiteSpace(configured) ? "en" : configured.Trim().ToLowerInvariant();
     }
 
     internal static string SelectPreferredTitle(
@@ -84,18 +98,62 @@ internal static class ConsumetTitleResolver
         string? jikanEnglish,
         string? parentEnglish,
         string? romaji,
-        string fallback)
+        string fallback,
+        string? preferredLanguage = null,
+        string? nativeTitle = null)
     {
-        string?[] candidates =
-        [
-            canonicalFolderTitle,
-            localizedTmdbTitle,
-            anilistEnglish,
-            jikanEnglish,
-            parentEnglish,
-        ];
+        var lang = string.IsNullOrWhiteSpace(preferredLanguage)
+            ? ResolvePreferredLanguage()
+            : preferredLanguage.Trim().ToLowerInvariant();
 
-        // Pass 1: strictly prefer a clean EN/DE (non-CJK, non-romaji) title.
+        if (lang is "native" or "ja" or "jp" or "ja-jp")
+        {
+            foreach (var raw in new[] { nativeTitle, romaji, anilistEnglish, jikanEnglish, canonicalFolderTitle, localizedTmdbTitle, parentEnglish, fallback })
+            {
+                var candidate = CleanCandidate(raw);
+                if (!string.IsNullOrWhiteSpace(candidate))
+                {
+                    return candidate;
+                }
+            }
+
+            return fallback;
+        }
+
+        if (lang is "romaji" or "x-jat")
+        {
+            foreach (var raw in new[] { romaji, anilistEnglish, jikanEnglish, canonicalFolderTitle, localizedTmdbTitle, parentEnglish, fallback })
+            {
+                var candidate = CleanCandidate(raw);
+                if (!string.IsNullOrWhiteSpace(candidate) && !ContainsJapaneseScript(candidate))
+                {
+                    return candidate;
+                }
+            }
+
+            return CleanCandidate(romaji) ?? fallback;
+        }
+
+        var isEnglish = lang.StartsWith("en", StringComparison.OrdinalIgnoreCase);
+        string?[] candidates = isEnglish
+            ?
+            [
+                canonicalFolderTitle,
+                anilistEnglish,
+                jikanEnglish,
+                parentEnglish,
+                localizedTmdbTitle,
+            ]
+            :
+            [
+                localizedTmdbTitle,
+                canonicalFolderTitle,
+                anilistEnglish,
+                jikanEnglish,
+                parentEnglish,
+            ];
+
+        // Pass 1: strictly prefer a clean EN/localized (non-CJK, non-romaji) title.
         foreach (var raw in candidates)
         {
             var candidate = CleanCandidate(raw);

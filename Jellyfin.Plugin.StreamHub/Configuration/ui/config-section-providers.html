@@ -277,6 +277,17 @@
                                     <option value="dub">English (Dub)</option>
                                 </select>
                             </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtConsumetPreferredTitleLanguage">Preferred Title Language (en [Default], de, romaji, native, or ISO code)</label>
+                                <input is="emby-input" type="text" id="txtConsumetPreferredTitleLanguage" name="ConsumetPreferredTitleLanguage" list="streamhubTitleLangOptions" class="emby-input" placeholder="en" />
+                                <datalist id="streamhubTitleLangOptions">
+                                    <option value="en">English (Default)</option>
+                                    <option value="de">German</option>
+                                    <option value="romaji">Romaji</option>
+                                    <option value="native">Native (Japanese)</option>
+                                </datalist>
+                                <div class="fieldDescription">Controls folder and NFO display title language. Defaults to English (en) instead of Japanese/Romaji titles.</div>
+                            </div>
                             <div class="checkboxContainer">
                                 <label class="emby-checkbox-label">
                                     <input is="emby-checkbox" type="checkbox" id="chkConsumetDefaultSubtitles" name="ConsumetEnableSubtitlesByDefault" />

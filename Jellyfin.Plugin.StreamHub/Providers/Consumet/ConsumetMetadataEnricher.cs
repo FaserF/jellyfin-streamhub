@@ -246,6 +246,7 @@ internal static partial class ConsumetMetadataEnricher
             var titleEl = mediaEl.TryGetProperty("title", out var tEl) ? tEl : default;
             var enTitle = GetStr(titleEl, "english");
             var romajiTitle = GetStr(titleEl, "romaji");
+            var nativeTitle = GetStr(titleEl, "native");
             var title = ConsumetTitleResolver.SelectPreferredTitle(
                 canonicalFolderTitle: null,
                 localizedTmdbTitle: null,
@@ -253,7 +254,8 @@ internal static partial class ConsumetMetadataEnricher
                 jikanEnglish: null,
                 parentEnglish: parentTitle,
                 romaji: romajiTitle,
-                fallback: searchTitle);
+                fallback: searchTitle,
+                nativeTitle: nativeTitle);
 
             var plot = CleanDescription(GetStr(mediaEl, "description"));
             double? rating = mediaEl.TryGetProperty("averageScore", out var scEl) && scEl.TryGetDouble(out var scVal) && scVal > 0
@@ -326,7 +328,8 @@ internal static partial class ConsumetMetadataEnricher
                         jikanEnglish: jikanTitleEn,
                         parentEnglish: parentTitle,
                         romaji: romajiTitle,
-                        fallback: title);
+                        fallback: title,
+                        nativeTitle: nativeTitle);
                 }
 
                 if (string.IsNullOrWhiteSpace(plot) && !string.IsNullOrWhiteSpace(jikanPlot))

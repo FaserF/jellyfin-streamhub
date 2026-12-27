@@ -118,6 +118,7 @@
                     page.querySelector("#txtConsumetApiUrl").value = config.ConsumetApiUrl || "http://consumet-proxy:3000";
                     page.querySelector("#selectConsumetProvider").value = config.ConsumetProvider || "hianime";
                     page.querySelector("#selectConsumetPreferredAudio").value = config.ConsumetPreferredAudio || "sub";
+                    if (page.querySelector("#txtConsumetPreferredTitleLanguage")) page.querySelector("#txtConsumetPreferredTitleLanguage").value = config.ConsumetPreferredTitleLanguage || "en";
                     page.querySelector("#chkConsumetDefaultSubtitles").checked = config.ConsumetEnableSubtitlesByDefault === true;
                     if (page.querySelector("#chkWriteMediaSegmentChapters")) page.querySelector("#chkWriteMediaSegmentChapters").checked = config.WriteMediaSegmentChapters !== false;
                     if (page.querySelector("#chkExtendAnimeOutroToEof")) page.querySelector("#chkExtendAnimeOutroToEof").checked = config.ExtendAnimeOutroToEof !== false;

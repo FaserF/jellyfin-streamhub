@@ -161,6 +161,31 @@ internal static partial class ConsumetLibraryHygieneHelper
         return true;
     }
 
+    private static readonly HashSet<string> RealVideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts", ".webm", ".wmv"
+    };
+
+    internal static bool ContainsRealMediaFiles(string dir)
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+            {
+                if (RealVideoExtensions.Contains(Path.GetExtension(file)))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+
+        return false;
+    }
+
     internal static int PruneExcludedFolders(
         IEnumerable<string> roots,
         IReadOnlyList<string> excludedTokens,
@@ -168,7 +193,8 @@ internal static partial class ConsumetLibraryHygieneHelper
         Func<string, bool>? isProtected = null,
         Action<string, string, CanonicalTvRootHelper.SeriesIds?>? onDelete = null,
         bool dryRun = false,
-        bool skipStaticFanEdits = false)
+        bool skipStaticFanEdits = false,
+        bool pruneRealMedia = false)
     {
         if (excludedTokens.Count == 0)
         {
@@ -197,6 +223,12 @@ internal static partial class ConsumetLibraryHygieneHelper
                     if (isProtected != null && isProtected(dir))
                     {
                         logger.LogInformation("Skipping excluded folder {Dir} because it is protected by a Seerr request.", dir);
+                        continue;
+                    }
+
+                    if (!pruneRealMedia && ContainsRealMediaFiles(dir))
+                    {
+                        logger.LogWarning("Skipping excluded folder {Dir} because it contains real video files (only .strm/stub folders are auto-pruned).", dir);
                         continue;
                     }
 
