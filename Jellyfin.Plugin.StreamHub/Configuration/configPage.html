@@ -21,19 +21,44 @@
                         <h2 class="sectionTitle">StreamHub Configuration</h2>
                     </div>
                     <p class="fieldDescription">
-                        Universal multi-platform streaming &amp; download hub for Jellyfin. Organizes <strong>AnimeKai</strong> (Re:Zero Perfect Run, One Pace, Naruto Kai, Bleach Kai, Consumet Anime), <strong>Live-Action Movies &amp; TV</strong> (Consumet, FMHY, CloudStream), and <strong>Mediathek</strong> (ARD, ZDF, ORF, SRF, KiKA, ARTE, 3sat) with adaptive player switching, smart requesting, and automated library synchronization.
+                        Streaming and library sync hub for Jellyfin. Supports anime, movies, series, and public broadcaster libraries with automated synchronization.
                         (<a is="emby-linkbutton" class="button-link" href="https://github.com/FaserF/jellyfin-streamhub" target="_blank" rel="noopener noreferrer">GitHub: FaserF/jellyfin-streamhub</a>)
                     </p>
 
                     <div class="sh-tls-banner" role="note">
-                        <strong>100% Direct TLS/HTTPS Client Streaming &amp; Downloads:</strong>
-                        All streams (.strm) and downloads strictly use direct private HTTPS connections (Cloudflare CDN, Pixeldrain Direct API, Consumet HLS). <strong>Zero BitTorrent or P2P networks are ever used</strong> &mdash; zero public swarm IP exposure and zero upload/seeding legal concerns.
+                        <strong>Direct HTTPS Streaming:</strong>
+                        All streams (.strm) and downloads use direct HTTPS connections without peer-to-peer networks.
                     </div>
-                    <div data-config-partial="config-section-providers.html"></div>
-                    <div data-config-partial="config-section-sync.html"></div>
-                    <div data-config-partial="config-section-newsletter.html"></div>
+                    <details class="fj-section-group" open>
+                        <summary>General</summary>
+                        <div class="fj-section-body">
+                            <div data-config-partial="config-section-providers.html"></div>
+                        </div>
+                    </details>
+                    <details class="fj-section-group">
+                        <summary>Connections</summary>
+                        <div class="fj-section-body">
+                            <div data-config-partial="config-section-sync.html"></div>
+                        </div>
+                    </details>
+                    <details class="fj-section-group">
+                        <summary>Advanced</summary>
+                        <div class="fj-section-body">
+                            <div data-config-partial="config-section-newsletter.html"></div>
+                        </div>
+                    </details>
+                    <div class="fj-sticky-save">
+                        <button is="emby-button" type="submit" class="raised button-submit block">
+                            <span>Save</span>
+                        </button>
+                    </div>
                 </form>
-                <div data-config-partial="config-section-extras.html"></div>
+                <details class="fj-section-group">
+                    <summary>Tools &amp; Recommendations</summary>
+                    <div class="fj-section-body">
+                        <div data-config-partial="config-section-extras.html"></div>
+                    </div>
+                </details>
                 </div>
             </div>
         </div>

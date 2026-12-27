@@ -353,6 +353,62 @@ dialog.fj-dialog::backdrop {
   backdrop-filter: blur(8px);
 }
 
+details.fj-section-group {
+  border-radius: var(--fj-radius);
+  border: 1px solid var(--faserf-border);
+  background: var(--faserf-surface);
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+
+details.fj-section-group > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--faserf-tap-min, 44px);
+  padding: 12px 18px;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--fj-text);
+  cursor: pointer;
+}
+
+details.fj-section-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.fj-section-group > summary::after {
+  content: "+";
+  color: var(--fj-muted);
+  font-weight: 600;
+}
+
+details.fj-section-group[open] > summary::after {
+  content: "−";
+}
+
+details.fj-section-group > .fj-section-body {
+  padding: 0 18px 18px;
+  border-top: 1px solid var(--faserf-border);
+}
+
+.fj-sticky-save {
+  position: sticky;
+  bottom: 12px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-top: 16px;
+  border-radius: var(--faserf-radius-md, 14px);
+  background: var(--faserf-surface-elevated, var(--faserf-surface));
+  border: 1px solid var(--faserf-border);
+  box-shadow: var(--faserf-shadow-2);
+}
+
 @container (max-width: 34rem) {
   .fj-grid,
   .fj-form-grid {
