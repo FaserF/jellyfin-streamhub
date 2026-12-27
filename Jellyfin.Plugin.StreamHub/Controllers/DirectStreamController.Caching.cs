@@ -56,19 +56,70 @@ public sealed partial class DirectStreamController
 
         var category = preferEng ? "dub" : "sub";
         logger.LogInformation("DirectStream falling back to Consumet {Provider}/{EpId} ({Category}) for {Title} ep {Ep}", provider, epId, category, anime.Title, ep);
-        var cachedPath = await MkvRemuxHelper.EnsureConsumetMkvAsync(
-            Config.ConsumetApiUrl, provider, epId, category, logger, cancellationToken, dynamicResolver: dynamicDirectResolver).ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(cachedPath) && System.IO.File.Exists(cachedPath))
+        var cachePath = MkvRemuxHelper.GetConsumetCachePath(provider, epId, category);
+        if (System.IO.File.Exists(cachePath))
         {
-            return PhysicalFile(cachedPath, "video/x-matroska", enableRangeProcessing: true);
+            if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, null, logger, cancellationToken).ConfigureAwait(false))
+            {
+                MkvDualAudioHelper.Touch(cachePath);
+                return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
+            }
+
+            try { System.IO.File.Delete(cachePath); } catch (IOException) { /* busy */ }
         }
 
-        Response.StatusCode = StatusCodes.Status200OK;
-        Response.ContentType = "video/x-matroska";
-        Response.Headers["Accept-Ranges"] = "none";
-        await MkvRemuxHelper.StreamConsumetLiveMkvAsync(
-            Config.ConsumetApiUrl, provider, epId, category, Response.Body, logger, cancellationToken, dynamicResolver: dynamicDirectResolver).ConfigureAwait(false);
-        return new EmptyResult();
+        if (HttpMethods.IsHead(Request.Method))
+        {
+            Response.ContentType = "video/x-matroska";
+            Response.Headers["Accept-Ranges"] = "none";
+            return Ok();
+        }
+
+        var remuxTask = MkvRemuxHelper.GetInProgressTask(provider, epId, category)
+            ?? MkvRemuxHelper.StartOrJoinBackgroundRemux(
+                Config.ConsumetApiUrl, provider, epId, category, logger, dynamicResolver: dynamicDirectResolver);
+        ProgressiveFileStreamer.TryParseRangeStart(Request.Headers.Range.ToString(), out var startOffset, out var endOffset);
+        var streamed = await ProgressiveFileStreamer.StreamGrowingFileAsync(
+            $"{cachePath}.part",
+            cachePath,
+            remuxTask,
+            Response,
+            startOffset,
+            endOffset,
+            $"consumet-fallback:{provider}/{epId} ({category})",
+            logger,
+            cancellationToken).ConfigureAwait(false);
+        if (streamed)
+        {
+            return new EmptyResult();
+        }
+
+        if (System.IO.File.Exists(cachePath))
+        {
+            return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
+        }
+
+        var wroteAny = await MkvRemuxHelper.StreamConsumetLiveMkvAsync(
+            Config.ConsumetApiUrl,
+            provider,
+            epId,
+            category,
+            Response.Body,
+            logger,
+            cancellationToken,
+            onLiveStarted: () =>
+            {
+                if (!Response.HasStarted)
+                {
+                    Response.StatusCode = StatusCodes.Status200OK;
+                    Response.ContentType = "video/x-matroska";
+                    Response.Headers["Accept-Ranges"] = "none";
+                    Response.Headers["X-Accel-Buffering"] = "no";
+                    Response.Headers["Cache-Control"] = "no-store";
+                }
+            },
+            dynamicResolver: dynamicDirectResolver).ConfigureAwait(false);
+        return wroteAny ? new EmptyResult() : StatusCode(StatusCodes.Status502BadGateway);
     }
 
     internal static string SignPayload(PluginConfiguration config, string provider, string episodeId, string mediaId, long exp)
