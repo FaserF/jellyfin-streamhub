@@ -9,6 +9,22 @@
     "imageUrl": "https://raw.githubusercontent.com/FaserF/jellyfin-streamhub/main/Jellyfin.Plugin.StreamHub/thumb.png",
     "versions": [
       {
+        "version": "1.4.10.0",
+        "changelog": "- availability: Check all StreamHub providers with scoped Prowlarr queries and caching\n- streaming: Deprioritize watermarked anime sources (opt-out, zero re-encode)\n- api: Add StreamHub/resolve, AiSearch/Search & Evening/Digest aliases, bump Common 11.4.0\n- policy,availability: Add StreamHubPolicyGate, Emby adapter, and Upgrades API\n- availability: Add Seerr-style multi-source availability service and API\n- newsletter: Add LibraryBadgeResolver SSoT and configurable mapping spec\n- recommendations,newsletter: Loop 3 engagement-weighted ratios, era affinity, warm local-pick fix, BoxSet/Playlists guard, fast Digest cache reuse\n- recommendations,newsletter: Upgrade to Common 11.1.0, Spec v2.0, adaptive cache, 3-section digest, and opt-in watched filter\n- exclusions,newsletter: Harden global exclusions, Fate slug normalization, newsletter overhaul, and self-service portal\n- recommendations: Add 2D series/anime ratios, tag exclusion, and early-drop penalties\n- hygiene: Preserve empty canonical tv root and break duplicate merge ties deterministically\n- streaming: Stream Consumet fallback progressively instead of blocking on full remux",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/FaserF/jellyfin-streamhub/releases/download/v1.4.10/animekai.zip",
+        "checksum": "e599a90e5af007e75adec44c52657ded",
+        "timestamp": "2026-12-27T12:36:56Z"
+      },
+      {
+        "version": "1.4.10.0",
+        "changelog": "- availability: Check all StreamHub providers with scoped Prowlarr queries and caching\n- streaming: Deprioritize watermarked anime sources (opt-out, zero re-encode)\n- api: Add StreamHub/resolve, AiSearch/Search & Evening/Digest aliases, bump Common 11.4.0\n- policy,availability: Add StreamHubPolicyGate, Emby adapter, and Upgrades API\n- availability: Add Seerr-style multi-source availability service and API\n- newsletter: Add LibraryBadgeResolver SSoT and configurable mapping spec\n- recommendations,newsletter: Loop 3 engagement-weighted ratios, era affinity, warm local-pick fix, BoxSet/Playlists guard, fast Digest cache reuse\n- recommendations,newsletter: Upgrade to Common 11.1.0, Spec v2.0, adaptive cache, 3-section digest, and opt-in watched filter\n- exclusions,newsletter: Harden global exclusions, Fate slug normalization, newsletter overhaul, and self-service portal\n- recommendations: Add 2D series/anime ratios, tag exclusion, and early-drop penalties\n- hygiene: Preserve empty canonical tv root and break duplicate merge ties deterministically\n- streaming: Stream Consumet fallback progressively instead of blocking on full remux",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/FaserF/jellyfin-streamhub/releases/download/v1.4.10/animekai.zip",
+        "checksum": "e599a90e5af007e75adec44c52657ded",
+        "timestamp": "2026-12-27T12:36:56Z"
+      },
+      {
         "version": "1.4.9.0",
         "changelog": "- playback: Remove MKV->HLS Range redirect, add no-buffering headers, guard disconnects",
         "targetAbi": "10.10.0.0",
