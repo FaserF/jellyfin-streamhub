@@ -82,6 +82,9 @@ internal static partial class CanonicalTvRootHelper
                 .OrderByDescending(e => HasRealVideo(e.Dir))
                 .ThenBy(e => GetRootPriority(e.Root))
                 .ThenByDescending(e => CountMediaFiles(e.Dir))
+                .ThenByDescending(e => YearSuffixRx.IsMatch(Path.GetFileName(e.Dir)))
+                .ThenByDescending(e => e.NormTitle.Length)
+                .ThenBy(e => Path.GetFileName(e.Dir), StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             var canonical = members[0].Dir;

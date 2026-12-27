@@ -230,7 +230,7 @@ internal static partial class CanonicalTvRootHelper
                     var mediaCount = CountMediaFiles(dir);
                     var effectiveRootBonus = hasReal
                         ? rootBonus + 300
-                        : (rootPriority == 0 && mediaCount <= 1 ? 5 : rootBonus + Math.Min(mediaCount, 50));
+                        : (rootPriority == 0 && mediaCount == 1 ? 5 : rootBonus + Math.Min(mediaCount, 50));
 
                     scored.Add((dir, score + effectiveRootBonus));
                 }
