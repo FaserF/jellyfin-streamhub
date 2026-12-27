@@ -169,7 +169,7 @@ internal static class UnifiedAvailabilityDirectAdapter
                     Notes: $"Direct {v.Source.Name} ({v.Videos.Count} video(s))"));
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             MarkNegative(negKey);
             warnings.Add($"direct-film: {ex.Message}");
@@ -261,7 +261,7 @@ internal static class UnifiedAvailabilityDirectAdapter
                             .ToList();
                     }
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     warnings.Add($"direct:{providerResult.Id}: {ex.Message}");
                 }
@@ -289,7 +289,7 @@ internal static class UnifiedAvailabilityDirectAdapter
                 MarkNegative(negKey);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             MarkNegative(negKey);
             warnings.Add($"direct-anime: {ex.Message}");

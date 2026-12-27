@@ -136,7 +136,7 @@ public sealed partial class UnifiedAvailabilityService
                 }
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             warnings.Add($"seerr: {ex.Message}");
         }
@@ -164,11 +164,15 @@ public sealed partial class UnifiedAvailabilityService
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
+            var proxyKey = !string.IsNullOrWhiteSpace(config.ConsumetProxyApiKey)
+                ? config.ConsumetProxyApiKey.Trim()
+                : Environment.GetEnvironmentVariable("CONSUMET_PROXY_API_KEY")?.Trim();
+
             (string? Id, string? Title) top = default;
             foreach (var q in queries)
             {
-                var searchUrl = $"{baseUrl}/anime/{Uri.EscapeDataString(provider)}/search/{Uri.EscapeDataString(q!)}";
-                using var resp = await _httpClient.GetAsync(searchUrl, cts.Token).ConfigureAwait(false);
+                using var req = CreateConsumetRequest($"{baseUrl}/anime/{Uri.EscapeDataString(provider)}/search/{Uri.EscapeDataString(q!)}", proxyKey);
+                using var resp = await _httpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode)
                 {
                     warnings.Add($"consumet({provider}): HTTP {(int)resp.StatusCode}");
@@ -199,7 +203,8 @@ public sealed partial class UnifiedAvailabilityService
             int? epCount = null;
             bool hasDistinctDub = false;
             var qualities = new List<string>();
-            using var infoResp = await _httpClient.GetAsync($"{baseUrl}/anime/{Uri.EscapeDataString(provider)}/info/{Uri.EscapeDataString(top.Id)}", cts.Token).ConfigureAwait(false);
+            using var infoReq = CreateConsumetRequest($"{baseUrl}/anime/{Uri.EscapeDataString(provider)}/info/{Uri.EscapeDataString(top.Id)}", proxyKey);
+            using var infoResp = await _httpClient.SendAsync(infoReq, cts.Token).ConfigureAwait(false);
             if (infoResp.IsSuccessStatusCode)
             {
                 using var infoDoc = JsonDocument.Parse(await infoResp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
@@ -209,8 +214,8 @@ public sealed partial class UnifiedAvailabilityService
                     var firstId = epCount > 0 && eps[0].TryGetProperty("id", out var eid) ? eid.GetString() : null;
                     if (!string.IsNullOrWhiteSpace(firstId))
                     {
-                        var subTask = _httpClient.GetStringAsync($"{baseUrl}/anime/{Uri.EscapeDataString(provider)}/stream/{Uri.EscapeDataString(firstId)}/master.m3u8?category=sub", cts.Token);
-                        var dubTask = _httpClient.GetStringAsync($"{baseUrl}/anime/{Uri.EscapeDataString(provider)}/stream/{Uri.EscapeDataString(firstId)}/master.m3u8?category=dub", cts.Token);
+                        var subTask = FetchConsumetTextAsync($"{baseUrl}/anime/{Uri.EscapeDataString(provider)}/stream/{Uri.EscapeDataString(firstId)}/master.m3u8?category=sub", proxyKey, cts.Token);
+                        var dubTask = FetchConsumetTextAsync($"{baseUrl}/anime/{Uri.EscapeDataString(provider)}/stream/{Uri.EscapeDataString(firstId)}/master.m3u8?category=dub", proxyKey, cts.Token);
                         await Task.WhenAll(subTask, dubTask).ConfigureAwait(false);
                         var subM3u8 = await subTask.ConfigureAwait(false);
                         var dubM3u8 = await dubTask.ConfigureAwait(false);
@@ -239,7 +244,7 @@ public sealed partial class UnifiedAvailabilityService
                 Score: hasDistinctDub ? 85 : 80,
                 Notes: hasDistinctDub ? $"Distinct dub & sub streams verified ({provider})" : $"Sub/JP stream only ({provider})"));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             warnings.Add($"consumet: {ex.Message}");
         }
@@ -391,7 +396,7 @@ public sealed partial class UnifiedAvailabilityService
                     Notes: string.Join(" | ", noteParts)));
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             warnings.Add($"prowlarr: {ex.Message}");
         }
@@ -400,25 +405,13 @@ public sealed partial class UnifiedAvailabilityService
     internal static bool MatchesRequestedTitle(string releaseTitle, string query, string? altTitle)
     {
         var normRelease = ConsumetTitleResolver.NormalizeComparisonKey(releaseTitle);
-        if (string.IsNullOrEmpty(normRelease))
-        {
-            return false;
-        }
-
+        if (string.IsNullOrEmpty(normRelease)) return false;
         foreach (var candidate in new[] { query, altTitle })
         {
-            if (string.IsNullOrWhiteSpace(candidate))
-            {
-                continue;
-            }
-
+            if (string.IsNullOrWhiteSpace(candidate)) continue;
             var normCand = ConsumetTitleResolver.NormalizeComparisonKey(candidate);
-            if (normCand.Length >= 4 && normRelease.Contains(normCand, StringComparison.Ordinal))
-            {
-                return true;
-            }
+            if (normCand.Length >= 4 && normRelease.Contains(normCand, StringComparison.Ordinal)) return true;
         }
-
         return false;
     }
 
@@ -446,6 +439,20 @@ public sealed partial class UnifiedAvailabilityService
         }
 
         return list.Distinct(StringComparer.OrdinalIgnoreCase).Take(4).ToList();
+    }
+
+    private static HttpRequestMessage CreateConsumetRequest(string url, string? proxyKey)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!string.IsNullOrWhiteSpace(proxyKey)) req.Headers.TryAddWithoutValidation("x-proxy-api-key", proxyKey);
+        return req;
+    }
+
+    private async Task<string> FetchConsumetTextAsync(string url, string? proxyKey, CancellationToken ct)
+    {
+        using var req = CreateConsumetRequest(url, proxyKey);
+        using var resp = await _httpClient.SendAsync(req, ct).ConfigureAwait(false);
+        return resp.IsSuccessStatusCode ? await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false) : string.Empty;
     }
 
     private static List<string> ExtractVariantUrls(string m3u8) =>
