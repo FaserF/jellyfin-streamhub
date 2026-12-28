@@ -100,6 +100,56 @@ test('hlsProxy rewritePlaylist signs variant and segment URLs when secret is set
     });
 });
 
+test('watch endpoint signs dubUrl with category=dub even when requested with category=sub', async () => {
+    const http = require('node:http');
+    const animeResolver = require('../animeResolver');
+    const origResolve = animeResolver.resolveEpisodeStream;
+    const origEnv = process.env.CONSUMET_PROXY_API_KEY;
+    const origSecret = process.env.CONSUMET_STREAM_SECRET;
+    process.env.CONSUMET_PROXY_API_KEY = 'test-key-dub-sig';
+    delete process.env.CONSUMET_STREAM_SECRET;
+
+    const indexPath = require.resolve('../index');
+    const origCache = require.cache[indexPath];
+    try {
+        animeResolver.resolveEpisodeStream = async () => ({
+            upstreamM3u8: 'https://cdn.example.com/vod/master.m3u8',
+            referer: 'https://cdn.example.com/',
+            hasDub: true,
+            durationSeconds: 1420,
+            subtitles: [{ url: 'https://cdn.example.com/en.vtt', lang: 'English' }]
+        });
+        delete require.cache[indexPath];
+        const { app: testApp } = require('../index');
+        const server = http.createServer(testApp);
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+        try {
+            const { port } = server.address();
+            const res = await fetch(`http://127.0.0.1:${port}/anime/hianime/watch/8129?category=sub`, {
+                headers: { 'x-proxy-api-key': 'test-key-dub-sig' }
+            });
+            assert.equal(res.status, 200);
+            const body = await res.json();
+            assert.ok(body.dubUrl, 'expected dubUrl');
+            const subParsed = new URL(body.sources[0].url);
+            const dubParsed = new URL(body.dubUrl);
+            assert.equal(verifyStreamSignature({ path: subParsed.pathname, query: Object.fromEntries(subParsed.searchParams.entries()) }), true);
+            assert.equal(dubParsed.searchParams.get('category'), 'dub');
+            assert.equal(verifyStreamSignature({ path: dubParsed.pathname, query: Object.fromEntries(dubParsed.searchParams.entries()) }), true);
+        } finally {
+            await new Promise((resolve) => server.close(resolve));
+        }
+    } finally {
+        animeResolver.resolveEpisodeStream = origResolve;
+        if (origCache) require.cache[indexPath] = origCache;
+        else delete require.cache[indexPath];
+        if (origEnv === undefined) delete process.env.CONSUMET_PROXY_API_KEY;
+        else process.env.CONSUMET_PROXY_API_KEY = origEnv;
+        if (origSecret === undefined) delete process.env.CONSUMET_STREAM_SECRET;
+        else process.env.CONSUMET_STREAM_SECRET = origSecret;
+    }
+});
+
 test('resolveFeedPath uses Object.hasOwn and rejects prototype keys', () => {
     assert.equal(resolveFeedPath('trending'), 'home');
     assert.equal(resolveFeedPath('most-popular'), 'most-popular');

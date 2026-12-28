@@ -131,12 +131,12 @@ app.get('/anime/:provider/watch/:episodeId', async (req, res) => {
         const exp = Math.floor(Date.now() / 1000) + 6 * 3600;
         const encProv = encodeURIComponent(provider);
         const encEp = encodeURIComponent(episodeId);
-        const signUrl = (pathPart, query) => {
-            const sig = signStreamPath(pathPart, exp, { category: cat });
-            return `${baseUrl}${pathPart}?${query}${sig ? `&exp=${exp}&sig=${sig}` : ''}`;
+        const signUrl = (pathPart, targetCategory = cat) => {
+            const sig = signStreamPath(pathPart, exp, { category: targetCategory });
+            return `${baseUrl}${pathPart}?category=${encodeURIComponent(targetCategory)}${sig ? `&exp=${exp}&sig=${sig}` : ''}`;
         };
         const masterPath = `/anime/${encProv}/stream/${encEp}/master.m3u8`;
-        const streamUrl = signUrl(masterPath, `category=${cat}`);
+        const streamUrl = signUrl(masterPath, cat);
 
         res.json({
             sources: [
@@ -146,12 +146,12 @@ app.get('/anime/:provider/watch/:episodeId', async (req, res) => {
                     quality: 'default'
                 }
             ],
-            dubUrl: entry.hasDub ? signUrl(masterPath, 'category=dub') : null,
+            dubUrl: entry.hasDub ? signUrl(masterPath, 'dub') : null,
             durationSeconds: entry.durationSeconds || null,
             intro: entry.intro || null,
             outro: entry.outro || null,
             subtitles: (entry.subtitles || []).map((s, idx) => ({
-                url: signUrl(`/anime/${encProv}/stream/${encEp}/sub_${idx}.vtt`, `category=${cat}`),
+                url: signUrl(`/anime/${encProv}/stream/${encEp}/sub_${idx}.vtt`, cat),
                 lang: s.lang
             }))
         });
