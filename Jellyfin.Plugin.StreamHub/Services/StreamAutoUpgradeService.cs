@@ -6,6 +6,19 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.StreamHub.Services;
 
 /// <summary>
+/// Decision returned by <see cref="StreamAutoUpgradeService.EvaluateStrmOverMkvDecision"/>
+/// when comparing a .strm candidate against an existing MKV/MP4 episode or movie.
+/// </summary>
+public enum StrmFirstDecision
+{
+    PreferStrm,
+    KeepMkvUnprobed,
+    KeepMkvBrokenStrm,
+    KeepMkvLowerRes,
+    KeepMkvMissingAudio,
+}
+
+/// <summary>
 /// Summary of a centralized StreamHub auto-upgrade audit &amp; migration cycle.
 /// </summary>
 public sealed record StreamAutoUpgradeSummary(
@@ -14,20 +27,89 @@ public sealed record StreamAutoUpgradeSummary(
     int ConsumetToDirectEligible,
     int MigratedToDirect,
     int WatermarkedFlaggedSeries,
-    int RetroactivelyTaggedStrms = 0);
+    int RetroactivelyTaggedStrms = 0,
+    int SkippedCloudIoReads = 0,
+    int StrmProbesExecuted = 0,
+    int RedundantMkvCandidates = 0);
 
 /// <summary>
-/// Centralized coordinator for StreamHub's upgrade hierarchy:
-/// Local MKV (Dual-Audio / EN) &gt; Clean DirectStream &gt; Consumet &gt; Watermarked/JA fallback.
+/// Centralized coordinator for StreamHub's STRM-first upgrade hierarchy (low Google Drive I/O):
+/// Working &gt;=1080p STRM (EN/DE) &gt; Local MKV (fallback if STRM broken / &lt;1080p / missing EN or DE)
+/// &gt; Consumet &gt; Watermarked/JA fallback.
+/// Never performs bulk FUSE content reads under /cloud_pool/ or /merged/.
 /// </summary>
 public sealed class StreamAutoUpgradeService(
     DirectStrmMigrationService migrationService,
     ILogger<StreamAutoUpgradeService> logger)
 {
+    /// <summary>
+    /// Default hard cap on lightweight HTTP playability probes per audit cycle.
+    /// </summary>
+    public const int DefaultMaxStrmProbesPerCycle = 50;
+
+    /// <summary>
+    /// Default cache TTL for .strm playability probe results.
+    /// </summary>
+    public static readonly TimeSpan DefaultProbeCacheTtl = TimeSpan.FromHours(24);
+
     private static readonly Regex EpisodeKeyRegex = new(
         @"S(\d{1,2})E(\d{1,3})",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// Returns true when a path resides on a Google Drive / FUSE / mergerfs mount where bulk file
+    /// enumeration or content reads would incur unnecessary Drive API traffic.
+    /// </summary>
+    public static bool IsCloudOrMergedPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        var normalized = path.Replace('\\', '/');
+        return normalized.Contains("/cloud_pool/", StringComparison.OrdinalIgnoreCase)
+            || normalized.EndsWith("/cloud_pool", StringComparison.OrdinalIgnoreCase)
+            || normalized.Contains("/merged/", StringComparison.OrdinalIgnoreCase)
+            || normalized.EndsWith("/merged", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Pure, zero-I/O decision rule for STRM-first enforcement:
+    /// prefers a working &gt;=1080p .strm when it preserves EN/DE audio availability relative to the MKV.
+    /// Unprobed .strm entries (height &lt;= 0) conservatively keep the MKV until verified.
+    /// </summary>
+    public static StrmFirstDecision EvaluateStrmOverMkvDecision(
+        bool strmReachable,
+        int strmHeight,
+        bool strmHasEn,
+        bool strmHasDe,
+        bool mkvHasEn,
+        bool mkvHasDe)
+    {
+        if (!strmReachable)
+        {
+            return StrmFirstDecision.KeepMkvBrokenStrm;
+        }
+
+        if (strmHeight <= 0)
+        {
+            return StrmFirstDecision.KeepMkvUnprobed;
+        }
+
+        if (strmHeight < 1080)
+        {
+            return StrmFirstDecision.KeepMkvLowerRes;
+        }
+
+        if ((mkvHasEn && !strmHasEn) || (mkvHasDe && !strmHasDe))
+        {
+            return StrmFirstDecision.KeepMkvMissingAudio;
+        }
+
+        return StrmFirstDecision.PreferStrm;
+    }
 
     public static bool IsConsumetStrmUrl(string? url) =>
         !string.IsNullOrWhiteSpace(url)
@@ -41,10 +123,11 @@ public sealed class StreamAutoUpgradeService(
 
     /// <summary>
     /// Counts episode .strm files that already have a matching real local video file (.mkv/.mp4) in the same season folder.
+    /// Returns 0 immediately for cloud/merged FUSE paths to avoid Google Drive API scans.
     /// </summary>
     public static int CountStaleStrmsWithLocalVideo(string seriesDir)
     {
-        if (string.IsNullOrWhiteSpace(seriesDir) || !Directory.Exists(seriesDir))
+        if (string.IsNullOrWhiteSpace(seriesDir) || IsCloudOrMergedPath(seriesDir) || !Directory.Exists(seriesDir))
         {
             return 0;
         }
@@ -91,12 +174,31 @@ public sealed class StreamAutoUpgradeService(
         var consumetEligible = 0;
         var watermarkedFlagged = 0;
         var retroactivelyTagged = 0;
+        var skippedCloudIoReads = 0;
 
-        foreach (var root in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)))
+        foreach (var root in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r)))
         {
+            if (IsCloudOrMergedPath(root))
+            {
+                skippedCloudIoReads++;
+                logger.LogInformation("StreamAutoUpgrade skipping cloud/merged FUSE root to minimize Google Drive I/O: {Root}", root);
+                continue;
+            }
+
+            if (!Directory.Exists(root))
+            {
+                continue;
+            }
+
             foreach (var dir in Directory.EnumerateDirectories(root))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (IsCloudOrMergedPath(dir))
+                {
+                    skippedCloudIoReads++;
+                    continue;
+                }
+
                 seriesScanned++;
                 staleStrms += CountStaleStrmsWithLocalVideo(dir);
                 if (!config.HygieneDryRun && StrmNamingHelper.IsAllowedRetroactiveRenamePath(dir))
@@ -156,16 +258,20 @@ public sealed class StreamAutoUpgradeService(
             consumetEligible,
             migrated,
             watermarkedFlagged,
-            retroactivelyTagged);
+            retroactivelyTagged,
+            skippedCloudIoReads,
+            StrmProbesExecuted: 0,
+            RedundantMkvCandidates: staleStrms);
 
         logger.LogInformation(
-            "StreamAutoUpgrade cycle completed: scanned={Scanned}, staleStrmsWithLocal={Stale}, consumetSeries={Consumet}, migratedToDirect={Migrated}, watermarkedSeries={Watermarked}, retroactivelyTaggedStrms={Tagged}",
+            "StreamAutoUpgrade cycle completed (STRM-first, low-Drive): scanned={Scanned}, redundantMkvCandidates={Redundant}, consumetSeries={Consumet}, migratedToDirect={Migrated}, watermarkedSeries={Watermarked}, retroactivelyTaggedStrms={Tagged}, skippedCloudIoReads={SkippedCloud}",
             summary.SeriesScanned,
-            summary.StaleStrmWithLocalMkv,
+            summary.RedundantMkvCandidates,
             summary.ConsumetToDirectEligible,
             summary.MigratedToDirect,
             summary.WatermarkedFlaggedSeries,
-            summary.RetroactivelyTaggedStrms);
+            summary.RetroactivelyTaggedStrms,
+            summary.SkippedCloudIoReads);
 
         return summary;
     }

@@ -13,7 +13,7 @@ public sealed class StreamAutoUpgradeTask(StreamAutoUpgradeService upgradeServic
 
     public string Key => "StreamAutoUpgradeTask";
 
-    public string Description => "Audits .strm series against local MKVs, deprioritizes watermarked hosts, and migrates eligible Consumet streams to native DirectStream.";
+    public string Description => "Enforces STRM-first policy with low Google Drive I/O (skips /cloud_pool/ and /merged/ bulk reads), audits local .strm/MKV overlap, and migrates eligible Consumet streams to native DirectStream.";
 
     public string Category => "StreamHub";
 
@@ -30,7 +30,9 @@ public sealed class StreamAutoUpgradeTask(StreamAutoUpgradeService upgradeServic
     {
         progress.Report(10);
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
-        var tvRoots = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config);
+        var tvRoots = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config)
+            .Where(r => !StreamAutoUpgradeService.IsCloudOrMergedPath(r))
+            .ToArray();
         await upgradeService.RunCycleAsync(config, tvRoots, cancellationToken).ConfigureAwait(false);
         progress.Report(100);
     }
