@@ -40,19 +40,24 @@ public sealed partial class AnimeGapFillService
 
         var animekaiRoot = AnimeStorageLinker.ResolveTvStorageRoot(
             !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai");
-        var candidateRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (Directory.Exists(animekaiRoot))
+        var normAnimekai = animekaiRoot.Replace('\\', '/').TrimEnd('/');
+        var normSeriesPath = series.Path.Replace('\\', '/').TrimEnd('/');
+
+        // Never let a StreamHub (.strm) folder delete episodes from canonical /data/tv or Emby federated roots.
+        if (!string.IsNullOrWhiteSpace(normAnimekai) &&
+            normSeriesPath.StartsWith(normAnimekai + "/", StringComparison.OrdinalIgnoreCase))
         {
-            candidateRoots.Add(animekaiRoot);
+            return 0;
         }
 
-        foreach (var r in tvRoots)
+        // Only prune duplicate .strm files inside the lower-priority StreamHub animekaiRoot;
+        // never delete gap-fill or [EmbyEpisode-*] .strm files out of canonical /data/tv or Emby roots.
+        if (string.IsNullOrWhiteSpace(animekaiRoot) || !Directory.Exists(animekaiRoot))
         {
-            if (!string.IsNullOrWhiteSpace(r) && Directory.Exists(r))
-            {
-                candidateRoots.Add(r);
-            }
+            return 0;
         }
+
+        var candidateRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { animekaiRoot };
 
         var seriesFolderName = Path.GetFileName(series.Path);
         var cleanSeriesKey = NormalizeShowKey(series.Name ?? seriesFolderName);
@@ -87,7 +92,8 @@ public sealed partial class AnimeGapFillService
             foreach (var strm in Directory.EnumerateFiles(siblingDir, "*.strm", SearchOption.AllDirectories))
             {
                 var fileName = Path.GetFileName(strm);
-                if (fileName.Contains(EnDubTag, StringComparison.OrdinalIgnoreCase))
+                if (fileName.Contains(EnDubTag, StringComparison.OrdinalIgnoreCase) ||
+                    fileName.Contains("[EmbyEpisode-", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
