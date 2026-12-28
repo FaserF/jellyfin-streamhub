@@ -89,7 +89,7 @@ public class AnimeSyncTask : IScheduledTask
                 "/data/.quarantine/duplicates",
                 _logger);
             PruneDynamicAnimeStrmTask.RewriteHairpinLoopbackStrms(
-                localTvRoots.Concat(strmRoots).Concat(new[] { "/data/emby/profiles" }),
+                localTvRoots.Concat(strmRoots),
                 config.PublicServerUrl,
                 _logger);
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.PruneExcludedShows(

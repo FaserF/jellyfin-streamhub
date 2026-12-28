@@ -71,8 +71,8 @@ internal static class DirectArrHelper
                 foreach (var a in page.Items)
                 {
                     var idStr = a.Id.ToString(CultureInfo.InvariantCulture);
-                    // Explicit Seerr/*Arr Newznab searches must not be blocked by auto-trending ConsumetMinYear.
-                    if (IsExcludedDirectAnime(a, idStr, sNum, minYear: 0, excludedTokens))
+                    var effectiveMinYear = StreamHubPolicyGate.ResolveEffectiveMinYear(config);
+                    if (IsExcludedDirectAnime(a, idStr, sNum, effectiveMinYear, excludedTokens))
                     {
                         logger.LogDebug("DirectArrHelper: skipping excluded/invalid candidate '{Title}' (AniList {Id}, year={Year}, season={Season})", a.Title, idStr, a.Year, sNum);
                         continue;
@@ -305,7 +305,7 @@ internal static class DirectArrHelper
         }
 
         var safeTitle = SanitizePath(title);
-        var tvRoots = CanonicalTvRootHelper.GetAllTvRoots(config);
+        var tvRoots = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config);
         var existingCanonical = CanonicalTvRootHelper.FindCanonicalSeriesDir(
             tvRoots,
             new CanonicalTvRootHelper.SeriesIds(tmdbId, tvdbId, null, aniListId.ToString(CultureInfo.InvariantCulture)),

@@ -195,21 +195,34 @@ internal static partial class ConsumetEpisodeFallbackEnricher
             $@"S0*{seasonNumber}E0*{episodeNumber}(?!\d)",
             RegexOptions.IgnoreCase);
 
-        var allowed = splitMulti
-            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                $"{keepFileNameBase} - [English (Dub)].strm",
-                $"{keepFileNameBase} - [Japanese (Sub)].strm"
-            }
-            : new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                $"{keepFileNameBase}.strm"
-            };
+        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (splitMulti)
+        {
+            var dubRaw = $"{keepFileNameBase} - [English (Dub)]";
+            var subRaw = $"{keepFileNameBase} - [Japanese (Sub)]";
+            allowed.Add($"{dubRaw}.strm");
+            allowed.Add($"{subRaw}.strm");
+            allowed.Add($"{Services.StrmNamingHelper.BuildTaggedStrmBaseName(dubRaw, hasDub: true, hasSub: true)}.strm");
+            allowed.Add($"{Services.StrmNamingHelper.BuildTaggedStrmBaseName(subRaw, hasDub: false, hasSub: true)}.strm");
+        }
+        else
+        {
+            allowed.Add($"{keepFileNameBase}.strm");
+            allowed.Add($"{Services.StrmNamingHelper.BuildTaggedStrmBaseName(keepFileNameBase, hasDub: true, hasSub: true)}.strm");
+            allowed.Add($"{Services.StrmNamingHelper.BuildTaggedStrmBaseName(keepFileNameBase, hasDub: false, hasSub: true)}.strm");
+            allowed.Add($"{Services.StrmNamingHelper.BuildTaggedStrmBaseName(keepFileNameBase, hasDub: true, hasSub: false)}.strm");
+        }
 
         foreach (var strm in Directory.EnumerateFiles(seasonDir, "*.strm"))
         {
             var name = Path.GetFileName(strm);
             if (!epPattern.IsMatch(name) || allowed.Contains(name))
+            {
+                continue;
+            }
+
+            // Never delete federated Emby episode pointers.
+            if (name.Contains("[EmbyEpisode-", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -244,8 +257,13 @@ internal static partial class ConsumetEpisodeFallbackEnricher
         var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             $"{keepFileNameBase}.strm",
+            $"{Services.StrmNamingHelper.BuildTaggedStrmBaseName(keepFileNameBase, hasDub: true, hasSub: true)}.strm",
+            $"{Services.StrmNamingHelper.BuildTaggedStrmBaseName(keepFileNameBase, hasDub: false, hasSub: true)}.strm",
+            $"{Services.StrmNamingHelper.BuildTaggedStrmBaseName(keepFileNameBase, hasDub: true, hasSub: false)}.strm",
             $"{keepFileNameBase} - [English (Dub)].strm",
             $"{keepFileNameBase} - [Japanese (Sub)].strm",
+            $"{Services.StrmNamingHelper.BuildTaggedStrmBaseName($"{keepFileNameBase} - [English (Dub)]", hasDub: true, hasSub: true)}.strm",
+            $"{Services.StrmNamingHelper.BuildTaggedStrmBaseName($"{keepFileNameBase} - [Japanese (Sub)]", hasDub: false, hasSub: true)}.strm",
             "movie.strm",
             "trailer.strm"
         };
@@ -253,7 +271,7 @@ internal static partial class ConsumetEpisodeFallbackEnricher
         foreach (var strm in Directory.EnumerateFiles(movieDir, "*.strm"))
         {
             var name = Path.GetFileName(strm);
-            if (allowed.Contains(name))
+            if (allowed.Contains(name) || name.Contains("[EmbyMovie-", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }

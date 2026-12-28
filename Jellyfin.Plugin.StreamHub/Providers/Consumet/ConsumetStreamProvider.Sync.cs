@@ -223,15 +223,17 @@ public partial class ConsumetStreamProvider
                             nfoHints: nfoHints).ConfigureAwait(false)
                         : null;
 
-                    // Only apply MinYear filtering to non-subscribed auto-trending discovery.
-                    if (StreamHubPolicyGate.ShouldBlockYear(config, enriched?.Year, isSubscribed, blockUnknownYear: true))
+                    // Enforce MinYear strictly across auto-trending AND subscribed Consumet sync paths.
+                    // Only block unknown years for non-subscribed discovery so valid new-season shows aren't dropped.
+                    if (StreamHubPolicyGate.ShouldBlockYear(config, enriched?.Year, isExplicitSeerrRequest: false, blockUnknownYear: !isSubscribed))
                     {
                         _logger.LogInformation(
-                            "Skipping trending show {Title} ({Slug}) due to MinYear {MinYear} (resolved year: {Year}).",
+                            "Skipping show {Title} ({Slug}) due to MinYear {MinYear} (resolved year: {Year}, subscribed: {Subscribed}).",
                             rawShowTitle,
                             showSlug,
                             minYear,
-                            enriched?.Year?.ToString() ?? "unknown");
+                            enriched?.Year?.ToString() ?? "unknown",
+                            isSubscribed);
                         return totalSynced;
                     }
 
@@ -276,9 +278,9 @@ public partial class ConsumetStreamProvider
                         episodeOffset = dynOffset;
                         isDynamicSpecial = dynSpecial;
                         safeTitle = Sanitize(showTitle);
-                        var allRoots = CanonicalTvRootHelper.GetAllTvRoots(config);
+                        var localRoots = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config);
                         var canonicalDir = CanonicalTvRootHelper.FindCanonicalSeriesDir(
-                            allRoots,
+                            localRoots,
                             new CanonicalTvRootHelper.SeriesIds(enriched.TmdbId, enriched.TvdbId, enriched.ImdbId, null),
                             enriched.Title ?? showTitle,
                             enriched.Year);
@@ -288,9 +290,9 @@ public partial class ConsumetStreamProvider
                     }
                     else if (nfoHints is not null)
                     {
-                        var allRootsFallback = CanonicalTvRootHelper.GetAllTvRoots(config);
+                        var localRootsFallback = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config);
                         var canonicalFallback = CanonicalTvRootHelper.FindCanonicalSeriesDir(
-                            allRootsFallback,
+                            localRootsFallback,
                             new CanonicalTvRootHelper.SeriesIds(nfoHints.TmdbId, nfoHints.TvdbId, nfoHints.ImdbId, null),
                             showTitle,
                             nfoHints.Year);

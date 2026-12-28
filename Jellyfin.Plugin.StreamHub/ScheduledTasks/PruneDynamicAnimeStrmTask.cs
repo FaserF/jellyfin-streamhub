@@ -75,7 +75,7 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
         var localCleanup = LocalDuplicateQuarantineHelper.Run(localTvRoots, localMovieRoots, "/data/.quarantine/duplicates", _logger);
         removed += localCleanup.RemovedMediathekDuplicates;
         var rewrittenLoopback = RewriteHairpinLoopbackStrms(
-            localTvRoots.Concat(roots).Concat(new[] { "/data/emby/profiles" }),
+            localTvRoots.Concat(roots),
             config.PublicServerUrl,
             _logger);
         var unlocked = Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localTvRoots, _logger);

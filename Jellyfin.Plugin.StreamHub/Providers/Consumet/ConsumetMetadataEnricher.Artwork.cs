@@ -175,16 +175,24 @@ internal static partial class ConsumetMetadataEnricher
         var splitMulti = hasDub && (Plugin.Instance?.Configuration?.EnableMultiVersionFiles == true);
         if (!splitMulti)
         {
-            await Jellyfin.Plugin.StreamHub.Services.AnimeStorageLinker.WriteIfChangedAsync(single, cleanBase, ct).ConfigureAwait(false);
             var oldUntagged = Path.Combine(dir, $"{baseName}.strm");
-            if (!string.Equals(oldUntagged, single, StringComparison.OrdinalIgnoreCase) && File.Exists(oldUntagged))
+            var allowRenameInPlace = Jellyfin.Plugin.StreamHub.Services.StrmNamingHelper.IsAllowedRetroactiveRenamePath(dir);
+            if (!allowRenameInPlace && File.Exists(oldUntagged))
+            {
+                // Preserve existing untagged .strm path outside /data/animekai/ to keep Jellyfin BaseItem GUIDs and UserData intact.
+                await Jellyfin.Plugin.StreamHub.Services.AnimeStorageLinker.WriteIfChangedAsync(oldUntagged, cleanBase, ct).ConfigureAwait(false);
+                return;
+            }
+
+            await Jellyfin.Plugin.StreamHub.Services.AnimeStorageLinker.WriteIfChangedAsync(single, cleanBase, ct).ConfigureAwait(false);
+            if (allowRenameInPlace && !string.Equals(oldUntagged, single, StringComparison.OrdinalIgnoreCase) && File.Exists(oldUntagged))
             {
                 File.Delete(oldUntagged);
             }
             var oldDub = Path.Combine(dir, $"{baseName} - [English (Dub)].strm");
             var oldSub = Path.Combine(dir, $"{baseName} - [Japanese (Sub)].strm");
-            if (File.Exists(oldDub)) File.Delete(oldDub);
-            if (File.Exists(oldSub)) File.Delete(oldSub);
+            if (allowRenameInPlace && File.Exists(oldDub)) File.Delete(oldDub);
+            if (allowRenameInPlace && File.Exists(oldSub)) File.Delete(oldSub);
             return;
         }
 

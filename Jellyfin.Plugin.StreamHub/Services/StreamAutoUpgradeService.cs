@@ -99,7 +99,7 @@ public sealed class StreamAutoUpgradeService(
                 cancellationToken.ThrowIfCancellationRequested();
                 seriesScanned++;
                 staleStrms += CountStaleStrmsWithLocalVideo(dir);
-                if (!config.HygieneDryRun)
+                if (!config.HygieneDryRun && StrmNamingHelper.IsAllowedRetroactiveRenamePath(dir))
                 {
                     retroactivelyTagged += StrmNamingHelper.EnsureTaggedStrmFilesInDirectory(dir, dryRun: false);
                 }

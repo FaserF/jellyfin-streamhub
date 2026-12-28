@@ -35,4 +35,17 @@ public class StreamHubPolicyGateTests
         Assert.True(UnifiedAvailabilityProviders.IsUpgradeOver(uhd2160, "1080p", currentHasDub: true));
         Assert.False(UnifiedAvailabilityProviders.IsUpgradeOver(sub720, "1080p", currentHasDub: false));
     }
+
+    [Fact]
+    public void ShouldBlockYear_EnforcesConsumetMinYear2012Strictly()
+    {
+        var cfg = new PluginConfiguration { ConsumetMinYear = 2012, RecommendationMinYear = 0 };
+        Assert.True(StreamHubPolicyGate.ShouldBlockYear(cfg, 1981, isExplicitSeerrRequest: false, blockUnknownYear: false));
+        Assert.True(StreamHubPolicyGate.ShouldBlockYear(cfg, 2006, isExplicitSeerrRequest: false, blockUnknownYear: false));
+        Assert.False(StreamHubPolicyGate.ShouldBlockYear(cfg, 2012, isExplicitSeerrRequest: false, blockUnknownYear: true));
+        Assert.False(StreamHubPolicyGate.ShouldBlockYear(cfg, 2026, isExplicitSeerrRequest: false, blockUnknownYear: true));
+        Assert.True(StreamHubPolicyGate.ShouldBlockYear(cfg, null, isExplicitSeerrRequest: false, blockUnknownYear: true));
+        Assert.False(StreamHubPolicyGate.ShouldBlockYear(cfg, null, isExplicitSeerrRequest: false, blockUnknownYear: false));
+        Assert.False(StreamHubPolicyGate.ShouldBlockYear(cfg, 2006, isExplicitSeerrRequest: true, blockUnknownYear: true));
+    }
 }

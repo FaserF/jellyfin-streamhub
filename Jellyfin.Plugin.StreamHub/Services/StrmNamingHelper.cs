@@ -77,12 +77,45 @@ public static class StrmNamingHelper
     }
 
     /// <summary>
+    /// Retroactive in-place .strm renaming is ONLY permitted under /data/animekai/ (never /data/tv/
+    /// or /data/emby/profiles/) so Jellyfin BaseItem GUIDs and UserData watch states are preserved.
+    /// </summary>
+    public static bool IsAllowedRetroactiveRenamePath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        var norm = path.Replace('\\', '/');
+        if (norm.Contains("/emby/profiles/", StringComparison.OrdinalIgnoreCase)
+            || norm.Contains("[EmbyEpisode-", StringComparison.OrdinalIgnoreCase)
+            || norm.Contains("[EmbySeries-", StringComparison.OrdinalIgnoreCase)
+            || norm.Contains("[EmbyMovie-", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (norm.Contains("/data/tv/", StringComparison.OrdinalIgnoreCase)
+            || norm.EndsWith("/data/tv", StringComparison.OrdinalIgnoreCase)
+            || norm.Contains("/merged/tv/", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return norm.Contains("/data/animekai/", StringComparison.OrdinalIgnoreCase)
+            || norm.EndsWith("/data/animekai", StringComparison.OrdinalIgnoreCase)
+            || norm.Contains("/animekai/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Retroactively renames untagged .strm files (and matching sibling .nfo/-thumb.jpg/.srt/.vtt)
-    /// inside a series or movie directory. Trailer files and already-tagged files are skipped.
+    /// inside an allowed AnimeKai directory. Trailer files, Emby federated files, /data/tv/, and
+    /// already-tagged files are strictly skipped.
     /// </summary>
     public static int EnsureTaggedStrmFilesInDirectory(string dir, bool dryRun = false)
     {
-        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir) || !IsAllowedRetroactiveRenamePath(dir))
         {
             return 0;
         }
@@ -110,6 +143,11 @@ public static class StrmNamingHelper
         {
             var parent = Path.GetDirectoryName(strmPath);
             if (string.IsNullOrEmpty(parent))
+            {
+                continue;
+            }
+
+            if (!IsAllowedRetroactiveRenamePath(strmPath))
             {
                 continue;
             }
