@@ -9,6 +9,22 @@
     "imageUrl": "https://raw.githubusercontent.com/FaserF/jellyfin-streamhub/main/Jellyfin.Plugin.StreamHub/thumb.png",
     "versions": [
       {
+        "version": "1.4.12.0",
+        "changelog": "- strm: Restore public HTTPS URLs instead of rewriting to 127.0.0.1:8096 for remote DirectPlay\n- security: Remediate CodeQL alerts\n- codeql: Enable push and workflow_dispatch triggers\n- security: Roll out PR diff gitleaks and strict security scanner",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/FaserF/jellyfin-streamhub/releases/download/v1.4.12/animekai.zip",
+        "checksum": "98a8ddf5507c51c84721a62071f9fb46",
+        "timestamp": "2026-12-28T19:27:32Z"
+      },
+      {
+        "version": "1.4.12.0",
+        "changelog": "- strm: Restore public HTTPS URLs instead of rewriting to 127.0.0.1:8096 for remote DirectPlay\n- security: Remediate CodeQL alerts\n- codeql: Enable push and workflow_dispatch triggers\n- security: Roll out PR diff gitleaks and strict security scanner",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/FaserF/jellyfin-streamhub/releases/download/v1.4.12/animekai.zip",
+        "checksum": "98a8ddf5507c51c84721a62071f9fb46",
+        "timestamp": "2026-12-28T19:27:32Z"
+      },
+      {
         "version": "1.4.11.0",
         "changelog": "- strm: Enforce STRM-wins policy, 5-tier Anime language priority, and [WEBDL-1080p][STRM] tagging\n- streamhub: Guard hygiene/quarantine, enforce MinYear on Newznab & gap-fill, HLS fallback on low disk\n- consumet-proxy: Sign dubUrl with category=dub instead of request category\n- strm: Isolate Emby/tv roots, stop in-place renames, fix dup cleanup, and enforce MinYear\n- newznab: Stop queuing PendingRelease on empty Arr searches\n- gapfill: Never delete canonical /data/tv or Emby.strm files from animekai root\n- consumet: Configurable title language (default en) and protect real media from exclusion pruning",
         "targetAbi": "10.10.0.0",
