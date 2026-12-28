@@ -107,7 +107,7 @@ internal static class DirectArrHelper
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                logger.LogDebug(ex, "Direct Anime Newznab search failed for '{Query}'", resolvedQuery);
+                logger.LogDebug(ex, "Direct Anime Newznab search failed for '{Query}'", LogSanitizer.Sanitize(resolvedQuery));
             }
         }
 
@@ -152,7 +152,7 @@ internal static class DirectArrHelper
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                logger.LogDebug(ex, "Direct Film Newznab search failed for '{Query}'", resolvedQuery);
+                logger.LogDebug(ex, "Direct Film Newznab search failed for '{Query}'", LogSanitizer.Sanitize(resolvedQuery));
             }
         }
 
@@ -300,7 +300,7 @@ internal static class DirectArrHelper
         var excludedTokens = Providers.Consumet.ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows);
         if (Providers.Consumet.ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, title, fallbackTitle, aniListId.ToString(CultureInfo.InvariantCulture)))
         {
-            logger.LogInformation("Skipping excluded DirectAnime fulfillment for {Title} (AniList {AniListId}).", title, aniListId);
+            logger.LogInformation("Skipping excluded DirectAnime fulfillment for {Title} (AniList {AniListId}).", LogSanitizer.Sanitize(title), aniListId);
             return (string.Empty, 0);
         }
 

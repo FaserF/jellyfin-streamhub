@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Features.Streaming.Configuration;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Features.Streaming;
 
@@ -160,7 +161,7 @@ public sealed class LiveTvPlaylistService(SafeHttp http, ILogger<LiveTvPlaylistS
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogWarning(ex, "Failed to fetch Live TV source {SourceId}", sourceId);
+            logger.LogWarning(ex, "Failed to fetch Live TV source {SourceId}", LogSanitizer.Sanitize(sourceId));
             var failed = new CachedPlaylist([], null, DateTime.UtcNow, ex.Message);
             _cache[sourceId] = failed;
             return failed;

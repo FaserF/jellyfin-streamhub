@@ -98,7 +98,7 @@ internal static partial class MkvRemuxHelper
                         // stderr drain is best-effort only
                     }
 
-                    logger.LogWarning("Consumet live MKV produced no data ({Reason}) for {Provider}/{Ep} source={Src}; {Next}{Err}", headTimedOut ? "timeout" : "exit", provider, episodeId, sourceCat, sourceCat == "dub" ? "falling back to sub" : "retrying", string.IsNullOrEmpty(errTail) ? string.Empty : $" | stderr={errTail}");
+                    logger.LogWarning("Consumet live MKV produced no data ({Reason}) for {Provider}/{Ep} source={Src}; {Next}{Err}", headTimedOut ? "timeout" : "exit", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(sourceCat), sourceCat == "dub" ? "falling back to sub" : "retrying", string.IsNullOrEmpty(errTail) ? string.Empty : $" | stderr={LogSanitizer.Sanitize(errTail)}");
                     InputCache.TryRemove($"{provider}_{episodeId}_{sourceCat}", out _);
                     dynamicResolver?.Invalidate(provider, episodeId, sourceCat);
                     if (sourceCat == "dub")
@@ -125,7 +125,7 @@ internal static partial class MkvRemuxHelper
                 if (proc.ExitCode != 0)
                 {
                     var err = await stderrTask.ConfigureAwait(false);
-                    logger.LogWarning("Consumet live MKV stream exited with {Code} for {Provider}/{Ep}: {Err}", proc.ExitCode, provider, episodeId, err);
+                    logger.LogWarning("Consumet live MKV stream exited with {Code} for {Provider}/{Ep}: {Err}", proc.ExitCode, LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(err));
                 }
 
                 return true;
@@ -276,7 +276,7 @@ internal static partial class MkvRemuxHelper
 
         if (IsInConsumetNegativeCache(provider, episodeId, cat) && dynamicResolver is null)
         {
-            logger.LogDebug("ConsumetNegativeCache hit for {Provider}/{Ep} ({Cat}); failing fast.", provider, episodeId, cat);
+            logger.LogDebug("ConsumetNegativeCache hit for {Provider}/{Ep} ({Cat}); failing fast.", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(cat));
             return null;
         }
 
@@ -292,7 +292,7 @@ internal static partial class MkvRemuxHelper
 
             if (!await globalGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
             {
-                logger.LogDebug("Skipping prefetch for {Provider}/{Ep} ({Cat}): active remux already running.", provider, episodeId, cat);
+                logger.LogDebug("Skipping prefetch for {Provider}/{Ep} ({Cat}): active remux already running.", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(cat));
                 return null;
             }
         }
@@ -334,7 +334,7 @@ internal static partial class MkvRemuxHelper
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
-                    logger.LogWarning("ResolveFfmpegInputs timed out after 15s for {Provider}/{Ep} ({Cat}, attempt {Attempt}).", provider, episodeId, cat, attempt + 1);
+                    logger.LogWarning("ResolveFfmpegInputs timed out after 15s for {Provider}/{Ep} ({Cat}, attempt {Attempt}).", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(cat), attempt + 1);
                     if (attempt == 0) continue;
                     MarkConsumetFailure(provider, episodeId, cat);
                     return null;
@@ -428,7 +428,7 @@ internal static partial class MkvRemuxHelper
                             var retryLen = new FileInfo(cachePath).Length;
                             StreamCacheEventHub.NotifyReady(safeKey, provider, episodeId, cachePath, retryLen);
                             var retrySizeMb = retryLen / (1024.0 * 1024.0);
-                            logger.LogInformation("Cached Consumet MKV {Provider}/{Ep} (req={Cat}, eff={EffectiveCat}, subs=omitted, prefetch={Prefetch}, size={SizeMb:F1}MB, elapsed={ElapsedMs}ms)", provider, episodeId, cat, targetAudioPref, isPrefetch, retrySizeMb, sw.ElapsedMilliseconds);
+                            logger.LogInformation("Cached Consumet MKV {Provider}/{Ep} (req={Cat}, eff={EffectiveCat}, subs=omitted, prefetch={Prefetch}, size={SizeMb:F1}MB, elapsed={ElapsedMs}ms)", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(cat), LogSanitizer.Sanitize(targetAudioPref), isPrefetch, retrySizeMb, sw.ElapsedMilliseconds);
                             return cachePath;
                         }
                     }
@@ -439,7 +439,7 @@ internal static partial class MkvRemuxHelper
 
                 if (!validMkv)
                 {
-                    logger.LogWarning("Consumet MKV remux incomplete/failed ({ExitCode}, attempt {Attempt}) for {Provider}/{Ep}: {Err}", proc.ExitCode, attempt + 1, provider, episodeId, stderr);
+                    logger.LogWarning("Consumet MKV remux incomplete/failed ({ExitCode}, attempt {Attempt}) for {Provider}/{Ep}: {Err}", proc.ExitCode, attempt + 1, LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(stderr));
                     if (File.Exists(partPath))
                     {
                         try { File.Delete(partPath); } catch (IOException) { /* busy */ }
@@ -463,7 +463,7 @@ internal static partial class MkvRemuxHelper
                 var finalLen = new FileInfo(cachePath).Length;
                 StreamCacheEventHub.NotifyReady(safeKey, provider, episodeId, cachePath, finalLen);
                 var sizeMb = finalLen / (1024.0 * 1024.0);
-                logger.LogInformation("Cached Consumet MKV {Provider}/{Ep} (req={Cat}, eff={EffectiveCat}, prefetch={Prefetch}, size={SizeMb:F1}MB, elapsed={ElapsedMs}ms)", provider, episodeId, cat, targetAudioPref, isPrefetch, sizeMb, sw.ElapsedMilliseconds);
+                logger.LogInformation("Cached Consumet MKV {Provider}/{Ep} (req={Cat}, eff={EffectiveCat}, prefetch={Prefetch}, size={SizeMb:F1}MB, elapsed={ElapsedMs}ms)", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(cat), LogSanitizer.Sanitize(targetAudioPref), isPrefetch, sizeMb, sw.ElapsedMilliseconds);
                 return cachePath;
             }
 

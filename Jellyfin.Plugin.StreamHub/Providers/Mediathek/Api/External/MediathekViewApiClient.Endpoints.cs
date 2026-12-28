@@ -19,6 +19,7 @@ using Polly;
 using Polly.CircuitBreaker;
 using Polly.Retry;
 using Polly.Wrap;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace MediathekView.Api.External;
 
@@ -39,7 +40,7 @@ public partial class MediathekViewApiClient
             ? _optionsMonitor.CurrentValue.ZappApiBaseUrl
             : baseUrlOverride);
         var channelsUrl = baseUrl + "/v1/channelInfoList";
-        _logger.LogDebug("Checking Zapp API server availability at: {Url}", channelsUrl);
+        _logger.LogDebug("Checking Zapp API server availability at: {Url}", LogSanitizer.Sanitize(channelsUrl));
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(_optionsMonitor.CurrentValue.ConnectionCheckTimeoutSeconds));
@@ -63,7 +64,7 @@ public partial class MediathekViewApiClient
             }
             catch (JsonException ex)
             {
-                _logger.LogError(ex, "The Zapp API server at {BaseUrl} returned a non-parsable response body", baseUrl);
+                _logger.LogError(ex, "The Zapp API server at {BaseUrl} returned a non-parsable response body", LogSanitizer.Sanitize(baseUrl));
                 throw new MediathekApiException($"The Zapp API server at '{baseUrl}' returned a non-parsable response body.", ex);
             }
 
@@ -71,12 +72,12 @@ public partial class MediathekViewApiClient
         }
         catch (HttpRequestException ex)
         {
-            _logger.LogError(ex, "The Zapp API server at {BaseUrl} is not reachable", baseUrl);
+            _logger.LogError(ex, "The Zapp API server at {BaseUrl} is not reachable", LogSanitizer.Sanitize(baseUrl));
             throw new MediathekConnectionException($"The Zapp API server at '{baseUrl}' is not reachable.", ex);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            _logger.LogError("The connection check of the Zapp API server at {BaseUrl} timed out", baseUrl);
+            _logger.LogError("The connection check of the Zapp API server at {BaseUrl} timed out", LogSanitizer.Sanitize(baseUrl));
             throw new MediathekConnectionException($"The Zapp API server at '{baseUrl}' did not respond within {_optionsMonitor.CurrentValue.ConnectionCheckTimeoutSeconds} seconds.");
         }
     }

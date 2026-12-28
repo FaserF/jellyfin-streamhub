@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Movies;
 
@@ -120,7 +121,7 @@ public class MovieTvConsumetClient
             using var resp = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
-                _logger.LogDebug("MovieTvConsumetClient HTTP {Status} for {Url}", (int)resp.StatusCode, url);
+                _logger.LogDebug("MovieTvConsumetClient HTTP {Status} for {Url}", (int)resp.StatusCode, LogSanitizer.Sanitize(url));
                 return default;
             }
 
@@ -129,7 +130,7 @@ public class MovieTvConsumetClient
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "MovieTvConsumetClient request failed for {Url}", url);
+            _logger.LogWarning(ex, "MovieTvConsumetClient request failed for {Url}", LogSanitizer.Sanitize(url));
             return default;
         }
     }

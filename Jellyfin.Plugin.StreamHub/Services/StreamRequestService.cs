@@ -174,7 +174,7 @@ public partial class StreamRequestService
             0);
         _requests[reqId] = rec;
         PersistPendingRequests();
-        _logger.LogInformation("Remembered upcoming stream request {Id} ({Title}, tmdb={TmdbId})", reqId, title, tmdbId);
+        _logger.LogInformation("Remembered upcoming stream request {Id} ({Title}, tmdb={TmdbId})", LogSanitizer.Sanitize(reqId), LogSanitizer.Sanitize(title), tmdbId);
         return rec;
     }
 

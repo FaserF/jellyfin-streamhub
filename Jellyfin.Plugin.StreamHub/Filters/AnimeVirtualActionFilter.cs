@@ -427,7 +427,7 @@ public sealed class AnimeVirtualActionFilter : IAsyncActionFilter
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "AnimeKai virtual search failed for {Term}", key);
+            _logger.LogDebug(ex, "AnimeKai virtual search failed for {Term}", LogSanitizer.Sanitize(key));
             return new List<CloudStreamMediaItem>();
         }
     }

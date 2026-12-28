@@ -165,7 +165,7 @@ public sealed class ConsumetDynamicDirectResolver
 
         if (MkvRemuxHelper.IsDirectSourceBlocked(sourceId))
         {
-            _logger.LogDebug("Skipping direct lookup for {Provider}/{EpisodeId}: source {Source} is negative-cached.", provider, episodeId, sourceId);
+            _logger.LogDebug("Skipping direct lookup for {Provider}/{EpisodeId}: source {Source} is negative-cached.", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(sourceId));
             return null;
         }
 
@@ -175,13 +175,13 @@ public sealed class ConsumetDynamicDirectResolver
         var fullCacheKey = $"{provider}|{episodeId}|{normCat}|1";
         if (_directCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
         {
-            _logger.LogDebug("Using cached direct source {Source} for {Provider}/{EpisodeId} ({Category})", cached.Input.SourceId, provider, episodeId, normCat);
+            _logger.LogDebug("Using cached direct source {Source} for {Provider}/{EpisodeId} ({Category})", LogSanitizer.Sanitize(cached.Input.SourceId), LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(normCat));
             return cached.Input;
         }
 
         if (!includeAlternate && _directCache.TryGetValue(fullCacheKey, out var fullCached) && fullCached.ExpiresUtc > DateTime.UtcNow)
         {
-            _logger.LogDebug("Using cached full direct source {Source} for {Provider}/{EpisodeId} ({Category})", fullCached.Input.SourceId, provider, episodeId, normCat);
+            _logger.LogDebug("Using cached full direct source {Source} for {Provider}/{EpisodeId} ({Category})", LogSanitizer.Sanitize(fullCached.Input.SourceId), LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(normCat));
             return fullCached.Input;
         }
 
@@ -218,7 +218,7 @@ public sealed class ConsumetDynamicDirectResolver
                     limit: TimeSpan.FromSeconds(Math.Min(8, timeoutSeconds))).ConfigureAwait(false);
                 if (ParseHiAnimeServerMapping(html) is not { } parsed)
                 {
-                    _logger.LogInformation("Dynamic direct lookup found no native mapping for Consumet provider {Provider}/{EpisodeId}; falling back to Consumet", provider, episodeId);
+                    _logger.LogInformation("Dynamic direct lookup found no native mapping for Consumet provider {Provider}/{EpisodeId}; falling back to Consumet", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId));
                     return FallbackOrThrow(config);
                 }
 
@@ -257,13 +257,13 @@ public sealed class ConsumetDynamicDirectResolver
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested && IsRecoverable(ex))
             {
-                _logger.LogDebug(ex, "Dynamic native direct lookup partially failed for {Provider}/{EpisodeId} ({Category})", provider, episodeId, normCat);
+                _logger.LogDebug(ex, "Dynamic native direct lookup partially failed for {Provider}/{EpisodeId} ({Category})", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(normCat));
             }
 
             var primary = primaryTask.IsCompletedSuccessfully ? primaryTask.Result.FirstOrDefault() : null;
             if (primary is null)
             {
-                _logger.LogInformation("Dynamic direct source {Source} had no playable stream for Consumet provider {Provider}/{EpisodeId} ({Category}); falling back to Consumet", sourceId, provider, episodeId, normCat);
+                _logger.LogInformation("Dynamic direct source {Source} had no playable stream for Consumet provider {Provider}/{EpisodeId} ({Category}); falling back to Consumet", LogSanitizer.Sanitize(sourceId), LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(normCat));
                 return FallbackOrThrow(config);
             }
 
@@ -272,10 +272,10 @@ public sealed class ConsumetDynamicDirectResolver
             _directCache[cacheKey] = (DateTime.UtcNow.AddMinutes(15), result);
             _logger.LogInformation(
                 "Dynamic direct source {Source} selected for Consumet provider {Provider}/{EpisodeId} ({Category}, MAL {Mal}, ep {Ep}, dual={Dual})",
-                sourceId,
-                provider,
-                episodeId,
-                normCat,
+                LogSanitizer.Sanitize(sourceId),
+                LogSanitizer.Sanitize(provider),
+                LogSanitizer.Sanitize(episodeId),
+                LogSanitizer.Sanitize(normCat),
                 mapping.MalId,
                 mapping.EpisodeNumber,
                 alternate is not null);
@@ -287,7 +287,7 @@ public sealed class ConsumetDynamicDirectResolver
         }
         catch (Exception ex) when (IsRecoverable(ex))
         {
-            _logger.LogInformation("Dynamic direct lookup failed for Consumet provider {Provider}/{EpisodeId} ({Category}); falling back to Consumet: {Error}", provider, episodeId, normCat, ex.Message);
+            _logger.LogInformation("Dynamic direct lookup failed for Consumet provider {Provider}/{EpisodeId} ({Category}); falling back to Consumet: {Error}", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(normCat), LogSanitizer.Sanitize(ex.Message));
             return FallbackOrThrow(config);
         }
         finally

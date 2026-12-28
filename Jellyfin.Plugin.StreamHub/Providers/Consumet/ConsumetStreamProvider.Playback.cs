@@ -440,7 +440,7 @@ public partial class ConsumetStreamProvider
             }
             catch (Exception ex)
             {
-                _logger.LogDebug(ex, "Consumet HTTP request failed for {Url} (attempt {Attempt}/{Max})", url, attempt + 1, maxAttempts);
+                _logger.LogDebug(ex, "Consumet HTTP request failed for {Url} (attempt {Attempt}/{Max})", LogSanitizer.Sanitize(url), attempt + 1, maxAttempts);
                 if (attempt == maxAttempts - 1)
                 {
                     return null;

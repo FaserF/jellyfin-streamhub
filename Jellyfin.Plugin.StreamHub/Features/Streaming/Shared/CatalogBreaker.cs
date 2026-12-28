@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Features.Streaming;
 
@@ -153,11 +154,11 @@ public sealed class CatalogBreaker(int limit = 3, TimeSpan? window = null, TimeS
 
         if (changed == SourceHealth.Recovering)
         {
-            Logger?.LogInformation("StreamHub {Name} answered a check; using it again after {More} more", Name, Needed - 1);
+            Logger?.LogInformation("StreamHub {Name} answered a check; using it again after {More} more", LogSanitizer.Sanitize(Name), Needed - 1);
         }
         else if (changed == SourceHealth.Healthy)
         {
-            Logger?.LogInformation("StreamHub {Name} answers again", Name);
+            Logger?.LogInformation("StreamHub {Name} answers again", LogSanitizer.Sanitize(Name));
         }
 
         return changed is not null;
@@ -198,7 +199,7 @@ public sealed class CatalogBreaker(int limit = 3, TimeSpan? window = null, TimeS
 
         if (changed)
         {
-            Logger?.LogWarning("StreamHub {Name} is not responding ({Cause}); checking again in {Seconds} s", Name, cause, (int)wait.TotalSeconds);
+            Logger?.LogWarning("StreamHub {Name} is not responding ({Cause}); checking again in {Seconds} s", LogSanitizer.Sanitize(Name), LogSanitizer.Sanitize(cause), (int)wait.TotalSeconds);
         }
 
         return changed;

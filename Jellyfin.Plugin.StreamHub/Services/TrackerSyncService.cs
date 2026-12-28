@@ -169,7 +169,7 @@ public class TrackerSyncService : IHostedService
         };
         mutReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var mutResp = await _httpClient.SendAsync(mutReq, ct).ConfigureAwait(false);
-        _logger.LogInformation("AniList scrobble {Title} Ep {Ep}: {Status}", title, episodeNumber, mutResp.StatusCode);
+        _logger.LogInformation("AniList scrobble {Title} Ep {Ep}: {Status}", LogSanitizer.Sanitize(title), episodeNumber, mutResp.StatusCode);
     }
 
     private async Task ScrobbleMalAsync(string token, string title, int episodeNumber, CancellationToken ct)
@@ -194,7 +194,7 @@ public class TrackerSyncService : IHostedService
         };
         updateReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var updateResp = await _httpClient.SendAsync(updateReq, ct).ConfigureAwait(false);
-        _logger.LogInformation("MAL scrobble {Title} Ep {Ep}: {Status}", title, episodeNumber, updateResp.StatusCode);
+        _logger.LogInformation("MAL scrobble {Title} Ep {Ep}: {Status}", LogSanitizer.Sanitize(title), episodeNumber, updateResp.StatusCode);
     }
 
     private async Task ScrobbleSimklAsync(string token, string clientId, string title, int episodeNumber, CancellationToken ct)
@@ -213,7 +213,7 @@ public class TrackerSyncService : IHostedService
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         req.Headers.TryAddWithoutValidation("simkl-api-key", clientId);
         using var resp = await _httpClient.SendAsync(req, ct).ConfigureAwait(false);
-        _logger.LogInformation("Simkl scrobble {Title} Ep {Ep}: {Status}", title, episodeNumber, resp.StatusCode);
+        _logger.LogInformation("Simkl scrobble {Title} Ep {Ep}: {Status}", LogSanitizer.Sanitize(title), episodeNumber, resp.StatusCode);
     }
 
     public async Task<List<string>> FetchAniListWatchlistTitlesAsync(string token, CancellationToken ct)

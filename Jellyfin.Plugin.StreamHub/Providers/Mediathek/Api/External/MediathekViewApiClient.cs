@@ -19,6 +19,7 @@ using Polly;
 using Polly.CircuitBreaker;
 using Polly.Retry;
 using Polly.Wrap;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace MediathekView.Api.External;
 
@@ -286,7 +287,7 @@ public partial class MediathekViewApiClient : IMediathekViewApiClient
             ? _optionsMonitor.CurrentValue.ApiBaseUrl
             : baseUrlOverride);
         var statsUrl = baseUrl + "/stats";
-        _logger.LogDebug("Checking MediathekViewWeb server availability at: {Url}", statsUrl);
+        _logger.LogDebug("Checking MediathekViewWeb server availability at: {Url}", LogSanitizer.Sanitize(statsUrl));
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(_optionsMonitor.CurrentValue.ConnectionCheckTimeoutSeconds));
@@ -311,12 +312,12 @@ public partial class MediathekViewApiClient : IMediathekViewApiClient
         }
         catch (HttpRequestException ex)
         {
-            _logger.LogError(ex, "The MediathekViewWeb server at {BaseUrl} is not reachable", baseUrl);
+            _logger.LogError(ex, "The MediathekViewWeb server at {BaseUrl} is not reachable", LogSanitizer.Sanitize(baseUrl));
             throw new MediathekConnectionException($"The MediathekViewWeb server at '{baseUrl}' is not reachable.", ex);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            _logger.LogError("The connection check of the MediathekViewWeb server at {BaseUrl} timed out", baseUrl);
+            _logger.LogError("The connection check of the MediathekViewWeb server at {BaseUrl} timed out", LogSanitizer.Sanitize(baseUrl));
             throw new MediathekConnectionException($"The MediathekViewWeb server at '{baseUrl}' did not respond within {_optionsMonitor.CurrentValue.ConnectionCheckTimeoutSeconds} seconds.");
         }
     }

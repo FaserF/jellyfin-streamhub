@@ -89,7 +89,7 @@ public partial class AnimeRcloneMigrationService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogWarning(ex, "Migration dry-run failed for {Title}", candidate.Title);
+                _logger.LogWarning(ex, "Migration dry-run failed for {Title}", LogSanitizer.Sanitize(candidate.Title));
                 report.Errors.Add($"{candidate.Title}: {ex.Message}");
             }
         }

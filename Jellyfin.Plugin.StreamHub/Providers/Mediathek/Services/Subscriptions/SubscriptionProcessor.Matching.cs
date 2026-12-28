@@ -19,6 +19,7 @@ using MediathekView.Api.Exceptions;
 using MediathekView.Api.External;
 using MediathekView.Api.Models;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Mediathek.Services.Subscriptions;
 
@@ -306,7 +307,7 @@ public partial class SubscriptionProcessor
             }
             catch (MediathekException ex)
             {
-                _logger.LogWarning(ex, "Could not retrieve search results for subscription '{SubscriptionName}' due to an API error.", subscription.Name);
+                _logger.LogWarning(ex, "Could not retrieve search results for subscription '{SubscriptionName}' due to an API error.", LogSanitizer.Sanitize(subscription.Name));
                 yield break;
             }
 

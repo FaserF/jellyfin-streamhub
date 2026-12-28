@@ -20,6 +20,7 @@ using MediathekView.Api.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Mediathek.Api.Controller;
 
@@ -267,7 +268,7 @@ public class DownloadsController : ControllerBase
         var videoInfo = _videoParser.ParseVideoInfo(item.Topic, item.Title);
         if (videoInfo == null)
         {
-            _logger.LogError("Could not parse video info for item: {Title}", item.Title);
+            _logger.LogError("Could not parse video info for item: {Title}", LogSanitizer.Sanitize(item.Title));
             return BadRequest(new ApiErrorDto(ApiErrorId.ParseError, "Video-Informationen konnten nicht analysiert werden."));
         }
 
@@ -276,17 +277,17 @@ public class DownloadsController : ControllerBase
 
         if (!paths.IsValid)
         {
-            _logger.LogError("Could not generate download paths for item: {Title}", item.Title);
+            _logger.LogError("Could not generate download paths for item: {Title}", LogSanitizer.Sanitize(item.Title));
             return BadRequest(new ApiErrorDto(ApiErrorId.InvalidPath, "Download-Pfade konnten nicht generiert werden."));
         }
 
         if (FileDownloader.GetDiskSpace(paths.DirectoryPath) < config.Download.MinFreeDiskSpaceBytes)
         {
-            _logger.LogError("Not enough free disk space to start download for item: {Title} at {Path}", item.Title, paths.DirectoryPath);
+            _logger.LogError("Not enough free disk space to start download for item: {Title} at {Path}", LogSanitizer.Sanitize(item.Title), LogSanitizer.Sanitize(paths.DirectoryPath));
             return BadRequest(new ApiErrorDto(ApiErrorId.InsufficientDiskSpace, "Nicht genügend freier Speicherplatz, um den Download zu starten."));
         }
 
-        _logger.LogInformation("Manual download requested for item: {Title}", item.Title);
+        _logger.LogInformation("Manual download requested for item: {Title}", LogSanitizer.Sanitize(item.Title));
 
         var subtitle = item.GetSubtitle();
         var subtitleUrl = (config.Download.DownloadSubtitles && !string.IsNullOrWhiteSpace(subtitle?.Url)) ? subtitle!.Url : null;
@@ -351,7 +352,7 @@ public class DownloadsController : ControllerBase
 
         if (!_fileNameBuilder.IsPathSafe(options.DownloadPath))
         {
-            _logger.LogWarning("Blocked advanced download request to unsafe path: {Path}", options.DownloadPath);
+            _logger.LogWarning("Blocked advanced download request to unsafe path: {Path}", LogSanitizer.Sanitize(options.DownloadPath));
             return BadRequest(new ApiErrorDto(ApiErrorId.UnsafePath, "Der angegebene Download-Pfad ist nicht zulässig. Bitte verwenden Sie einen Pfad innerhalb Ihrer Bibliothek oder der konfigurierten Download-Verzeichnisse."));
         }
 
@@ -363,7 +364,7 @@ public class DownloadsController : ControllerBase
         var videoInfo = _videoParser.ParseVideoInfo(item.Topic, item.Title);
         if (videoInfo == null)
         {
-            _logger.LogError("Could not parse video info for item: {Title}", item.Title);
+            _logger.LogError("Could not parse video info for item: {Title}", LogSanitizer.Sanitize(item.Title));
             return BadRequest(new ApiErrorDto(ApiErrorId.ParseError, "Video-Informationen konnten nicht analysiert werden."));
         }
 
@@ -371,11 +372,11 @@ public class DownloadsController : ControllerBase
         if (FileDownloader.GetDiskSpace(options.DownloadPath) < config.Download.MinFreeDiskSpaceBytes)
 #pragma warning restore CA3003
         {
-            _logger.LogError("Not enough free disk space to start advanced download for item: {Title} at {Path}", item.Title, options.DownloadPath);
+            _logger.LogError("Not enough free disk space to start advanced download for item: {Title} at {Path}", LogSanitizer.Sanitize(item.Title), LogSanitizer.Sanitize(options.DownloadPath));
             return BadRequest(new ApiErrorDto(ApiErrorId.InsufficientDiskSpace, "Nicht genügend freier Speicherplatz, um den Download zu starten."));
         }
 
-        _logger.LogInformation("Advanced download requested for item: {Title} to path: {Path} with filename: {FileName}", item.Title, options.DownloadPath, options.FileName);
+        _logger.LogInformation("Advanced download requested for item: {Title} to path: {Path} with filename: {FileName}", LogSanitizer.Sanitize(item.Title), LogSanitizer.Sanitize(options.DownloadPath), LogSanitizer.Sanitize(options.FileName));
 
         var videoDestinationPath = Path.Combine(options.DownloadPath, _fileNameBuilder.SanitizeFileName(options.FileName));
         var subtitle = item.GetSubtitle();

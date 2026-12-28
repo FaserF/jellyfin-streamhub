@@ -387,7 +387,7 @@ public partial class NewznabIndexerService
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _logger.LogDebug(ex, "Mediathek Newznab search failed for '{Query}'", resolvedQuery);
+                    _logger.LogDebug(ex, "Mediathek Newznab search failed for '{Query}'", LogSanitizer.Sanitize(resolvedQuery));
                 }
             }
             // Do not call RememberUpcomingRequest on empty Newznab/Arr searches:

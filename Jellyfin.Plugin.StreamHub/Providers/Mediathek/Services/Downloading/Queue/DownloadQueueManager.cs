@@ -11,6 +11,7 @@ using Jellyfin.Plugin.StreamHub.Providers.Mediathek.Services.Downloading.Models;
 using MediaBrowser.Controller.Library;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Mediathek.Services.Downloading.Queue;
 
@@ -82,11 +83,11 @@ public sealed class DownloadQueueManager : IDownloadQueueManager, IDisposable
         {
             if (_queueChannel.Writer.TryWrite(activeDownload))
             {
-                _logger.LogInformation("Queued download job '{Title}' (ID: {Id}).", job.Title, activeDownload.Id);
+                _logger.LogInformation("Queued download job '{Title}' (ID: {Id}).", LogSanitizer.Sanitize(job.Title), activeDownload.Id);
             }
             else
             {
-                _logger.LogError("Failed to write download job '{Title}' (ID: {Id}) to channel.", job.Title, activeDownload.Id);
+                _logger.LogError("Failed to write download job '{Title}' (ID: {Id}) to channel.", LogSanitizer.Sanitize(job.Title), activeDownload.Id);
                 activeDownload.Status = DownloadStatus.Failed;
                 activeDownload.ErrorMessage = "Internal error: Queue full or closed.";
             }

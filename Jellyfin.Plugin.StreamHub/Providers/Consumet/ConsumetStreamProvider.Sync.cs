@@ -62,7 +62,7 @@ public partial class ConsumetStreamProvider
                 var excludedTokens = sc.ExcludedTokens;
                 if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, showSlug))
                 {
-                    _logger.LogInformation("Skipping excluded show slug {Slug} (matched ConsumetExcludedShows).", showSlug);
+                    _logger.LogInformation("Skipping excluded show slug {Slug} (matched ConsumetExcludedShows).", LogSanitizer.Sanitize(showSlug));
                     return totalSynced;
                 }
 
@@ -73,7 +73,7 @@ public partial class ConsumetStreamProvider
                      showSlug.Contains("recap", StringComparison.OrdinalIgnoreCase) ||
                      showSlug.Contains("how-to-get-stronger", StringComparison.OrdinalIgnoreCase)))
                 {
-                    _logger.LogInformation("Skipping companion special slug {Slug} (picture drama/recap companion).", showSlug);
+                    _logger.LogInformation("Skipping companion special slug {Slug} (picture drama/recap companion).", LogSanitizer.Sanitize(showSlug));
                     return totalSynced;
                 }
 
@@ -89,14 +89,14 @@ public partial class ConsumetStreamProvider
                 {
                     if (response == null || !response.IsSuccessStatusCode)
                     {
-                        _logger.LogInformation("Consumet info returned {Status} for {Slug} at {Url}", response?.StatusCode, showSlug, infoUrl);
+                        _logger.LogInformation("Consumet info returned {Status} for {Slug} at {Url}", response?.StatusCode, LogSanitizer.Sanitize(showSlug), LogSanitizer.Sanitize(infoUrl));
                         return totalSynced;
                     }
 
                     var contentType = response.Content.Headers.ContentType?.MediaType;
                     if (contentType != null && !contentType.Contains("json", StringComparison.OrdinalIgnoreCase))
                     {
-                        _logger.LogInformation("Consumet API at {Url} returned non-JSON content type ({ContentType}). Skipping.", infoUrl, contentType);
+                        _logger.LogInformation("Consumet API at {Url} returned non-JSON content type ({ContentType}). Skipping.", LogSanitizer.Sanitize(infoUrl), LogSanitizer.Sanitize(contentType));
                         return totalSynced;
                     }
 
@@ -111,7 +111,7 @@ public partial class ConsumetStreamProvider
                     {
                         _logger.LogInformation(
                             "Skipping series {Slug} ({Count} episodes > ConsumetMaxSyncEpisodes {Limit})",
-                            showSlug,
+                            LogSanitizer.Sanitize(showSlug),
                             info.Episodes.Count,
                             config.ConsumetMaxSyncEpisodes);
                         return totalSynced;
@@ -123,7 +123,7 @@ public partial class ConsumetStreamProvider
                     {
                         _logger.LogInformation(
                             "Skipping oversized trending series {Slug} ({Count} episodes > limit {Limit})",
-                            showSlug,
+                            LogSanitizer.Sanitize(showSlug),
                             info.Episodes.Count,
                             config.ConsumetMaxTrendingEpisodes);
                         return totalSynced;
@@ -143,7 +143,7 @@ public partial class ConsumetStreamProvider
                          (IsDismissedByAnyUser(rawShowTitle) ||
                           System.Text.RegularExpressions.Regex.IsMatch(rawShowTitle.Trim(), @"^\d+$"))))
                     {
-                        _logger.LogInformation("Skipping excluded/dismissed show {Title} ({Slug}).", rawShowTitle, showSlug);
+                        _logger.LogInformation("Skipping excluded/dismissed show {Title} ({Slug}).", LogSanitizer.Sanitize(rawShowTitle), LogSanitizer.Sanitize(showSlug));
                         return totalSynced;
                     }
 
@@ -169,7 +169,7 @@ public partial class ConsumetStreamProvider
                          string.Equals(info.Type, "SPECIAL", StringComparison.OrdinalIgnoreCase) ||
                          System.Text.RegularExpressions.Regex.IsMatch(showSlug, @"(?:^|-)ova(?:-\d+|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase)))
                     {
-                        _logger.LogInformation("Skipping non-TV {Type} entry {Title} ({Slug}) without matching parent series.", info.Type ?? "OVA", rawShowTitle, showSlug);
+                        _logger.LogInformation("Skipping non-TV {Type} entry {Title} ({Slug}) without matching parent series.", LogSanitizer.Sanitize(info.Type ?? "OVA"), LogSanitizer.Sanitize(rawShowTitle), LogSanitizer.Sanitize(showSlug));
                         return totalSynced;
                     }
 
@@ -229,8 +229,8 @@ public partial class ConsumetStreamProvider
                     {
                         _logger.LogInformation(
                             "Skipping show {Title} ({Slug}) due to MinYear {MinYear} (resolved year: {Year}, subscribed: {Subscribed}).",
-                            rawShowTitle,
-                            showSlug,
+                            LogSanitizer.Sanitize(rawShowTitle),
+                            LogSanitizer.Sanitize(showSlug),
                             minYear,
                             enriched?.Year?.ToString() ?? "unknown",
                             isSubscribed);
@@ -241,7 +241,7 @@ public partial class ConsumetStreamProvider
                     {
                         if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, enriched.Title, enriched.OriginalTitle))
                         {
-                            _logger.LogInformation("Skipping excluded enriched show {Title} ({Slug}).", enriched.Title, showSlug);
+                            _logger.LogInformation("Skipping excluded enriched show {Title} ({Slug}).", LogSanitizer.Sanitize(enriched.Title), LogSanitizer.Sanitize(showSlug));
                             return totalSynced;
                         }
 
@@ -325,7 +325,7 @@ public partial class ConsumetStreamProvider
                     var displayShowTitle = !string.IsNullOrWhiteSpace(enriched?.Title) ? enriched.Title : showTitle;
                     if (ConsumetLibraryHygieneHelper.IsExcludedMatch(excludedTokens, displayShowTitle, showTitle))
                     {
-                        _logger.LogInformation("Skipping excluded resolved show {Title} ({Slug}).", displayShowTitle, showSlug);
+                        _logger.LogInformation("Skipping excluded resolved show {Title} ({Slug}).", LogSanitizer.Sanitize(displayShowTitle), LogSanitizer.Sanitize(showSlug));
                         return totalSynced;
                     }
 
@@ -422,7 +422,7 @@ public partial class ConsumetStreamProvider
                         {
                             if (!ConsumetLibraryHygieneHelper.IsWatchPlayable(ep0Watch))
                             {
-                                _logger.LogInformation("Skipping unplayable movie {Title} ({Slug}): no playable stream sources returned.", showTitle, showSlug);
+                                _logger.LogInformation("Skipping unplayable movie {Title} ({Slug}): no playable stream sources returned.", LogSanitizer.Sanitize(showTitle), LogSanitizer.Sanitize(showSlug));
                                 if (!existedBefore && !isSubscribed && Directory.Exists(targetShowDir))
                                 {
                                     try

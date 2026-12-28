@@ -145,7 +145,7 @@ public partial class NewznabIndexerService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "ani.zip title resolution failed for {Source}={Id}", source, id);
+            _logger.LogDebug(ex, "ani.zip title resolution failed for {Source}={Id}", LogSanitizer.Sanitize(source), LogSanitizer.Sanitize(id));
         }
 
         if (int.TryParse(tmdbId, out var numericTmdbId) && numericTmdbId > 0 &&
@@ -255,7 +255,7 @@ public partial class NewznabIndexerService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Consumet Newznab search failed for {Query}", query);
+            _logger.LogDebug(ex, "Consumet Newznab search failed for {Query}", LogSanitizer.Sanitize(query));
         }
 
         return list;

@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Misc;
 
@@ -111,7 +112,7 @@ public sealed class MediaFeedGammaClient(HttpClient httpClient, ILogger<MediaFee
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            logger.LogDebug(ex, "Feed Gamma stream resolution failed for {Id}", id);
+            logger.LogDebug(ex, "Feed Gamma stream resolution failed for {Id}", LogSanitizer.Sanitize(id));
             return null;
         }
     }

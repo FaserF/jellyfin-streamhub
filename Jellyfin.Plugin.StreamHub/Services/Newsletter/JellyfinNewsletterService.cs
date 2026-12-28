@@ -15,6 +15,7 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Services.Newsletter;
 
@@ -273,7 +274,7 @@ public sealed partial class JellyfinNewsletterService
     {
         var isOverride = !string.IsNullOrWhiteSpace(recipientOverride) || (userIdOverride.HasValue && userIdOverride.Value != Guid.Empty);
         _logger.LogInformation("Newsletter run started (recipientOverride={Recipient}, userIdOverride={UserId}, daysOverride={Days}, sinceOverride={Since:O}).",
-            recipientOverride ?? "(configured)", userIdOverride, observedDaysOverride, sinceUtcOverride);
+            LogSanitizer.Sanitize(recipientOverride ?? "(configured)"), userIdOverride, observedDaysOverride, sinceUtcOverride);
 
         var tmdbCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var (cutoffUtc, nowUtc, allMovies, allSeries, jfUrl) = CollectMedia(config, observedDaysOverride, sinceUtcOverride, includeAnimeForPerUser: true);

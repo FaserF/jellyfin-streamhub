@@ -145,7 +145,7 @@ public partial class AnimeController
         catch (OperationCanceledException)
         {
             resp?.Dispose();
-            _logger.LogWarning("DirectProxy upstream timeout for {Host}{Path}", currentUri.Host, currentUri.AbsolutePath);
+            _logger.LogWarning("DirectProxy upstream timeout for {Host}{Path}", LogSanitizer.Sanitize(currentUri.Host), LogSanitizer.Sanitize(currentUri.AbsolutePath));
             return StatusCode(StatusCodes.Status504GatewayTimeout);
         }
 
@@ -158,7 +158,7 @@ public partial class AnimeController
         {
             if (!resp.IsSuccessStatusCode)
             {
-                _logger.LogWarning("DirectProxy upstream HTTP {Status} for {Host}{Path}", (int)resp.StatusCode, currentUri.Host, currentUri.AbsolutePath);
+                _logger.LogWarning("DirectProxy upstream HTTP {Status} for {Host}{Path}", (int)resp.StatusCode, LogSanitizer.Sanitize(currentUri.Host), LogSanitizer.Sanitize(currentUri.AbsolutePath));
                 return StatusCode((int)resp.StatusCode);
             }
 
@@ -353,7 +353,7 @@ public partial class AnimeController
     [ProducesResponseType(StatusCodes.Status500InternalServerError)]
     public async Task<ActionResult<object>> TriggerSync([FromQuery] string? provider = null, CancellationToken cancellationToken = default)
     {
-        _logger.LogInformation("Manual sync triggered via REST API (Filter: {Provider})...", provider ?? "All");
+        _logger.LogInformation("Manual sync triggered via REST API (Filter: {Provider})...", LogSanitizer.Sanitize(provider ?? "All"));
         try
         {
             var result = await _syncService.SyncAllAsync(provider, cancellationToken).ConfigureAwait(false);

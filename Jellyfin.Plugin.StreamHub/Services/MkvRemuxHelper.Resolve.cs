@@ -257,7 +257,7 @@ internal static partial class MkvRemuxHelper
             : null;
         if (effectiveProxy is null && IsDirectHostBlocked(primaryHost))
         {
-            logger?.LogDebug("Skipping direct source {Source} host {Host} (negative-cached) for {Provider}/{Ep}", direct.SourceId, primaryHost, provider, episodeId);
+            logger?.LogDebug("Skipping direct source {Source} host {Host} (negative-cached) for {Provider}/{Ep}", LogSanitizer.Sanitize(direct.SourceId), LogSanitizer.Sanitize(primaryHost), LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId));
             return null;
         }
 
@@ -282,7 +282,7 @@ internal static partial class MkvRemuxHelper
 
             MarkDirectHostBlocked(primaryHost);
             MarkDirectSourceBlocked(direct.SourceId);
-            logger?.LogInformation("Direct source {Source} host {Host} failed health probe (proxy={Proxy}) for {Provider}/{Ep}; negative-caching host/source for 15m and falling back to Consumet.", direct.SourceId, primaryHost, effectiveProxy ?? "none", provider, episodeId);
+            logger?.LogInformation("Direct source {Source} host {Host} failed health probe (proxy={Proxy}) for {Provider}/{Ep}; negative-caching host/source for 15m and falling back to Consumet.", LogSanitizer.Sanitize(direct.SourceId), LogSanitizer.Sanitize(primaryHost), LogSanitizer.Sanitize(effectiveProxy ?? "none"), LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId));
             return null;
         }
 

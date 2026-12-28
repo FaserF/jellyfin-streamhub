@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using Jellyfin.Plugin.StreamHub.Providers.Mediathek.Services.Media;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Mediathek.Services.Library;
 
@@ -53,13 +54,13 @@ public class LocalMediaScanner : ILocalMediaScanner
 
         if (string.IsNullOrWhiteSpace(directoryPath) || !Directory.Exists(directoryPath))
         {
-            _logger.LogDebug("Directory does not exist or is invalid: {Path}", directoryPath);
+            _logger.LogDebug("Directory does not exist or is invalid: {Path}", LogSanitizer.Sanitize(directoryPath));
             return result;
         }
 
         try
         {
-            _logger.LogInformation("Scanning local directory: {Path}", directoryPath);
+            _logger.LogInformation("Scanning local directory: {Path}", LogSanitizer.Sanitize(directoryPath));
 
             var files = Directory.EnumerateFiles(directoryPath, "*.*", SearchOption.AllDirectories).ToList();
 
@@ -112,7 +113,7 @@ public class LocalMediaScanner : ILocalMediaScanner
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error scanning directory: {Path}", directoryPath);
+            _logger.LogError(ex, "Error scanning directory: {Path}", LogSanitizer.Sanitize(directoryPath));
         }
 
         return result;

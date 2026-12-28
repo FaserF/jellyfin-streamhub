@@ -219,7 +219,7 @@ public partial class SeerrBridgeService
                 return false;
             }
 
-            _logger.LogInformation("Seerr {MediaType} request for {Title} (TMDB {TmdbId}): {Status}", isMovie ? "movie" : "tv", title, tmdbId, resp.StatusCode);
+            _logger.LogInformation("Seerr {MediaType} request for {Title} (TMDB {TmdbId}): {Status}", isMovie ? "movie" : "tv", LogSanitizer.Sanitize(title), tmdbId, resp.StatusCode);
             return resp.IsSuccessStatusCode;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -228,7 +228,7 @@ public partial class SeerrBridgeService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Seerr request failed for {Title}", title);
+            _logger.LogDebug(ex, "Seerr request failed for {Title}", LogSanitizer.Sanitize(title));
             return false;
         }
     }
@@ -279,7 +279,7 @@ public partial class SeerrBridgeService
                 return false;
             }
 
-            _logger.LogInformation("Seerr request notification for {Title} ({User}): {Status}", title, username, resp.StatusCode);
+            _logger.LogInformation("Seerr request notification for {Title} ({User}): {Status}", LogSanitizer.Sanitize(title), LogSanitizer.Sanitize(username), resp.StatusCode);
             if (resp.IsSuccessStatusCode)
             {
                 await TriggerSeerrAvailabilityScanAsync(config, cancellationToken, force: false).ConfigureAwait(false);
@@ -293,7 +293,7 @@ public partial class SeerrBridgeService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Seerr notification failed for {Title}", title);
+            _logger.LogDebug(ex, "Seerr notification failed for {Title}", LogSanitizer.Sanitize(title));
             return false;
         }
     }
@@ -409,7 +409,7 @@ public partial class SeerrBridgeService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Seerr discovery query failed for {Endpoint}", endpoint);
+            _logger.LogDebug(ex, "Seerr discovery query failed for {Endpoint}", LogSanitizer.Sanitize(endpoint));
         }
 
         return results;

@@ -7,6 +7,7 @@ using Jellyfin.Plugin.StreamHub.Providers.Mediathek.Services.Downloading.Models;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Mediathek.Services.Media;
 
@@ -175,7 +176,7 @@ public class FileNameBuilderService : IFileNameBuilderService
                 fileNamePart += ".mka";
                 break;
             default:
-                _logger.LogError("Unknown file type '{TargetType}' for File '{FileName}'.", targetType, videoInfo.Title);
+                _logger.LogError("Unknown file type '{TargetType}' for File '{FileName}'.", LogSanitizer.Sanitize(targetType), LogSanitizer.Sanitize(videoInfo.Title));
                 break;
         }
 
@@ -208,7 +209,7 @@ public class FileNameBuilderService : IFileNameBuilderService
             string subscriptionPath = SanitizeDirectoryName(subscription.Name);
             if (string.IsNullOrWhiteSpace(defaultPath))
             {
-                _logger.LogError("No default download path configured for {Context} {Type}. Cannot build directory name for subscription '{SubscriptionName}' and item '{Title}'.", context, videoInfo.IsShow ? "Show" : "Movie", subscription.Name, videoInfo.Title);
+                _logger.LogError("No default download path configured for {Context} {Type}. Cannot build directory name for subscription '{SubscriptionName}' and item '{Title}'.", LogSanitizer.Sanitize(context), videoInfo.IsShow ? "Show" : "Movie", LogSanitizer.Sanitize(subscription.Name), LogSanitizer.Sanitize(videoInfo.Title));
                 return string.Empty;
             }
 
@@ -228,7 +229,7 @@ public class FileNameBuilderService : IFileNameBuilderService
 
         if (string.IsNullOrWhiteSpace(targetPath))
         {
-            _logger.LogError("No download path configured for subscription '{SubscriptionName}' or globally. Skipping item '{Title}'.", subscription.Name, videoInfo.Title);
+            _logger.LogError("No download path configured for subscription '{SubscriptionName}' or globally. Skipping item '{Title}'.", LogSanitizer.Sanitize(subscription.Name), LogSanitizer.Sanitize(videoInfo.Title));
             return string.Empty;
         }
 
@@ -378,7 +379,7 @@ public class FileNameBuilderService : IFileNameBuilderService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error validating path safety for: {Path}", path);
+            _logger.LogError(ex, "Error validating path safety for: {Path}", LogSanitizer.Sanitize(path));
             return false;
         }
     }

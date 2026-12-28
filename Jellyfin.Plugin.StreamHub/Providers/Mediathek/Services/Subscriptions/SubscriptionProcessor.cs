@@ -19,6 +19,7 @@ using MediathekView.Api.Exceptions;
 using MediathekView.Api.External;
 using MediathekView.Api.Models;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Mediathek.Services.Subscriptions;
 
@@ -81,7 +82,7 @@ public partial class SubscriptionProcessor : ISubscriptionProcessor
         // Virtual subscriptions are not downloaded; their items are served through the channel.
         if (subscription.IsVirtual)
         {
-            _logger.LogDebug("Skipping download for virtual subscription '{SubscriptionName}'.", subscription.Name);
+            _logger.LogDebug("Skipping download for virtual subscription '{SubscriptionName}'.", LogSanitizer.Sanitize(subscription.Name));
             return 0;
         }
 
@@ -96,7 +97,7 @@ public partial class SubscriptionProcessor : ISubscriptionProcessor
             config.Download.DownloadSubtitles,
             cancellationToken).ConfigureAwait(false);
 
-        _logger.LogInformation("Found {Count} new items for '{SubscriptionName}'.", jobs.Count, subscription.Name);
+        _logger.LogInformation("Found {Count} new items for '{SubscriptionName}'.", jobs.Count, LogSanitizer.Sanitize(subscription.Name));
 
         foreach (var job in jobs)
         {
@@ -180,7 +181,7 @@ public partial class SubscriptionProcessor : ISubscriptionProcessor
         {
             if (honorHistory && !subscription.IgnoreHistory && await IsInDownloadCache(item, subscription.Id).ConfigureAwait(false))
             {
-                _logger.LogDebug("Skipping item '{Title}' (ID: {Id}) as it was already processed for subscription '{SubscriptionName}'.", item.Title, item.Id, subscription.Name);
+                _logger.LogDebug("Skipping item '{Title}' (ID: {Id}) as it was already processed for subscription '{SubscriptionName}'.", LogSanitizer.Sanitize(item.Title), LogSanitizer.Sanitize(item.Id), LogSanitizer.Sanitize(subscription.Name));
                 continue;
             }
 

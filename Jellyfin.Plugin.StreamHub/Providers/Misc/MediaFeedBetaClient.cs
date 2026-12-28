@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Misc;
 
@@ -107,7 +108,7 @@ public sealed class MediaFeedBetaClient(HttpClient httpClient, ILogger<MediaFeed
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            logger.LogDebug(ex, "RedTube stream resolution failed for {Id}", id);
+            logger.LogDebug(ex, "RedTube stream resolution failed for {Id}", LogSanitizer.Sanitize(id));
             return null;
         }
     }

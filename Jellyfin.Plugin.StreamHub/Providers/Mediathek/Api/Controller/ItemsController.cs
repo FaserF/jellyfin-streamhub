@@ -11,6 +11,7 @@ using MediathekView.Api.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Mediathek.Api.Controller;
 
@@ -52,7 +53,7 @@ public class ItemsController : ControllerBase
             var parsed = _videoParser.ParseVideoInfo(item.Topic, item.Title);
             if (parsed == null)
             {
-                _logger.LogError("Could not parse the Item: {Item}", item);
+                _logger.LogError("Could not parse the Item: {Item}", LogSanitizer.Sanitize(item));
                 return BadRequest(new ApiErrorDto(ApiErrorId.ParseError, "Das Element konnte nicht analysiert werden."));
             }
 
@@ -60,7 +61,7 @@ public class ItemsController : ControllerBase
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Could not parse the Item: {Item}", item);
+            _logger.LogError(ex, "Could not parse the Item: {Item}", LogSanitizer.Sanitize(item));
             return BadRequest(new ApiErrorDto(ApiErrorId.ParseError, "Das Element konnte nicht analysiert werden."));
         }
     }
@@ -88,7 +89,7 @@ public class ItemsController : ControllerBase
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Could not create RecommendedPaths for: {VideoInfo}", videoInfo);
+            _logger.LogError(ex, "Could not create RecommendedPaths for: {VideoInfo}", LogSanitizer.Sanitize(videoInfo));
             return BadRequest(new ApiErrorDto(ApiErrorId.InvalidPath, "Empfohlene Pfade konnten nicht erstellt werden."));
         }
     }

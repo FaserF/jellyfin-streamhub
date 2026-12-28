@@ -82,7 +82,7 @@ public partial class AnimeController
             !LocalDuplicateQuarantineHelper.HasSufficientFreeDiskSpace("/tmp/animekai-consumet-cache", 5L * 1024 * 1024 * 1024))
         {
             _logger.LogWarning("Cache disk below 5 GB free; redirecting {Provider}/{EpId} ({Cat}) to direct HLS proxy.", provider, episodeId, cat);
-            return Redirect($"/AnimeKai/ConsumetHls/{Uri.EscapeDataString(provider)}/{Uri.EscapeDataString(episodeId)}/master.m3u8?category={Uri.EscapeDataString(cat)}");
+            return LocalRedirect($"/AnimeKai/ConsumetHls/{Uri.EscapeDataString(provider)}/{Uri.EscapeDataString(episodeId)}/master.m3u8?category={Uri.EscapeDataString(cat)}");
         }
 
         var partPath = $"{cachePath}.part";
@@ -147,7 +147,7 @@ public partial class AnimeController
         if (!remuxTask.IsCompleted && string.IsNullOrWhiteSpace(ytDub) && !Response.HasStarted && !hasNonZeroRange)
         {
             _logger.LogInformation("Consumet MKV remux for {Provider}/{EpId} ({Cat}) still warming up after 10s; redirecting to direct HLS proxy.", provider, episodeId, cat);
-            return Redirect($"/AnimeKai/ConsumetHls/{Uri.EscapeDataString(provider)}/{Uri.EscapeDataString(episodeId)}/master.m3u8?category={Uri.EscapeDataString(cat)}");
+            return LocalRedirect($"/AnimeKai/ConsumetHls/{Uri.EscapeDataString(provider)}/{Uri.EscapeDataString(episodeId)}/master.m3u8?category={Uri.EscapeDataString(cat)}");
         }
 
         if (hasNonZeroRange)
@@ -303,7 +303,7 @@ public partial class AnimeController
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException or IOException)
             {
-                _logger.LogDebug(ex, "ConsumetHls dual-audio probe failed (2.5s cap) for {Provider}/{Ep}; trying direct VPN.", provider, episodeId);
+                _logger.LogDebug(ex, "ConsumetHls dual-audio probe failed (2.5s cap) for {Provider}/{Ep}; trying direct VPN.", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId));
             }
         }
 
@@ -349,7 +349,7 @@ public partial class AnimeController
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException or IOException)
                 {
-                    _logger.LogDebug(ex, "DirectProxy master fetch failed for {Provider}/{Ep}; falling back to consumet-proxy.", provider, episodeId);
+                    _logger.LogDebug(ex, "DirectProxy master fetch failed for {Provider}/{Ep}; falling back to consumet-proxy.", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId));
                 }
             }
         }
@@ -374,7 +374,7 @@ public partial class AnimeController
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            _logger.LogWarning("ConsumetHls upstream timeout for {Provider}/{Ep}/{Asset}", provider, episodeId, asset);
+            _logger.LogWarning("ConsumetHls upstream timeout for {Provider}/{Ep}/{Asset}", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(asset));
             return StatusCode(StatusCodes.Status504GatewayTimeout);
         }
 
@@ -391,7 +391,7 @@ public partial class AnimeController
 
                 if ((int)resp.StatusCode is 403 or 429 or >= 500)
                 {
-                    _logger.LogWarning("ConsumetHls upstream HTTP {Status} for {Provider}/{Ep}/{Asset}", (int)resp.StatusCode, provider, episodeId, asset);
+                    _logger.LogWarning("ConsumetHls upstream HTTP {Status} for {Provider}/{Ep}/{Asset}", (int)resp.StatusCode, LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(asset));
                 }
 
                 return StatusCode((int)resp.StatusCode);

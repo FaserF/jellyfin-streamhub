@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.CloudStream;
 
@@ -84,7 +85,7 @@ public class CloudStreamGatewayClient
         }
         catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
         {
-            _logger.LogWarning(ex, "CloudStream search failed for {Query}", query);
+            _logger.LogWarning(ex, "CloudStream search failed for {Query}", LogSanitizer.Sanitize(query));
             return new List<CloudStreamMediaItem>();
         }
     }
@@ -134,7 +135,7 @@ public class CloudStreamGatewayClient
         }
         catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
         {
-            _logger.LogWarning(ex, "CloudStream watch failed for {Provider}/{EpisodeId}", provider, episodeId);
+            _logger.LogWarning(ex, "CloudStream watch failed for {Provider}/{EpisodeId}", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId));
             return null;
         }
     }

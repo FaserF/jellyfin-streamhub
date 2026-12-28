@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Misc;
 
@@ -54,7 +55,7 @@ public sealed class AnimatedFeedClient(HttpClient httpClient, ILogger<AnimatedFe
     /// <inheritdoc />
     public Task<MiscResolvedStream?> ResolveStreamAsync(string externalId, bool adFreeFiltering, CancellationToken cancellationToken)
     {
-        logger.LogDebug("Resolving animated stream {ExternalId}", externalId);
+        logger.LogDebug("Resolving animated stream {ExternalId}", LogSanitizer.Sanitize(externalId));
         return _delegateClient.ResolveStreamAsync(externalId, adFreeFiltering, cancellationToken);
     }
 

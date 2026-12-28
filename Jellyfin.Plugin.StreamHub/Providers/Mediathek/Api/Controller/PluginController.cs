@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Jellyfin.Plugin.StreamHub.Services;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Mediathek.Api.Controller;
 
@@ -71,7 +72,7 @@ public class PluginController : ControllerBase
         }
         catch (MediathekException ex)
         {
-            _logger.LogWarning(ex, "API connection test failed for base URL '{BaseUrl}'", baseUrl);
+            _logger.LogWarning(ex, "API connection test failed for base URL '{BaseUrl}'", LogSanitizer.Sanitize(baseUrl));
             return Ok(new ConnectionTestResultDto(false, ex.Message));
         }
     }
@@ -93,7 +94,7 @@ public class PluginController : ControllerBase
         }
         catch (MediathekException ex)
         {
-            _logger.LogWarning(ex, "Zapp API connection test failed for base URL '{BaseUrl}'", baseUrl);
+            _logger.LogWarning(ex, "Zapp API connection test failed for base URL '{BaseUrl}'", LogSanitizer.Sanitize(baseUrl));
             return Ok(new ConnectionTestResultDto(false, ex.Message));
         }
     }

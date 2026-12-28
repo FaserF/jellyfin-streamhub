@@ -346,7 +346,7 @@ public partial class AnimeController : ControllerBase
 
                     if (proc.ExitCode != 0 || !System.IO.File.Exists(partPath))
                     {
-                        _logger.LogWarning("Re:Zero MKV remux failed ({ExitCode}) for {Arc}/{Ep}: {Error}", proc.ExitCode, arc, ep, stderr);
+                        _logger.LogWarning("Re:Zero MKV remux failed ({ExitCode}) for {Arc}/{Ep}: {Error}", proc.ExitCode, LogSanitizer.Sanitize(arc), LogSanitizer.Sanitize(ep), LogSanitizer.Sanitize(stderr));
                         if (System.IO.File.Exists(partPath))
                         {
                             System.IO.File.Delete(partPath);

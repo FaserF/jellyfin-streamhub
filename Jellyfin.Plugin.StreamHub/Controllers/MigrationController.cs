@@ -48,7 +48,7 @@ public class MigrationController : ControllerBase
     public async Task<ActionResult<MigrationReport>> RunDryRun([FromBody] MigrationDryRunRequest? request, CancellationToken cancellationToken)
     {
         var req = request ?? new MigrationDryRunRequest();
-        _logger.LogInformation("Starting AnimeKai rclone migration Dry-Run for {SourceRoot}...", req.SourceRoot);
+        _logger.LogInformation("Starting AnimeKai rclone migration Dry-Run for {SourceRoot}...", LogSanitizer.Sanitize(req.SourceRoot));
         var report = await _migrationService.RunDryRunAsync(req, cancellationToken).ConfigureAwait(false);
         return Ok(report);
     }

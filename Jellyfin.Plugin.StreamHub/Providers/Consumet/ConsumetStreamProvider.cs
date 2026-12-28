@@ -141,7 +141,7 @@ public partial class ConsumetStreamProvider : IAnimeStreamProvider
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogInformation(ex, "Could not sync Consumet anime {Show} from {Url}", showSlug, baseUrl);
+                _logger.LogInformation(ex, "Could not sync Consumet anime {Show} from {Url}", LogSanitizer.Sanitize(showSlug), LogSanitizer.Sanitize(baseUrl));
             }
             finally
             {

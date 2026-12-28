@@ -89,7 +89,7 @@ public partial class StreamRequestService
             DateTime.UtcNow,
             0);
         _requests[reqId] = initialRecord;
-        _logger.LogInformation("Stream request {Id} ({Title}) queued on {Provider} for {User}", reqId, title, matchedProvider, user);
+        _logger.LogInformation("Stream request {Id} ({Title}) queued on {Provider} for {User}", LogSanitizer.Sanitize(reqId), LogSanitizer.Sanitize(title), LogSanitizer.Sanitize(matchedProvider), LogSanitizer.Sanitize(user));
 
         _ = Task.Run(async () =>
         {
@@ -148,11 +148,11 @@ public partial class StreamRequestService
 
                 _requests[reqId] = initialRecord with { Status = status, Message = msg, EpisodesSynced = totalEpisodes };
                 PersistPendingRequests();
-                _logger.LogInformation("Stream request {Id} ({Title}) -> {Status}: {Msg}", reqId, title, status, msg);
+                _logger.LogInformation("Stream request {Id} ({Title}) -> {Status}: {Msg}", LogSanitizer.Sanitize(reqId), LogSanitizer.Sanitize(title), LogSanitizer.Sanitize(status), LogSanitizer.Sanitize(msg));
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Background fulfillment failed for stream request {Id} ({Title})", reqId, title);
+                _logger.LogWarning(ex, "Background fulfillment failed for stream request {Id} ({Title})", LogSanitizer.Sanitize(reqId), LogSanitizer.Sanitize(title));
                 _requests[reqId] = initialRecord with { Status = "Pending", Message = $"Sync error on {matchedProvider}: {ex.Message}" };
             }
             finally
@@ -218,7 +218,7 @@ public partial class StreamRequestService
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
-                    _logger.LogDebug(ex, "Native AniList lookup failed for request '{Title}'", title);
+                    _logger.LogDebug(ex, "Native AniList lookup failed for request '{Title}'", LogSanitizer.Sanitize(title));
                 }
             }
 
@@ -321,7 +321,7 @@ public partial class StreamRequestService
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            _logger.LogDebug(ex, "Mediathek lookup failed for request '{Title}'", title);
+            _logger.LogDebug(ex, "Mediathek lookup failed for request '{Title}'", LogSanitizer.Sanitize(title));
             return false;
         }
     }
@@ -462,7 +462,7 @@ public partial class StreamRequestService
                 }
             }
 
-            _logger.LogInformation("Resolved {Count} Consumet franchise slugs for '{Title}': {Slugs}", slugs.Count, title, string.Join(", ", slugs));
+            _logger.LogInformation("Resolved {Count} Consumet franchise slugs for '{Title}': {Slugs}", slugs.Count, LogSanitizer.Sanitize(title), LogSanitizer.Sanitize(string.Join(", ", slugs)));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -470,7 +470,7 @@ public partial class StreamRequestService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Consumet franchise slug resolution failed for {Title}", title);
+            _logger.LogDebug(ex, "Consumet franchise slug resolution failed for {Title}", LogSanitizer.Sanitize(title));
         }
 
         return slugs;
