@@ -380,11 +380,8 @@ public partial class NewznabIndexerService
                     _logger.LogDebug(ex, "Mediathek Newznab search failed for '{Query}'", resolvedQuery);
                 }
             }
-            if (items.Count == 0 && !string.IsNullOrWhiteSpace(resolvedQuery) && (config.EnableConsumet || config.Streaming.EnableStreamingChannels))
-            {
-                int? parsedTmdb = int.TryParse(tmdbId, out var tid) ? tid : null;
-                _requestService?.RememberUpcomingRequest(resolvedQuery, parsedTmdb, "Newznab/Arr");
-            }
+            // Do not call RememberUpcomingRequest on empty Newznab/Arr searches:
+            // Sonarr/Radarr send thousands of per-episode/alias queries that bloat streamhub_pending_requests.json.
             }
         }
 

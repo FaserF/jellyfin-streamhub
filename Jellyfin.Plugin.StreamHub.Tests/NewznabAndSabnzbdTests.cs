@@ -99,6 +99,34 @@ public class NewznabAndSabnzbdTests
         Assert.Contains("slots", queueJson);
     }
 
+    [Fact]
+    public async Task SearchAsync_EmptyResults_DoesNotQueuePendingRequest()
+    {
+        var handler = new StubHandler(_ => "{\"results\":[]}");
+        var reqService = new StreamRequestService(
+            new Mock<IAnimeSyncService>().Object,
+            new SeerrBridgeService(new HttpClient(handler), NullLogger<SeerrBridgeService>.Instance),
+            NullLogger<StreamRequestService>.Instance);
+
+        var svc = new NewznabIndexerService(
+            new HttpClient(handler),
+            NullLogger<NewznabIndexerService>.Instance,
+            requestService: reqService);
+
+        var cfg = new PluginConfiguration
+        {
+            EnableConsumet = true,
+            ConsumetApiUrl = "http://consumet-proxy:3000",
+            ConsumetProvider = "hianime"
+        };
+
+        var xml = await svc.SearchAsync("tvsearch", "Black Clover 120", "331753", null, "73223", 1, 120, "http://jellyfin:8096", "testkey", cfg, CancellationToken.None);
+        var doc = XDocument.Parse(xml);
+
+        Assert.Empty(doc.Descendants("item"));
+        Assert.Empty(reqService.GetRequests());
+    }
+
     private sealed class StubHandler : HttpMessageHandler
     {
         private readonly System.Func<string, string> _responder;
