@@ -198,6 +198,35 @@ internal static partial class MkvDualAudioHelper
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> PrefetchCooldowns = new(StringComparer.OrdinalIgnoreCase);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Length, long LastWriteTicks)> ValidatedMkvCache = new(StringComparer.OrdinalIgnoreCase);
 
+    internal static void MarkValidated(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var fi = new FileInfo(filePath);
+            if (fi.Exists && fi.Length > 0)
+            {
+                ValidatedMkvCache[filePath] = (fi.Length, fi.LastWriteTimeUtc.Ticks);
+            }
+        }
+        catch (IOException)
+        {
+            // File vanished before caching metadata; next read will validate normally.
+        }
+    }
+
+    internal static void InvalidateValidation(string filePath)
+    {
+        if (!string.IsNullOrWhiteSpace(filePath))
+        {
+            ValidatedMkvCache.TryRemove(filePath, out _);
+        }
+    }
+
     internal static void RegisterNextEpisode(string provider, string episodeId, string nextProvider, string nextEpisodeId, string? nextYtDubId = null)
     {
         if (string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(episodeId) ||

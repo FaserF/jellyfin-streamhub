@@ -424,6 +424,8 @@ internal static partial class MkvRemuxHelper
                         {
                             ConsumetNegativeCache.TryRemove($"{provider}:{episodeId}:{cat}", out _);
                             File.Move(partPath, cachePath, overwrite: true);
+                            MkvDualAudioHelper.InvalidateValidation(partPath);
+                            MkvDualAudioHelper.MarkValidated(cachePath);
                             MkvDualAudioHelper.Touch(cachePath);
                             var retryLen = new FileInfo(cachePath).Length;
                             StreamCacheEventHub.NotifyReady(safeKey, provider, episodeId, cachePath, retryLen);
@@ -459,6 +461,8 @@ internal static partial class MkvRemuxHelper
 
                 ConsumetNegativeCache.TryRemove($"{provider}:{episodeId}:{cat}", out _);
                 File.Move(partPath, cachePath, overwrite: true);
+                MkvDualAudioHelper.InvalidateValidation(partPath);
+                MkvDualAudioHelper.MarkValidated(cachePath);
                 MkvDualAudioHelper.Touch(cachePath);
                 var finalLen = new FileInfo(cachePath).Length;
                 StreamCacheEventHub.NotifyReady(safeKey, provider, episodeId, cachePath, finalLen);

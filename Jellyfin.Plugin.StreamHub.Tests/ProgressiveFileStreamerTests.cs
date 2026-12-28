@@ -82,7 +82,7 @@ public class ProgressiveFileStreamerTests
             Assert.True(ok);
             Assert.True(started);
             Assert.Equal(StatusCodes.Status200OK, http.Response.StatusCode);
-            Assert.Equal("bytes", http.Response.Headers["Accept-Ranges"].ToString());
+            Assert.Equal("none", http.Response.Headers["Accept-Ranges"].ToString());
             Assert.Equal(chunk1.Length + chunk2.Length, body.Length);
         }
         finally
@@ -157,6 +157,46 @@ public class ProgressiveFileStreamerTests
                 initialWait: TimeSpan.FromSeconds(2));
 
             Assert.False(ok);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StreamGrowingFileAsync_AdvertisesBytesWhenFinalized()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "prog_final_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var partPath = Path.Combine(dir, "ep.mkv.part");
+        var finalPath = Path.Combine(dir, "ep.mkv");
+        try
+        {
+            var data = new byte[20000];
+            Array.Fill<byte>(data, (byte)'B');
+            await File.WriteAllBytesAsync(finalPath, data, TestContext.Current.CancellationToken);
+
+            var http = new DefaultHttpContext();
+            using var body = new MemoryStream();
+            http.Response.Body = body;
+
+            var ok = await ProgressiveFileStreamer.StreamGrowingFileAsync(
+                partPath,
+                finalPath,
+                Task.FromResult<string?>(finalPath),
+                http.Response,
+                0,
+                null,
+                "test-final",
+                NullLogger.Instance,
+                CancellationToken.None,
+                initialWait: TimeSpan.FromSeconds(2));
+
+            Assert.True(ok);
+            Assert.Equal(StatusCodes.Status200OK, http.Response.StatusCode);
+            Assert.Equal("bytes", http.Response.Headers["Accept-Ranges"].ToString());
+            Assert.Equal(data.Length, body.Length);
         }
         finally
         {

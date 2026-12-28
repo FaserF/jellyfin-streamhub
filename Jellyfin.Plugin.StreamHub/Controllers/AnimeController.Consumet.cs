@@ -130,7 +130,7 @@ public partial class AnimeController
             _logger,
             cancellationToken,
             onStreamStarted: SchedulePrefetch,
-            initialWait: TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            initialWait: TimeSpan.FromSeconds(25)).ConfigureAwait(false);
         if (streamedFromCache)
         {
             return new EmptyResult();
@@ -142,16 +142,25 @@ public partial class AnimeController
             return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
         }
 
-        // Avoid blocking behind another episode's slow background remux (GlobalActiveRemuxGate):
-        // redirect immediately to the zero-CPU HLS proxy when this episode's remux is still queued/running.
+        // Do not 302-redirect an .mkv request to an .m3u8 HLS playlist on cold start:
+        // players expecting video/x-matroska (mpv/Plezy/ExoPlayer) fail with Playback Error on container mismatch.
+        // Fall through to StreamConsumetLiveMkvAsync so the client gets real Matroska bytes while remuxTask
+        // finishes caching to disk in the background.
         if (!remuxTask.IsCompleted && string.IsNullOrWhiteSpace(ytDub) && !Response.HasStarted && !hasNonZeroRange)
         {
-            _logger.LogInformation("Consumet MKV remux for {Provider}/{EpId} ({Cat}) still warming up after 10s; redirecting to direct HLS proxy.", provider, episodeId, cat);
-            return LocalRedirect($"/AnimeKai/ConsumetHls/{Uri.EscapeDataString(provider)}/{Uri.EscapeDataString(episodeId)}/master.m3u8?category={Uri.EscapeDataString(cat)}");
+            _logger.LogInformation("Consumet MKV remux for {Provider}/{EpId} ({Cat}) still warming up after 25s; falling back to live Matroska stream.", provider, episodeId, cat);
         }
 
         if (hasNonZeroRange)
         {
+            _logger.LogWarning(
+                "Returning 503 for non-zero Range on warming Consumet MKV {Provider}/{EpId} ({Cat}, range={Range}, remuxDone={Done}, partExists={PartExists})",
+                LogSanitizer.Sanitize(provider),
+                LogSanitizer.Sanitize(episodeId),
+                LogSanitizer.Sanitize(cat),
+                LogSanitizer.Sanitize(rangeValues.ToString()),
+                remuxTask.IsCompleted,
+                System.IO.File.Exists(partPath));
             Response.Headers["Accept-Ranges"] = "none";
             Response.Headers["Retry-After"] = "2";
             return StatusCode(StatusCodes.Status503ServiceUnavailable);

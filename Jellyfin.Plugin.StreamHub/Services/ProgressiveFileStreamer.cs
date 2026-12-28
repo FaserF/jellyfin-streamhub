@@ -133,7 +133,9 @@ internal static class ProgressiveFileStreamer
         var isPartial = startOffset > 0 && (isFinalComplete || effectiveEndOffset.HasValue);
         response.StatusCode = isPartial ? StatusCodes.Status206PartialContent : StatusCodes.Status200OK;
         response.ContentType = "video/x-matroska";
-        response.Headers["Accept-Ranges"] = "bytes";
+        // Only advertise byte-range support once the file is finalized; otherwise players (mpv/ExoPlayer)
+        // issue out-of-bounds seeks for Matroska Cues/SeekHead at the tail and fail with 503 on first play.
+        response.Headers["Accept-Ranges"] = isFinalComplete ? "bytes" : "none";
         response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
         response.Headers["X-Accel-Buffering"] = "no";
         if (isPartial)
