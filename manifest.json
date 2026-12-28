@@ -9,6 +9,22 @@
     "imageUrl": "https://raw.githubusercontent.com/FaserF/jellyfin-streamhub/main/Jellyfin.Plugin.StreamHub/thumb.png",
     "versions": [
       {
+        "version": "1.4.13.0",
+        "changelog": "- strm: Enforce STRM-first policy with low Google Drive I/O guards",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/FaserF/jellyfin-streamhub/releases/download/v1.4.13/animekai.zip",
+        "checksum": "bb9502944e8074088d0cc5b0f69fd654",
+        "timestamp": "2026-12-28T20:21:09Z"
+      },
+      {
+        "version": "1.4.13.0",
+        "changelog": "- strm: Enforce STRM-first policy with low Google Drive I/O guards",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/FaserF/jellyfin-streamhub/releases/download/v1.4.13/animekai.zip",
+        "checksum": "bb9502944e8074088d0cc5b0f69fd654",
+        "timestamp": "2026-12-28T20:21:09Z"
+      },
+      {
         "version": "1.4.12.0",
         "changelog": "- strm: Restore public HTTPS URLs instead of rewriting to 127.0.0.1:8096 for remote DirectPlay\n- security: Remediate CodeQL alerts\n- codeql: Enable push and workflow_dispatch triggers\n- security: Roll out PR diff gitleaks and strict security scanner",
         "targetAbi": "10.10.0.0",
