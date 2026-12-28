@@ -8,7 +8,8 @@ internal static partial class ConsumetLibraryHygieneHelper
 {
     internal static int CollapseDuplicateStrmsInDir(string dir, bool isSeasonDir)
     {
-        if (!Directory.Exists(dir))
+        if (!Directory.Exists(dir) ||
+            dir.Replace('\\', '/').Contains("/emby/profiles/", StringComparison.OrdinalIgnoreCase))
         {
             return 0;
         }
@@ -16,6 +17,13 @@ internal static partial class ConsumetLibraryHygieneHelper
         var removed = 0;
         var strms = Directory.GetFiles(dir, "*.strm")
             .Where(f => !f.EndsWith("-trailer.strm", StringComparison.OrdinalIgnoreCase))
+            .Where(f =>
+            {
+                var name = Path.GetFileName(f);
+                return !name.Contains("[EmbyEpisode-", StringComparison.OrdinalIgnoreCase) &&
+                       !name.Contains("[EmbySeries-", StringComparison.OrdinalIgnoreCase) &&
+                       !name.Contains("[EmbyMovie-", StringComparison.OrdinalIgnoreCase);
+            })
             .ToList();
         if (strms.Count == 0)
         {

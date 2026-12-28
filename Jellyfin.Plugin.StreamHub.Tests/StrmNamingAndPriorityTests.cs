@@ -153,4 +153,51 @@ public class StrmNamingAndPriorityTests : IDisposable
         Assert.True(File.Exists(embyMov));
         Assert.False(File.Exists(staleMov));
     }
+
+    [Fact]
+    public void CollapseDuplicateStrmsInDir_PreservesEmbyPointersAndSkipsEmbyProfiles()
+    {
+        var tvSeasonDir = Path.Combine(_tempDir, "data", "tv", "Show", "Season 01");
+        Directory.CreateDirectory(tvSeasonDir);
+        var embyEp = Path.Combine(tvSeasonDir, "S01E01 - Pilot [EmbyEpisode-999].strm");
+        var consumetEp = Path.Combine(tvSeasonDir, "Show - S01E01 - Pilot.strm");
+        File.WriteAllText(embyEp, "https://stream.example/emby");
+        File.WriteAllText(consumetEp, "http://127.0.0.1:8096/AnimeKai/Stream/consumet/hianime/1.mkv");
+
+        Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.CollapseDuplicateStrmsInDir(
+            tvSeasonDir, isSeasonDir: true);
+
+        Assert.True(File.Exists(embyEp));
+        Assert.True(File.Exists(consumetEp));
+
+        var embyProfileDir = Path.Combine(_tempDir, "data", "emby", "profiles", "blessed-media", "tv", "Show", "Season 01");
+        Directory.CreateDirectory(embyProfileDir);
+        var dup1 = Path.Combine(embyProfileDir, "Show - S01E01 - Pilot - [English (Dub)].strm");
+        var dup2 = Path.Combine(embyProfileDir, "Show - S01E01 - Pilot - [Japanese (Sub)].strm");
+        File.WriteAllText(dup1, "u1");
+        File.WriteAllText(dup2, "u2");
+
+        var collapsed = Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.CollapseDuplicateStrmsInDir(
+            embyProfileDir, isSeasonDir: true);
+
+        Assert.Equal(0, collapsed);
+        Assert.True(File.Exists(dup1));
+        Assert.True(File.Exists(dup2));
+    }
+
+    [Fact]
+    public void CanonicalizeReleaseEpisodeFileNames_SkipsDataTvAndEmbyProfiles()
+    {
+        var tvRoot = Path.Combine(_tempDir, "data", "tv");
+        var tvSeason = Path.Combine(tvRoot, "My Show (2024)", "Season 01");
+        Directory.CreateDirectory(tvSeason);
+        var rawFile = Path.Combine(tvSeason, "My.Show.S01E01.1080p.WEB-DL.strm");
+        File.WriteAllText(rawFile, "http://127.0.0.1:8096/AnimeKai/Stream/consumet/hianime/10.mkv");
+
+        var renamed = Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.CanonicalizeReleaseEpisodeFileNames(
+            [tvRoot], Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+
+        Assert.Equal(0, renamed);
+        Assert.True(File.Exists(rawFile));
+    }
 }

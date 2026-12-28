@@ -277,7 +277,7 @@ public class MkvValidationTests
     [Fact]
     public void CanonicalizeReleaseEpisodeFileNames_NeverRenamesRealMkvFiles()
     {
-        var dir = Path.Combine(Path.GetTempPath(), $"streamhub-canon-{Guid.NewGuid():N}");
+        var dir = Path.Combine(Path.GetTempPath(), $"streamhub-canon-{Guid.NewGuid():N}", "animekai", "tv");
         var seasonDir = Path.Combine(dir, "Re Zero (2016)", "Season 03");
         Directory.CreateDirectory(seasonDir);
         try

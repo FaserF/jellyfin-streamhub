@@ -129,6 +129,16 @@ public sealed partial class AnimeGapFillService
                     return;
                 }
 
+                if (StreamHubPolicyGate.ShouldBlockYear(config, series.ProductionYear, isExplicitSeerrRequest: false))
+                {
+                    _logger.LogInformation(
+                        "Skipping gap-fill for {Title} ({Year}): below MinYear {MinYear}.",
+                        series.Name,
+                        series.ProductionYear,
+                        StreamHubPolicyGate.ResolveEffectiveMinYear(config));
+                    return;
+                }
+
                 var safeSeriesName = SanitizeFileName(series.Name ?? "Anime");
                 bool? seriesHasDub = null;
                 if (config.EnableAnimeKaiEnDubSupplement)

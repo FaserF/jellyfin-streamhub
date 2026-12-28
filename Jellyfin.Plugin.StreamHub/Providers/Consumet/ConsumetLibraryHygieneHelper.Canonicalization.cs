@@ -141,7 +141,9 @@ internal static partial class ConsumetLibraryHygieneHelper
     internal static int RelocateRootLevelSeasonEpisodes(IEnumerable<string> tvRoots, ILogger logger)
     {
         var moved = 0;
-        foreach (var root in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var root in tvRoots
+                     .Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r) && StrmNamingHelper.IsAllowedRetroactiveRenamePath(r))
+                     .Distinct(StringComparer.OrdinalIgnoreCase))
         {
             try
             {
@@ -213,7 +215,9 @@ internal static partial class ConsumetLibraryHygieneHelper
     internal static int CanonicalizeReleaseEpisodeFileNames(IEnumerable<string> tvRoots, ILogger logger)
     {
         var renamed = 0;
-        foreach (var root in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var root in tvRoots
+                     .Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r) && StrmNamingHelper.IsAllowedRetroactiveRenamePath(r))
+                     .Distinct(StringComparer.OrdinalIgnoreCase))
         {
             try
             {

@@ -107,9 +107,10 @@ public partial class NewznabIndexerService
         {
             resolvedQuery = await ResolveTitleFromExternalIdAsync(tvdbId, imdbId, tmdbId, mode, config, cancellationToken).ConfigureAwait(false);
         }
-        else if (string.Equals(mode, "movie", StringComparison.OrdinalIgnoreCase))
+        else if ((!string.IsNullOrWhiteSpace(tvdbId) || !string.IsNullOrWhiteSpace(imdbId) || !string.IsNullOrWhiteSpace(tmdbId))
+                 && string.IsNullOrWhiteSpace(GetCachedExternalYear(tvdbId, imdbId, tmdbId)))
         {
-            // Populate ExternalYearCache even when Radarr passes q=... alongside tmdbid/imdbid
+            // Populate ExternalYearCache even when Sonarr/Radarr passes q=... alongside external IDs
             await ResolveTitleFromExternalIdAsync(tvdbId, imdbId, tmdbId, mode, config, cancellationToken).ConfigureAwait(false);
         }
         var resolvedYear = GetCachedExternalYear(tvdbId, imdbId, tmdbId);
@@ -225,6 +226,9 @@ public partial class NewznabIndexerService
 
             await Task.WhenAll(animeTask, mtTask).ConfigureAwait(false);
 
+            int? parsedResolvedYear = int.TryParse(resolvedYear, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ry) ? ry : null;
+            if (!StreamHubPolicyGate.ShouldBlockYear(config, parsedResolvedYear, isExplicitSeerrRequest: false))
+            {
             foreach (var (show, info) in await animeTask.ConfigureAwait(false))
             {
                 if (info?.Episodes == null || info.Episodes.Count == 0)
@@ -279,6 +283,7 @@ public partial class NewznabIndexerService
                     items.Add(BuildRssItem(releaseTitle, downloadUrl, token, category, sNum, ep.Number, tvdbId, imdbId, tmdbId));
                 }
             }
+            }
 
             foreach (var (r, info) in await mtTask.ConfigureAwait(false))
             {
@@ -309,6 +314,11 @@ public partial class NewznabIndexerService
                         imdbId,
                         isMovie));
                     var mtYear = ExtractYear(info.ReleaseDate ?? r.ReleaseDate) ?? resolvedYear;
+                    int? parsedMtYear = int.TryParse(mtYear, NumberStyles.Integer, CultureInfo.InvariantCulture, out var my) ? my : null;
+                    if (StreamHubPolicyGate.ShouldBlockYear(config, parsedMtYear, isExplicitSeerrRequest: false))
+                    {
+                        continue;
+                    }
                     var releaseTitle = isMovie
                         ? $"[MovieTv] {FormatMovieTitleWithYear(SanitizeTitle(info.Title), mtYear)} [1080p][WEB-DL][English][Multi-Sub]"
                         : $"[MovieTv] {SanitizeTitle(info.Title)} - S{sNum:D2}E{epNum:D2} [1080p][WEB-DL][English][Multi-Sub]";

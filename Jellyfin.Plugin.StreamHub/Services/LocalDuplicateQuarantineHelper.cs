@@ -23,7 +23,101 @@ internal static class LocalDuplicateQuarantineHelper
         ".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts", ".webm"
     };
 
+    private const long DefaultMinFreeDiskBytes = 10L * 1024 * 1024 * 1024;
+    private static readonly string[] RemoteOrMergedPrefixes =
+    [
+        "/data/merged",
+        "/data/cloud_pool",
+        "/data/telegram"
+    ];
+
     internal sealed record CleanupSummary(int QuarantinedVideos, int StrippedMediathekTags, int RemovedMediathekDuplicates);
+
+    /// <summary>
+    /// Returns true if the given path is on a FUSE/mergerfs/cloud mount (or is a symlink resolving to one)
+    /// so duplicate quarantine never pulls remote cloud files onto local disk.
+    /// </summary>
+    internal static bool IsRemoteOrMergedPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        if (StartsWithRemotePrefix(path))
+        {
+            return true;
+        }
+
+        try
+        {
+            var resolved = ResolveSymlinkTarget(path);
+            if (!string.IsNullOrWhiteSpace(resolved) && StartsWithRemotePrefix(resolved))
+            {
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // Keep conservative false if link target cannot be inspected.
+        }
+
+        return false;
+    }
+
+    private static bool StartsWithRemotePrefix(string path)
+    {
+        var normalized = path.Replace('\\', '/').TrimEnd('/');
+        foreach (var prefix in RemoteOrMergedPrefixes)
+        {
+            if (normalized.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
+                normalized.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string? ResolveSymlinkTarget(string path)
+    {
+        var info = Directory.Exists(path)
+            ? (FileSystemInfo)new DirectoryInfo(path)
+            : new FileInfo(path);
+        var target = info.ResolveLinkTarget(returnFinalTarget: true);
+        if (target is null)
+        {
+            return null;
+        }
+
+        if (Path.IsPathRooted(target.FullName))
+        {
+            return target.FullName;
+        }
+
+        var parent = Path.GetDirectoryName(path) ?? "/";
+        return Path.GetFullPath(Path.Combine(parent, target.FullName));
+    }
+
+    internal static bool HasSufficientFreeDiskSpace(string path, long minFreeBytes = DefaultMinFreeDiskBytes)
+    {
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(path));
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                return true;
+            }
+
+            var drive = new DriveInfo(root);
+            return drive.AvailableFreeSpace >= minFreeBytes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return true;
+        }
+    }
 
     internal static CleanupSummary Run(
         IEnumerable<string> localTvRoots,
@@ -72,6 +166,11 @@ internal static class LocalDuplicateQuarantineHelper
         var quarantined = 0;
         foreach (var root in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
+            if (IsRemoteOrMergedPath(root))
+            {
+                logger.LogDebug("LocalDuplicateQuarantineHelper skipping remote/mergerfs TV root: {Root}", root);
+                continue;
+            }
             foreach (var showDir in SafeGetDirs(root))
             {
                 foreach (var seasonDir in SafeGetDirs(showDir))
@@ -108,6 +207,11 @@ internal static class LocalDuplicateQuarantineHelper
         var quarantined = 0;
         foreach (var root in movieRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
+            if (IsRemoteOrMergedPath(root))
+            {
+                logger.LogDebug("LocalDuplicateQuarantineHelper skipping remote/mergerfs movie root: {Root}", root);
+                continue;
+            }
             foreach (var movieDir in SafeGetDirs(root))
             {
                 var videos = SafeGetFiles(movieDir)
@@ -138,6 +242,11 @@ internal static class LocalDuplicateQuarantineHelper
 
         foreach (var root in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
+            if (IsRemoteOrMergedPath(root))
+            {
+                logger.LogDebug("LocalDuplicateQuarantineHelper skipping remote/mergerfs TV root: {Root}", root);
+                continue;
+            }
             IEnumerable<string> medStrms;
             try
             {
@@ -218,8 +327,29 @@ internal static class LocalDuplicateQuarantineHelper
             .ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-    private static bool MoveToQuarantine(string videoPath, string rootDir, string quarantineRoot, ILogger logger)
+    internal static bool MoveToQuarantine(
+        string videoPath,
+        string rootDir,
+        string quarantineRoot,
+        ILogger logger,
+        long minFreeBytes = DefaultMinFreeDiskBytes)
     {
+        if (IsRemoteOrMergedPath(rootDir) || IsRemoteOrMergedPath(videoPath))
+        {
+            logger.LogDebug("Skipping quarantine of remote/mergerfs file: {Path}", videoPath);
+            return false;
+        }
+
+        if (!HasSufficientFreeDiskSpace(quarantineRoot, minFreeBytes))
+        {
+            logger.LogWarning(
+                "Aborting quarantine of {Path}: free disk space below {MinGb} GB at {QuarantineRoot}.",
+                videoPath,
+                minFreeBytes / (1024 * 1024 * 1024),
+                quarantineRoot);
+            return false;
+        }
+
         try
         {
             var rel = Path.GetRelativePath(rootDir, videoPath);

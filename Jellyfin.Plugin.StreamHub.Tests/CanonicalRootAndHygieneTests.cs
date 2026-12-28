@@ -155,7 +155,7 @@ public class CanonicalRootAndHygieneTests : IDisposable
     [Fact]
     public void RelocateRootLevelSeasonEpisodes_MovesFlatEpisodesIntoSeasonFolder()
     {
-        var tvRoot = Path.Combine(_tempRoot, "tv-root-relocate");
+        var tvRoot = Path.Combine(_tempRoot, "animekai", "tv", "tv-root-relocate");
         var showDir = Path.Combine(tvRoot, "Reincarnated as a Sword (2022)");
         Directory.CreateDirectory(showDir);
         var flat = Path.Combine(showDir, "Reincarnated as a Sword (2022) - S01E01 - Catgirl Meets Sword.strm");
@@ -175,7 +175,7 @@ public class CanonicalRootAndHygieneTests : IDisposable
     [Fact]
     public void CanonicalizeReleaseEpisodeFileNames_RenamesRawReleaseStrmAndWritesMinimalNfo()
     {
-        var tvRoot = Path.Combine(_tempRoot, "tv-canonical-rename");
+        var tvRoot = Path.Combine(_tempRoot, "animekai", "tv", "tv-canonical-rename");
         var seasonDir = Path.Combine(tvRoot, "Reincarnated as a Sword (2022)", "Season 02");
         Directory.CreateDirectory(seasonDir);
         var rawBase = "Reincarnated.as.a.Sword.S02E08.The.Island.Kingdoms.Got.Problems.1080p.HIDIVE.WEB-DL.DUAL.AAC2.0.H.264.ESub-ToonsHub";
@@ -201,7 +201,7 @@ public class CanonicalRootAndHygieneTests : IDisposable
     [Fact]
     public void CanonicalizeReleaseEpisodeFileNames_WritesNfoForCanonicalStrmMissingSidecar()
     {
-        var tvRoot = Path.Combine(_tempRoot, "tv-canonical-nfo");
+        var tvRoot = Path.Combine(_tempRoot, "animekai", "tv", "tv-canonical-nfo");
         var seasonDir = Path.Combine(tvRoot, "Reincarnated as a Sword (2022)", "Season 02");
         Directory.CreateDirectory(seasonDir);
         var baseName = "Reincarnated as a Sword (2022) - S02E12 - 024 - The Last Supper of Curry [WEBDL-1080p][AAC 2.0][JA][x264 8bit]-Erai-raws";

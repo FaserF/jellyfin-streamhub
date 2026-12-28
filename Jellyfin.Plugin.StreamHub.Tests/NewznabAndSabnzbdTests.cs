@@ -127,6 +127,44 @@ public class NewznabAndSabnzbdTests
         Assert.Empty(reqService.GetRequests());
     }
 
+    [Fact]
+    public async Task SearchAsync_PreMinYearAnime_IsBlockedByPolicyGate()
+    {
+        var handler = new StubHandler(url =>
+        {
+            if (url.Contains("api.ani.zip/mappings"))
+            {
+                return "{\"titles\":{\"en\":\"Ulysses 31\"},\"episodes\":{\"1\":{\"airdate\":\"1981-10-03\"}}}";
+            }
+
+            if (url.Contains("/search/"))
+            {
+                return "{\"results\":[{\"id\":\"ulysses-31-5810\",\"title\":\"Ulysses 31\"}]}";
+            }
+
+            if (url.Contains("/info/"))
+            {
+                return "{\"id\":\"ulysses-31-5810\",\"title\":\"Ulysses 31\",\"episodes\":[{\"id\":\"1\",\"number\":1,\"title\":\"Episode 1\"}]}";
+            }
+
+            return "{}";
+        });
+
+        var svc = new NewznabIndexerService(new HttpClient(handler), NullLogger<NewznabIndexerService>.Instance);
+        var cfg = new PluginConfiguration
+        {
+            EnableConsumet = true,
+            ConsumetApiUrl = "http://consumet-proxy:3000",
+            ConsumetProvider = "hianime",
+            ConsumetMinYear = 2012
+        };
+
+        var xml = await svc.SearchAsync("tvsearch", "Ulysses 31", "999999", "tt0131190", null, 1, 1, "http://jellyfin:8096", "testkey", cfg, CancellationToken.None);
+        var doc = XDocument.Parse(xml);
+
+        Assert.Empty(doc.Descendants("item"));
+    }
+
     private sealed class StubHandler : HttpMessageHandler
     {
         private readonly System.Func<string, string> _responder;

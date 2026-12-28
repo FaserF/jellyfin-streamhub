@@ -77,6 +77,14 @@ public partial class AnimeController
             return Ok();
         }
 
+        // Fast-path when local cache disk is nearly full: redirect straight to zero-CPU HLS proxy.
+        if (string.IsNullOrWhiteSpace(ytDub) &&
+            !LocalDuplicateQuarantineHelper.HasSufficientFreeDiskSpace("/tmp/animekai-consumet-cache", 5L * 1024 * 1024 * 1024))
+        {
+            _logger.LogWarning("Cache disk below 5 GB free; redirecting {Provider}/{EpId} ({Cat}) to direct HLS proxy.", provider, episodeId, cat);
+            return Redirect($"/AnimeKai/ConsumetHls/{Uri.EscapeDataString(provider)}/{Uri.EscapeDataString(episodeId)}/master.m3u8?category={Uri.EscapeDataString(cat)}");
+        }
+
         var partPath = $"{cachePath}.part";
         var hasNonZeroRange = Request.Headers.TryGetValue("Range", out var rangeValues)
             && rangeValues.ToString().StartsWith("bytes=", StringComparison.OrdinalIgnoreCase)
@@ -121,7 +129,8 @@ public partial class AnimeController
             $"consumet:{provider}/{episodeId} ({cat})",
             _logger,
             cancellationToken,
-            onStreamStarted: SchedulePrefetch).ConfigureAwait(false);
+            onStreamStarted: SchedulePrefetch,
+            initialWait: TimeSpan.FromSeconds(10)).ConfigureAwait(false);
         if (streamedFromCache)
         {
             return new EmptyResult();
@@ -131,6 +140,14 @@ public partial class AnimeController
         {
             SchedulePrefetch();
             return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
+        }
+
+        // Avoid blocking behind another episode's slow background remux (GlobalActiveRemuxGate):
+        // redirect immediately to the zero-CPU HLS proxy when this episode's remux is still queued/running.
+        if (!remuxTask.IsCompleted && string.IsNullOrWhiteSpace(ytDub) && !Response.HasStarted && !hasNonZeroRange)
+        {
+            _logger.LogInformation("Consumet MKV remux for {Provider}/{EpId} ({Cat}) still warming up after 10s; redirecting to direct HLS proxy.", provider, episodeId, cat);
+            return Redirect($"/AnimeKai/ConsumetHls/{Uri.EscapeDataString(provider)}/{Uri.EscapeDataString(episodeId)}/master.m3u8?category={Uri.EscapeDataString(cat)}");
         }
 
         if (hasNonZeroRange)
