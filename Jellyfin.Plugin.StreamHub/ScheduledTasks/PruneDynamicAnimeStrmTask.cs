@@ -121,12 +121,17 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
     private static readonly System.Text.RegularExpressions.Regex JunkRecapFolderRx = new(@"\b(?:play\s*back|recap|digest|pv|trailer)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
     /// <summary>
-    /// Rewrites external hairpin STRM URLs (e.g. https://public.host/AnimeKai/...) to http://127.0.0.1:8096/...
-    /// so Jellyfin's server-side FFmpeg never times out routing back through Cloudflare/reverse proxy.
+    /// Preserves public HTTPS STRM URLs so remote Jellyfin clients never receive an unreachable
+    /// <c>http://127.0.0.1:8096/...</c> DirectPlay path in Jellyfin's built-in <c>MediaSource[0]</c>.
     /// </summary>
     internal static int RewriteHairpinLoopbackStrms(IEnumerable<string> roots, string? publicServerUrl, ILogger logger)
     {
-        var publicHost = Uri.TryCreate(publicServerUrl, UriKind.Absolute, out var pubUri) ? pubUri.Host : string.Empty;
+        if (string.IsNullOrWhiteSpace(publicServerUrl) || !Uri.TryCreate(publicServerUrl.Trim(), UriKind.Absolute, out var pubUri))
+        {
+            return 0;
+        }
+
+        var publicOrigin = $"{pubUri.Scheme}://{pubUri.Authority}";
         var rewritten = 0;
 
         foreach (var root in roots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -150,31 +155,26 @@ public sealed class PruneDynamicAnimeStrmTask : IScheduledTask
                     var isLocalRoute = uri.AbsolutePath.StartsWith("/AnimeKai/", StringComparison.OrdinalIgnoreCase) ||
                                        uri.AbsolutePath.StartsWith("/StreamHub/", StringComparison.OrdinalIgnoreCase);
                     if (!isLocalRoute) continue;
-                    if (uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
-                        uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+                    if (!uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) &&
+                        !uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
 
-                    if (!string.IsNullOrWhiteSpace(publicHost) && !uri.Host.Equals(publicHost, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    var localUrl = $"http://127.0.0.1:8096{uri.PathAndQuery}";
-                    File.WriteAllText(strm, localUrl + "\n");
+                    var publicUrl = $"{publicOrigin}{uri.PathAndQuery}";
+                    File.WriteAllText(strm, publicUrl + "\n");
                     rewritten++;
                 }
                 catch (IOException ex)
                 {
-                    logger.LogDebug(ex, "Could not rewrite hairpin STRM {Path}", strm);
+                    logger.LogDebug(ex, "Could not restore public URL for STRM {Path}", strm);
                 }
             }
         }
 
         if (rewritten > 0)
         {
-            logger.LogInformation("Rewrote {Count} hairpin loopback .strm URL(s) to http://127.0.0.1:8096.", rewritten);
+            logger.LogInformation("Restored {Count} loopback .strm URL(s) to {Origin} for remote DirectPlay clients.", rewritten, publicOrigin);
         }
 
         return rewritten;

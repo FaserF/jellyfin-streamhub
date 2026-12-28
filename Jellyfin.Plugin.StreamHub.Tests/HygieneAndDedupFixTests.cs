@@ -164,17 +164,20 @@ public sealed class HygieneAndDedupFixTests
     }
 
     [Fact]
-    public void RewriteHairpinLoopbackStrms_ShouldRewriteExternalPublicHostToLoopback()
+    public void RewriteHairpinLoopbackStrms_ShouldRestoreLoopbackToPublicHostForRemoteDirectPlay()
     {
         var root = Path.Combine(Path.GetTempPath(), $"streamhub_loop_{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
         try
         {
             var strm = Path.Combine(root, "S01E01.strm");
-            File.WriteAllText(strm, "https://public.example.invalid/AnimeKai/Stream/consumet/hianime/150048.mkv\n");
+            File.WriteAllText(strm, "http://127.0.0.1:8096/AnimeKai/Stream/consumet/hianime/150048.mkv\n");
             var count = PruneDynamicAnimeStrmTask.RewriteHairpinLoopbackStrms(new[] { root }, "https://public.example.invalid", NullLogger.Instance);
             count.Should().Be(1);
-            File.ReadAllText(strm).Trim().Should().Be("http://127.0.0.1:8096/AnimeKai/Stream/consumet/hianime/150048.mkv");
+            File.ReadAllText(strm).Trim().Should().Be("https://public.example.invalid/AnimeKai/Stream/consumet/hianime/150048.mkv");
+
+            var secondPass = PruneDynamicAnimeStrmTask.RewriteHairpinLoopbackStrms(new[] { root }, "https://public.example.invalid", NullLogger.Instance);
+            secondPass.Should().Be(0);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
