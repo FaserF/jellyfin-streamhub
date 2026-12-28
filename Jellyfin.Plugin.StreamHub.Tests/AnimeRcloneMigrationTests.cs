@@ -19,7 +19,7 @@ public class AnimeRcloneMigrationTests
     }
 
     [Fact]
-    public void CompareWithAnimeKai_Flags4KRemuxAndGermanAudioAsWarnings()
+    public void CompareWithAnimeKai_Enforces5TierAnimeLanguagePriorityAndStrmWins()
     {
         var profile4k = AnimeQualityComparer.InspectQuality("Movie.2019.2160p.UHD.BluRay.Remux.DTS-HD.MA.mkv", 25_000_000_000);
         var (d4k, w4k) = AnimeQualityComparer.CompareWithAnimeKai(profile4k, true, true, true);
@@ -27,10 +27,28 @@ public class AnimeRcloneMigrationTests
         Assert.Contains("2160p", w4k);
         Assert.Contains("Remux", w4k);
 
+        // DE does NOT automatically beat EN+JA (tier 5) or EN (tier 4)
         var profileGerman = AnimeQualityComparer.InspectQuality("Show.S01E01.1080p.GERMAN.DL.WEB-DL.mkv", 1_200_000_000);
-        var (dGer, wGer) = AnimeQualityComparer.CompareWithAnimeKai(profileGerman, true, true, true);
-        Assert.Equal(MigrationDecision.WarnBetterQuality, dGer);
-        Assert.Contains("German", wGer);
+        var (dGerVsEnJa, wGerVsEnJa) = AnimeQualityComparer.CompareWithAnimeKai(profileGerman, true, animeKaiHasSub: true, animeKaiHasDub: true);
+        Assert.Equal(MigrationDecision.Eligible, dGerVsEnJa);
+        Assert.Null(wGerVsEnJa);
+
+        var (dGerVsEn, wGerVsEn) = AnimeQualityComparer.CompareWithAnimeKai(profileGerman, true, animeKaiHasSub: false, animeKaiHasDub: true);
+        Assert.Equal(MigrationDecision.Eligible, dGerVsEn);
+        Assert.Null(wGerVsEn);
+
+        // DE DOES beat JA+Sub only (tier 1)
+        var (dGerVsSub, wGerVsSub) = AnimeQualityComparer.CompareWithAnimeKai(profileGerman, true, animeKaiHasSub: true, animeKaiHasDub: false);
+        Assert.Equal(MigrationDecision.WarnBetterQuality, dGerVsSub);
+        Assert.Contains("German tier", wGerVsSub);
+
+        // Explicit 5-tier ladder verification
+        Assert.Equal(5, AnimeQualityComparer.ComputeAnimeLanguageTier(["en", "ja"], hasSubtitles: true));
+        Assert.Equal(4, AnimeQualityComparer.ComputeAnimeLanguageTier(["en"], hasSubtitles: true));
+        Assert.Equal(3, AnimeQualityComparer.ComputeAnimeLanguageTier(["de", "ja"], hasSubtitles: true));
+        Assert.Equal(2, AnimeQualityComparer.ComputeAnimeLanguageTier(["de"], hasSubtitles: true));
+        Assert.Equal(1, AnimeQualityComparer.ComputeAnimeLanguageTier(["ja"], hasSubtitles: true));
+        Assert.Equal(0, AnimeQualityComparer.ComputeAnimeLanguageTier([], hasSubtitles: false));
     }
 
     [Fact]

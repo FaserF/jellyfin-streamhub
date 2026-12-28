@@ -167,8 +167,60 @@ public static class AnimeQualityComparer
     }
 
     /// <summary>
+    /// Computes the 5-tier Anime audio priority tier (EN+JA &gt; EN &gt; DE+JA &gt; DE &gt; fallback with subtitles).
+    /// DE does not automatically beat EN or EN+JA.
+    /// </summary>
+    public static int ComputeAnimeLanguageTier(IEnumerable<string>? audioLanguages, bool hasSubtitles = true)
+    {
+        var langs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (audioLanguages != null)
+        {
+            foreach (var raw in audioLanguages)
+            {
+                var norm = NormalizeLang(raw);
+                if (!string.IsNullOrEmpty(norm))
+                {
+                    langs.Add(norm);
+                }
+            }
+        }
+
+        var hasEn = langs.Contains("en");
+        var hasDe = langs.Contains("de");
+        var hasJa = langs.Contains("ja");
+
+        if (hasEn && hasJa)
+        {
+            return 5;
+        }
+
+        if (hasEn)
+        {
+            return 4;
+        }
+
+        if (hasDe && hasJa)
+        {
+            return 3;
+        }
+
+        if (hasDe)
+        {
+            return 2;
+        }
+
+        if (hasSubtitles)
+        {
+            return 1;
+        }
+
+        return langs.Count > 0 ? 1 : 0;
+    }
+
+    /// <summary>
     /// Compares a local/rclone quality profile against AnimeKai HLS (.strm) capabilities.
-    /// Flags higher local quality or unavailable languages (such as German audio) with a warning.
+    /// Enforces STRM-wins for identical/similar quality (≤1080p) and the 5-tier Anime language ladder:
+    /// EN+JA &gt; EN &gt; DE+JA &gt; DE &gt; fallback with subtitles.
     /// </summary>
     public static (MigrationDecision Decision, string? WarningReason) CompareWithAnimeKai(
         MediaQualityProfile local,
@@ -179,6 +231,11 @@ public static class AnimeQualityComparer
         if (!episodeFoundOnAnimeKai)
         {
             return (MigrationDecision.NotFound, "No matching episode/movie found on AnimeKai.");
+        }
+
+        if (!animeKaiHasSub && !animeKaiHasDub)
+        {
+            return (MigrationDecision.NotFound, "AnimeKai returned neither sub nor dub streams.");
         }
 
         var warnings = new List<string>();
@@ -196,19 +253,34 @@ public static class AnimeQualityComparer
             warnings.Add("Local file has lossless audio (DTS-HD/TrueHD/FLAC)");
         }
 
-        if (local.AudioLanguages.Contains("de", StringComparer.OrdinalIgnoreCase))
+        var strmLangs = new List<string>();
+        if (animeKaiHasDub)
         {
-            warnings.Add("Local file includes German audio (AnimeKai only offers Japanese sub / English dub)");
+            strmLangs.Add("en");
         }
 
-        if (local.AudioLanguages.Contains("en", StringComparer.OrdinalIgnoreCase) && !animeKaiHasDub)
+        if (animeKaiHasSub)
         {
-            warnings.Add("Local file includes English audio, but AnimeKai only has Japanese sub");
+            strmLangs.Add("ja");
         }
 
-        if (!animeKaiHasSub && !animeKaiHasDub)
+        var localTier = ComputeAnimeLanguageTier(local.AudioLanguages, hasSubtitles: true);
+        var strmTier = ComputeAnimeLanguageTier(strmLangs, hasSubtitles: animeKaiHasSub);
+
+        if (localTier > strmTier)
         {
-            return (MigrationDecision.NotFound, "AnimeKai returned neither sub nor dub streams.");
+            if (local.AudioLanguages.Contains("en", StringComparer.OrdinalIgnoreCase) && !animeKaiHasDub)
+            {
+                warnings.Add($"Higher Anime audio tier locally (English tier {localTier} > STRM tier {strmTier}, AnimeKai has sub only)");
+            }
+            else if (local.AudioLanguages.Contains("de", StringComparer.OrdinalIgnoreCase))
+            {
+                warnings.Add($"Higher Anime audio tier locally (German tier {localTier} > STRM tier {strmTier}, AnimeKai has sub only)");
+            }
+            else
+            {
+                warnings.Add($"Higher Anime audio tier locally (tier {localTier} > STRM tier {strmTier})");
+            }
         }
 
         if (warnings.Count > 0)

@@ -165,7 +165,8 @@ internal static partial class ConsumetMetadataEnricher
             return;
         }
 
-        var single = Path.Combine(dir, $"{baseName}.strm");
+        var taggedSingleBase = Jellyfin.Plugin.StreamHub.Services.StrmNamingHelper.BuildTaggedStrmBaseName(baseName, hasDub, hasSub: true);
+        var single = Path.Combine(dir, $"{taggedSingleBase}.strm");
         var cleanBase = Regex.Replace(baseStreamUrl, @"[?&]category=(?:sub|dub)$", string.Empty, RegexOptions.IgnoreCase).Trim();
         if (string.IsNullOrWhiteSpace(cleanBase))
         {
@@ -175,6 +176,11 @@ internal static partial class ConsumetMetadataEnricher
         if (!splitMulti)
         {
             await Jellyfin.Plugin.StreamHub.Services.AnimeStorageLinker.WriteIfChangedAsync(single, cleanBase, ct).ConfigureAwait(false);
+            var oldUntagged = Path.Combine(dir, $"{baseName}.strm");
+            if (!string.Equals(oldUntagged, single, StringComparison.OrdinalIgnoreCase) && File.Exists(oldUntagged))
+            {
+                File.Delete(oldUntagged);
+            }
             var oldDub = Path.Combine(dir, $"{baseName} - [English (Dub)].strm");
             var oldSub = Path.Combine(dir, $"{baseName} - [Japanese (Sub)].strm");
             if (File.Exists(oldDub)) File.Delete(oldDub);
@@ -183,8 +189,10 @@ internal static partial class ConsumetMetadataEnricher
         }
 
         var sep = cleanBase.Contains('?', StringComparison.Ordinal) ? "&" : "?";
-        var dubFile = Path.Combine(dir, $"{baseName} - [English (Dub)].strm");
-        var subFile = Path.Combine(dir, $"{baseName} - [Japanese (Sub)].strm");
+        var dubBase = Jellyfin.Plugin.StreamHub.Services.StrmNamingHelper.BuildTaggedStrmBaseName($"{baseName} - [English (Dub)]", hasDub: true, hasSub: true);
+        var subBase = Jellyfin.Plugin.StreamHub.Services.StrmNamingHelper.BuildTaggedStrmBaseName($"{baseName} - [Japanese (Sub)]", hasDub: false, hasSub: true);
+        var dubFile = Path.Combine(dir, $"{dubBase}.strm");
+        var subFile = Path.Combine(dir, $"{subBase}.strm");
         await Jellyfin.Plugin.StreamHub.Services.AnimeStorageLinker.WriteIfChangedAsync(dubFile, $"{cleanBase}{sep}category=dub", ct).ConfigureAwait(false);
         await Jellyfin.Plugin.StreamHub.Services.AnimeStorageLinker.WriteIfChangedAsync(subFile, $"{cleanBase}{sep}category=sub", ct).ConfigureAwait(false);
         if (File.Exists(single))

@@ -13,7 +13,8 @@ public sealed record StreamAutoUpgradeSummary(
     int StaleStrmWithLocalMkv,
     int ConsumetToDirectEligible,
     int MigratedToDirect,
-    int WatermarkedFlaggedSeries);
+    int WatermarkedFlaggedSeries,
+    int RetroactivelyTaggedStrms = 0);
 
 /// <summary>
 /// Centralized coordinator for StreamHub's upgrade hierarchy:
@@ -89,6 +90,7 @@ public sealed class StreamAutoUpgradeService(
         var staleStrms = 0;
         var consumetEligible = 0;
         var watermarkedFlagged = 0;
+        var retroactivelyTagged = 0;
 
         foreach (var root in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)))
         {
@@ -97,6 +99,10 @@ public sealed class StreamAutoUpgradeService(
                 cancellationToken.ThrowIfCancellationRequested();
                 seriesScanned++;
                 staleStrms += CountStaleStrmsWithLocalVideo(dir);
+                if (!config.HygieneDryRun)
+                {
+                    retroactivelyTagged += StrmNamingHelper.EnsureTaggedStrmFilesInDirectory(dir, dryRun: false);
+                }
 
                 var strms = Directory.EnumerateFiles(dir, "*.strm", SearchOption.AllDirectories)
                     .Where(f => !Path.GetFileName(f).Contains("trailer", StringComparison.OrdinalIgnoreCase));
@@ -149,15 +155,17 @@ public sealed class StreamAutoUpgradeService(
             staleStrms,
             consumetEligible,
             migrated,
-            watermarkedFlagged);
+            watermarkedFlagged,
+            retroactivelyTagged);
 
         logger.LogInformation(
-            "StreamAutoUpgrade cycle completed: scanned={Scanned}, staleStrmsWithLocal={Stale}, consumetSeries={Consumet}, migratedToDirect={Migrated}, watermarkedSeries={Watermarked}",
+            "StreamAutoUpgrade cycle completed: scanned={Scanned}, staleStrmsWithLocal={Stale}, consumetSeries={Consumet}, migratedToDirect={Migrated}, watermarkedSeries={Watermarked}, retroactivelyTaggedStrms={Tagged}",
             summary.SeriesScanned,
             summary.StaleStrmWithLocalMkv,
             summary.ConsumetToDirectEligible,
             summary.MigratedToDirect,
-            summary.WatermarkedFlaggedSeries);
+            summary.WatermarkedFlaggedSeries,
+            summary.RetroactivelyTaggedStrms);
 
         return summary;
     }

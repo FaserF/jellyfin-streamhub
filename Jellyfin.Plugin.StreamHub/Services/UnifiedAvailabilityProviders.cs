@@ -22,22 +22,36 @@ internal static class UnifiedAvailabilityProviders
             : ["/data/emby/profiles"];
     }
 
-    internal static int ComputeUpgradeRank(IReadOnlyList<string> qualities, bool hasDub, bool hasSub)
+    internal static int ComputeUpgradeRank(
+        IReadOnlyList<string> qualities,
+        bool hasDub,
+        bool hasSub,
+        IEnumerable<string>? audioLanguages = null)
     {
         var baseRank = qualities.Select(RankSingleQuality).DefaultIfEmpty(0).Max();
-        if (hasDub)
+        var langList = audioLanguages?.ToList() ?? new List<string>();
+        if (langList.Count == 0)
         {
-            baseRank += 15;
-        }
-        else if (hasSub)
-        {
-            baseRank += 5;
+            if (hasDub)
+            {
+                langList.Add("en");
+            }
+
+            if (hasSub)
+            {
+                langList.Add("ja");
+            }
         }
 
-        return baseRank;
+        var langTier = AnimeQualityComparer.ComputeAnimeLanguageTier(langList, hasSub);
+        return baseRank + (langTier * 4);
     }
 
-    internal static bool IsUpgradeOver(SourceAvailabilityMatch candidate, string? currentQuality, bool currentHasDub)
+    internal static bool IsUpgradeOver(
+        SourceAvailabilityMatch candidate,
+        string? currentQuality,
+        bool currentHasDub,
+        bool currentIsStrm = false)
     {
         if (!candidate.Available)
         {
@@ -46,7 +60,22 @@ internal static class UnifiedAvailabilityProviders
 
         var currentQualities = string.IsNullOrWhiteSpace(currentQuality) ? Array.Empty<string>() : new[] { currentQuality };
         var currentRank = ComputeUpgradeRank(currentQualities, currentHasDub, hasSub: true);
-        var candidateRank = ComputeUpgradeRank(candidate.Qualities, candidate.HasDub, candidate.HasSub);
+        var candidateRank = ComputeUpgradeRank(candidate.Qualities, candidate.HasDub, candidate.HasSub, candidate.AudioLanguages);
+
+        if (currentIsStrm)
+        {
+            var curQ = currentQualities.Select(RankSingleQuality).DefaultIfEmpty(80).Max();
+            var candQ = candidate.Qualities.Select(RankSingleQuality).DefaultIfEmpty(0).Max();
+            var materialQuality = candQ >= 100 && candQ > curQ;
+            var curLangTier = AnimeQualityComparer.ComputeAnimeLanguageTier(
+                currentHasDub ? ["en", "ja"] : ["ja"],
+                hasSubtitles: true);
+            var candLangTier = AnimeQualityComparer.ComputeAnimeLanguageTier(
+                candidate.AudioLanguages.Count > 0 ? candidate.AudioLanguages : (candidate.HasDub ? ["en", "ja"] : ["ja"]),
+                hasSubtitles: candidate.HasSub);
+            return materialQuality || candLangTier > curLangTier;
+        }
+
         return candidateRank > currentRank;
     }
 
