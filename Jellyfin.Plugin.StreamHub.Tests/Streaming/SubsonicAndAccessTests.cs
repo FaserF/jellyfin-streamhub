@@ -13,7 +13,7 @@ public class SubsonicAndAccessTests
     [Fact]
     public void SubsonicAuth_Verify_ValidatesTokenSaltAndPlain()
     {
-        const string password = "REDACTED_SECRET_18549";
+        const string password = "REDACTED_SECRET_18549"; // gitleaks:allow
         const string salt = "randomsalt123";
         var token = Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(password + salt))).ToLowerInvariant();
 

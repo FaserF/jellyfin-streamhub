@@ -17,7 +17,7 @@ public class NewsletterSelfServiceTests
         try
         {
             var store = new NewsletterUserPreferencesStore(tempDir);
-            var config = new PluginConfiguration { StreamSigningSecret = "test-signing-secret-1234567890" };
+            var config = new PluginConfiguration { StreamSigningSecret = "test-signing-secret-1234567890" }; // gitleaks:allow
             var userId = Guid.NewGuid();
             var issuedAt = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
 

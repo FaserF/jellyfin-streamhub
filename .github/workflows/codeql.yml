@@ -53,9 +53,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          dotnet nuget remove source github || true
-          dotnet nuget add source "https://nuget.pkg.github.com/FaserF/index.json" \
-            --name github \
+          dotnet nuget update source github-faserf \
             --username "${GITHUB_ACTOR}" \
             --password "${GITHUB_TOKEN}" \
             --store-password-in-clear-text

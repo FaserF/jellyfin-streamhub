@@ -270,10 +270,21 @@ public class LibraryMetadataRepairTask : IScheduledTask
                 embyIdKeys.Contains($"{k}:{val.Trim()}"));
             if (!matchesEmby) continue;
 
-            if (CanonicalTvRootHelper.DeleteDirectoryIfNoRealVideo(s.Path))
+            if (CanonicalTvRootHelper.HasRealVideo(s.Path))
             {
+                _logger.LogDebug("Skipping AnimeKai Emby-overlap folder {Path} because it contains real video files.", s.Path);
+                continue;
+            }
+
+            try
+            {
+                Directory.Delete(s.Path, recursive: true);
                 removed++;
                 _logger.LogInformation("Removed duplicate AnimeKai series folder {Path} (already in same library via Emby profile).", s.Path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Could not remove duplicate AnimeKai series folder {Path}.", s.Path);
             }
         }
 
