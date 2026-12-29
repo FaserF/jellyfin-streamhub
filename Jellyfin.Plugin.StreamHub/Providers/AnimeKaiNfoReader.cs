@@ -213,6 +213,7 @@ internal static class AnimeKaiNfoReader
             else if (ep.ParentIndexNumber == 0)
             {
                 if (int.TryParse(root.Element("airsbefore_season")?.Value ?? root.Element("displayseason")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var abs) &&
+                    abs > 0 &&
                     ep.AirsBeforeSeasonNumber != abs)
                 {
                     ep.AirsBeforeSeasonNumber = abs;

@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Services;
 using Jellyfin.Plugin.StreamHub.Services.Recommendations;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Tasks;
 using Microsoft.Extensions.Logging;
 
@@ -22,6 +24,9 @@ public class AnimeSyncTask : IScheduledTask
     private readonly StreamRequestService? _requestService;
     private readonly DirectStrmMigrationService? _migrationService;
     private readonly MediaBrowser.Controller.Library.ILibraryManager? _libraryManager;
+    private readonly IProviderManager? _providerManager;
+    private readonly IDirectoryService? _directoryService;
+    private readonly IHttpClientFactory? _httpClientFactory;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AnimeSyncTask"/> class.
@@ -32,7 +37,10 @@ public class AnimeSyncTask : IScheduledTask
         AiRecommendationService? recommendationService = null,
         StreamRequestService? requestService = null,
         DirectStrmMigrationService? migrationService = null,
-        MediaBrowser.Controller.Library.ILibraryManager? libraryManager = null)
+        MediaBrowser.Controller.Library.ILibraryManager? libraryManager = null,
+        IProviderManager? providerManager = null,
+        IDirectoryService? directoryService = null,
+        IHttpClientFactory? httpClientFactory = null)
     {
         _syncService = syncService;
         _logger = logger;
@@ -40,6 +48,9 @@ public class AnimeSyncTask : IScheduledTask
         _requestService = requestService;
         _migrationService = migrationService;
         _libraryManager = libraryManager;
+        _providerManager = providerManager;
+        _directoryService = directoryService;
+        _httpClientFactory = httpClientFactory;
     }
 
     /// <inheritdoc />
@@ -115,9 +126,25 @@ public class AnimeSyncTask : IScheduledTask
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localTvRoots, _logger);
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.RepairStubEpisodeNfos(localTvRoots, _logger);
             Jellyfin.Plugin.StreamHub.Providers.Consumet.ConsumetLibraryHygieneHelper.RemoveOrphanEpisodeSidecars(localTvRoots, _logger);
+            if (!config.HygieneDryRun)
+            {
+                using var httpClient = _httpClientFactory?.CreateClient() ?? new HttpClient();
+                httpClient.Timeout = TimeSpan.FromSeconds(10);
+                await Jellyfin.Plugin.StreamHub.Providers.Consumet.EmbyEpisodeBoundsGuard.QuarantineOutOfBoundsEmbyEpisodesAsync(
+                    localTvRoots,
+                    "/data/.quarantine/invalid-emby-episodes",
+                    httpClient,
+                    _logger,
+                    cancellationToken).ConfigureAwait(false);
+            }
             if (_libraryManager != null)
             {
-                await Jellyfin.Plugin.StreamHub.Providers.Consumet.EpisodeNumberRepairHelper.RepairMissingEpisodeNumbersInDbAsync(_libraryManager, _logger, cancellationToken).ConfigureAwait(false);
+                await Jellyfin.Plugin.StreamHub.Providers.Consumet.EpisodeNumberRepairHelper.RepairMissingEpisodeNumbersInDbAsync(
+                    _libraryManager,
+                    _logger,
+                    cancellationToken,
+                    _providerManager,
+                    _directoryService).ConfigureAwait(false);
             }
 
             if (_requestService != null)

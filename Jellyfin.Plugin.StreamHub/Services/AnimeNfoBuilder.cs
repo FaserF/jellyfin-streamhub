@@ -216,6 +216,36 @@ internal static class AnimeNfoBuilder
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     }
 
+    internal static string? StripEpisodeCodePrefix(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return null;
+        }
+
+        var trimmed = title.Trim();
+        var stripped = System.Text.RegularExpressions.Regex.Replace(
+            trimmed,
+            @"^S\d{1,2}E\d{1,3}\s*[-–—:]\s*",
+            string.Empty,
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+        return string.IsNullOrWhiteSpace(stripped) ? null : stripped;
+    }
+
+    internal static bool IsSceneFilenameTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return false;
+        }
+
+        var t = title.Trim();
+        return System.Text.RegularExpressions.Regex.IsMatch(
+            t,
+            @"^[^\s]+\.S\d{1,2}E\d{1,3}\.[^\s]+",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
     internal static string BuildEpisodeNfo(
         string title,
         string showTitle,

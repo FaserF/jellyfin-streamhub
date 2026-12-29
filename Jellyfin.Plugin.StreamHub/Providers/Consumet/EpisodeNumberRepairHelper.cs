@@ -1,26 +1,49 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Linq;
+using FaserF.Jellyfin.Common.Concurrency;
 using Jellyfin.Data.Enums;
+using Jellyfin.Plugin.StreamHub.Services;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Consumet;
 
 /// <summary>
-/// Automatically repairs local TV/Anime episodes in Jellyfin whose filename clearly contains SxxEyy
-/// (e.g. upgraded scene releases with stale locked sidecar NFOs) but whose Jellyfin DB row is missing
-/// ParentIndexNumber or IndexNumber or stuck with IsLocked = true.
+/// Automatically repairs local TV/Anime episodes (including [EmbyEpisode-*] STRMs inside /data/tv)
+/// missing season/episode numbers, stuck locked, carrying filename-prefixed titles, poisoned with the
+/// parent series IMDb ID, or missing metadata, and triggers throttled Jellyfin metadata refreshes.
 /// </summary>
 internal static partial class EpisodeNumberRepairHelper
 {
+    private const int MaxRefreshesPerRun = 150;
+    private const int MaxRefreshConcurrency = 2;
+
     [GeneratedRegex(@"(?:^|[\s._\-\[\(])S(?<season>\d{1,2})[\s._\-]*E(?<ep>\d{1,3})(?:$|[\s._\-\]\)])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SeasonEpisodeRx();
+
+    internal static bool IsExternalVirtualLibraryRoot(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        var normalized = path.Replace('\\', '/');
+        return normalized.Contains("/emby/profiles/", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Contains("/youtube/", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Contains("mediathek", StringComparison.OrdinalIgnoreCase);
+    }
 
     internal static bool TryParseSeasonEpisode(string? path, out int season, out int episode)
     {
@@ -47,81 +70,308 @@ internal static partial class EpisodeNumberRepairHelper
         return season >= 0 && episode > 0;
     }
 
-    internal static async Task<int> RepairMissingEpisodeNumbersInDbAsync(ILibraryManager libraryManager, ILogger logger, CancellationToken cancellationToken = default)
+    internal static bool CleanEpisodeNfo(
+        string nfoPath,
+        int? parsedSeason,
+        int? parsedEpisode,
+        bool missingNumbers,
+        string? seriesImdbId,
+        out bool removedSeriesImdb,
+        out bool strippedTitlePrefix,
+        out bool modified)
+    {
+        removedSeriesImdb = false;
+        strippedTitlePrefix = false;
+        modified = false;
+        if (!File.Exists(nfoPath))
+        {
+            return false;
+        }
+
+        var doc = XDocument.Load(nfoPath);
+        var root = doc.Root;
+        if (root == null || !string.Equals(root.Name.LocalName, "episodedetails", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var lockEl = root.Element("lockdata");
+        if (lockEl != null && string.Equals(lockEl.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            lockEl.Value = "false";
+            modified = true;
+        }
+
+        if (missingNumbers && parsedSeason.HasValue && parsedEpisode.HasValue)
+        {
+            if (!int.TryParse(root.Element("season")?.Value?.Trim(), out _))
+            {
+                root.Element("season")?.Remove();
+                root.Add(new XElement("season", parsedSeason.Value));
+                modified = true;
+            }
+
+            if (!int.TryParse(root.Element("episode")?.Value?.Trim(), out _))
+            {
+                root.Element("episode")?.Remove();
+                root.Add(new XElement("episode", parsedEpisode.Value));
+                modified = true;
+            }
+        }
+
+        foreach (var tagName in new[] { "title", "originaltitle" })
+        {
+            var titleEl = root.Element(tagName);
+            if (titleEl == null)
+            {
+                continue;
+            }
+
+            var rawTitle = titleEl.Value.Trim();
+            var stripped = AnimeNfoBuilder.StripEpisodeCodePrefix(rawTitle);
+            if (!string.IsNullOrWhiteSpace(stripped) && !string.Equals(stripped, rawTitle, StringComparison.Ordinal))
+            {
+                titleEl.Value = stripped;
+                strippedTitlePrefix = true;
+                modified = true;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(seriesImdbId))
+        {
+            var imdbEl = root.Element("imdbid");
+            if (imdbEl != null && string.Equals(imdbEl.Value.Trim(), seriesImdbId, StringComparison.OrdinalIgnoreCase))
+            {
+                imdbEl.Remove();
+                removedSeriesImdb = true;
+                modified = true;
+            }
+
+            var uniqueImdb = root.Elements("uniqueid")
+                .Where(e => string.Equals((string?)e.Attribute("type"), "imdb", StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(e.Value.Trim(), seriesImdbId, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            foreach (var u in uniqueImdb)
+            {
+                u.Remove();
+                removedSeriesImdb = true;
+                modified = true;
+            }
+        }
+
+        if (modified)
+        {
+            using var writer = new StreamWriter(nfoPath, false, new UTF8Encoding(false));
+            doc.Save(writer);
+        }
+
+        return modified;
+    }
+
+    internal static async Task<int> RepairMissingEpisodeNumbersInDbAsync(
+        ILibraryManager libraryManager,
+        ILogger logger,
+        CancellationToken cancellationToken = default,
+        IProviderManager? providerManager = null,
+        IDirectoryService? directoryService = null)
     {
         var repaired = 0;
+        var refreshQueue = new List<(Episode Episode, bool ReplaceAllMetadata)>();
+        var seriesImdbCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+
         try
         {
             var episodes = libraryManager.GetItemList(new InternalItemsQuery
             {
                 IncludeItemTypes = new[] { BaseItemKind.Episode },
-                IsVirtualItem = false
+                IsVirtualItem = false,
+                Recursive = true
             }).OfType<Episode>().ToList();
 
             foreach (var ep in episodes)
             {
-                if (string.IsNullOrWhiteSpace(ep.Path) || AnimeKaiNfoReader.IsExternalPluginLibraryPath(ep.Path))
+                cancellationToken.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(ep.Path) ||
+                    IsExternalVirtualLibraryRoot(ep.Path) ||
+                    AnimeKaiNfoReader.IsFanEditPath(ep.Path))
                 {
                     continue;
                 }
 
-                var isFanEdit = AnimeKaiNfoReader.IsFanEditPath(ep.Path);
                 var missingNumbers = ep.ParentIndexNumber is null || ep.IndexNumber is null;
-                var falselyLocked = ep.IsLocked && !isFanEdit;
-                if (!missingNumbers && !falselyLocked)
-                {
-                    continue;
-                }
+                var falselyLocked = ep.IsLocked;
+                var hasParsed = TryParseSeasonEpisode(ep.Path, out var parsedSeason, out var parsedEpisode);
+                var showTitle = ep.SeriesName;
+                var seriesImdbId = ResolveSeriesImdbId(ep, seriesImdbCache);
 
-                var hasParsed = TryParseSeasonEpisode(ep.Path, out var season, out var episode);
-                if (missingNumbers && !hasParsed)
-                {
-                    continue;
-                }
+                var dbHasPoisonedImdb = !string.IsNullOrWhiteSpace(seriesImdbId) &&
+                    ep.ProviderIds != null &&
+                    ep.ProviderIds.TryGetValue(nameof(MetadataProvider.Imdb), out var epImdb) &&
+                    string.Equals(epImdb?.Trim(), seriesImdbId, StringComparison.OrdinalIgnoreCase);
 
+                var strippedName = AnimeNfoBuilder.StripEpisodeCodePrefix(ep.Name);
+                var dbHasPrefixedTitle = !string.IsNullOrWhiteSpace(strippedName) &&
+                    !string.Equals(strippedName, ep.Name?.Trim(), StringComparison.Ordinal);
+
+                var effectiveTitle = dbHasPrefixedTitle ? strippedName : ep.Name;
+                var badTitle = AnimeNfoBuilder.IsGenericOrBrokenEpisodeTitle(effectiveTitle, showTitle) ||
+                               AnimeNfoBuilder.IsSceneFilenameTitle(effectiveTitle);
+                var missingPlot = !AnimeNfoBuilder.IsValidPlot(ep.Overview);
+
+                var nfoRemovedImdb = false;
+                var nfoStrippedPrefix = false;
+                var nfoModified = false;
                 try
                 {
                     var nfoPath = Path.ChangeExtension(ep.Path, ".nfo");
                     if (File.Exists(nfoPath))
                     {
-                        var text = File.ReadAllText(nfoPath);
-                        var updated = Regex.Replace(text, @"<lockdata>\s*true\s*</lockdata>", "<lockdata>false</lockdata>", RegexOptions.IgnoreCase);
-                        if (missingNumbers && hasParsed && !Regex.IsMatch(updated, @"<season>\s*\d+\s*</season>", RegexOptions.IgnoreCase))
-                        {
-                            updated = Regex.Replace(updated, @"</episodedetails>", $"  <season>{season}</season>\n  <episode>{episode}</episode>\n</episodedetails>", RegexOptions.IgnoreCase);
-                        }
-                        if (!string.Equals(text, updated, StringComparison.Ordinal))
-                        {
-                            File.WriteAllText(nfoPath, updated, new System.Text.UTF8Encoding(false));
-                        }
+                        CleanEpisodeNfo(
+                            nfoPath,
+                            hasParsed ? parsedSeason : null,
+                            hasParsed ? parsedEpisode : null,
+                            missingNumbers,
+                            seriesImdbId,
+                            out nfoRemovedImdb,
+                            out nfoStrippedPrefix,
+                            out nfoModified);
                     }
                 }
-                catch (IOException ex)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
                 {
                     logger.LogDebug(ex, "Could not repair sidecar NFO for {Path}", ep.Path);
                 }
 
-                ep.IsLocked = false;
-                if (missingNumbers && hasParsed)
+                var hadPoisonedSeriesImdb = dbHasPoisonedImdb || nfoRemovedImdb;
+                var needsDbEdit = falselyLocked ||
+                                  (missingNumbers && hasParsed) ||
+                                  dbHasPoisonedImdb ||
+                                  dbHasPrefixedTitle ||
+                                  nfoModified;
+                var needsRefresh = (missingNumbers && hasParsed) ||
+                                   badTitle ||
+                                   missingPlot ||
+                                   hadPoisonedSeriesImdb ||
+                                   nfoStrippedPrefix ||
+                                   dbHasPrefixedTitle;
+
+                if (!needsDbEdit && !needsRefresh)
                 {
-                    ep.ParentIndexNumber = season;
-                    ep.IndexNumber = episode;
+                    continue;
                 }
 
-                await libraryManager.UpdateItemAsync(ep, ep.GetParent(), ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
-                repaired++;
+                if (needsDbEdit)
+                {
+                    ep.IsLocked = false;
+                    if (missingNumbers && hasParsed)
+                    {
+                        ep.ParentIndexNumber = parsedSeason;
+                        ep.IndexNumber = parsedEpisode;
+                    }
+
+                    if (dbHasPrefixedTitle && !string.IsNullOrWhiteSpace(strippedName))
+                    {
+                        ep.Name = strippedName;
+                        ep.SortName = null;
+                    }
+
+                    if (dbHasPoisonedImdb && ep.ProviderIds != null)
+                    {
+                        ep.ProviderIds.Remove(nameof(MetadataProvider.Imdb));
+                    }
+
+                    await libraryManager.UpdateItemAsync(ep, ep.GetParent(), ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+                    repaired++;
+                }
+
+                if (needsRefresh && providerManager != null && directoryService != null && refreshQueue.Count < MaxRefreshesPerRun)
+                {
+                    var replaceAll = (missingNumbers && hasParsed) || badTitle || hadPoisonedSeriesImdb;
+                    refreshQueue.Add((ep, replaceAll));
+                }
+            }
+
+            if (refreshQueue.Count > 0 && providerManager != null && directoryService != null)
+            {
+                var refreshed = 0;
+                await BoundedParallel.ForEachAsync(refreshQueue, MaxRefreshConcurrency, async (entry, ct) =>
+                {
+                    try
+                    {
+                        await providerManager.RefreshSingleItem(
+                            entry.Episode,
+                            new MetadataRefreshOptions(directoryService)
+                            {
+                                MetadataRefreshMode = MetadataRefreshMode.FullRefresh,
+                                ImageRefreshMode = MetadataRefreshMode.Default,
+                                ReplaceAllMetadata = entry.ReplaceAllMetadata,
+                                ReplaceAllImages = false
+                            },
+                            ct).ConfigureAwait(false);
+                        Interlocked.Increment(ref refreshed);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        logger.LogDebug(ex, "EpisodeNumberRepairHelper refresh failed for {Path}", entry.Episode.Path);
+                    }
+                }, cancellationToken).ConfigureAwait(false);
+
+                logger.LogInformation("EpisodeNumberRepairHelper refreshed metadata for {Count}/{Queued} episode(s).", refreshed, refreshQueue.Count);
             }
 
             if (repaired > 0)
             {
-                logger.LogInformation("EpisodeNumberRepairHelper repaired {Count} episode(s) missing season/episode numbers.", repaired);
+                logger.LogInformation("EpisodeNumberRepairHelper repaired {Count} episode(s).", repaired);
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex, "EpisodeNumberRepairHelper failed while scanning episodes.");
         }
 
         return repaired;
+    }
+
+    private static string? ResolveSeriesImdbId(Episode ep, Dictionary<string, string?> cache)
+    {
+        var direct = ep.Series?.GetProviderId(MetadataProvider.Imdb)?.Trim();
+        if (!string.IsNullOrWhiteSpace(direct))
+        {
+            return direct;
+        }
+
+        var seasonDir = Path.GetDirectoryName(ep.Path);
+        var seriesDir = string.IsNullOrWhiteSpace(seasonDir) ? null : Path.GetDirectoryName(seasonDir);
+        if (string.IsNullOrWhiteSpace(seriesDir))
+        {
+            return null;
+        }
+
+        if (cache.TryGetValue(seriesDir, out var cached))
+        {
+            return cached;
+        }
+
+        var tvShowNfo = Path.Combine(seriesDir, "tvshow.nfo");
+        string? found = null;
+        if (File.Exists(tvShowNfo))
+        {
+            try
+            {
+                var doc = XDocument.Load(tvShowNfo);
+                found = doc.Root?.Element("imdbid")?.Value?.Trim()
+                    ?? doc.Root?.Element("imdb_id")?.Value?.Trim()
+                    ?? doc.Root?.Elements("uniqueid")
+                        .FirstOrDefault(e => string.Equals((string?)e.Attribute("type"), "imdb", StringComparison.OrdinalIgnoreCase))
+                        ?.Value?.Trim();
+            }
+            catch (Exception ex) when (ex is IOException or System.Xml.XmlException)
+            {
+                found = null;
+            }
+        }
+
+        cache[seriesDir] = found;
+        return found;
     }
 }

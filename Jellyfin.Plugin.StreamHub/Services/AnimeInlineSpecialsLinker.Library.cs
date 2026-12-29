@@ -66,19 +66,42 @@ internal static partial class AnimeInlineSpecialsLinker
         var s0Dir = Path.Combine(parentDir, "Season 00");
         Directory.CreateDirectory(s0Dir);
 
-        // Skip if this movie URL or title is already linked in Season 00
+        var showName = CleanTitleKey(Path.GetFileName(parentDir));
+        var movieTitleKey = NormalizeSpecialTitleKey(movieTitle, showName);
+
+        // Skip if this movie URL or normalized title is already linked in Season 00
         var maxEp = 0;
-        foreach (var existingStrm in Directory.EnumerateFiles(s0Dir, "*.strm"))
+        foreach (var existingFile in Directory.EnumerateFiles(s0Dir))
         {
-            var m = EpisodeNumRegex.Match(Path.GetFileName(existingStrm));
+            var ext = Path.GetExtension(existingFile);
+            if (!ext.Equals(".strm", StringComparison.OrdinalIgnoreCase) &&
+                !ext.Equals(".mkv", StringComparison.OrdinalIgnoreCase) &&
+                !ext.Equals(".mp4", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var existingName = Path.GetFileName(existingFile);
+            var m = EpisodeNumRegex.Match(existingName);
             if (m.Success && int.TryParse(m.Groups["e"].Value, out var en) && en > maxEp)
             {
                 maxEp = en;
             }
 
+            if (movieTitleKey.Length >= 5 &&
+                string.Equals(NormalizeSpecialTitleKey(existingName, showName), movieTitleKey, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (!ext.Equals(".strm", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             try
             {
-                var existingUrl = (await File.ReadAllTextAsync(existingStrm, ct).ConfigureAwait(false)).Trim();
+                var existingUrl = (await File.ReadAllTextAsync(existingFile, ct).ConfigureAwait(false)).Trim();
                 if (string.Equals(existingUrl, streamUrl, StringComparison.OrdinalIgnoreCase))
                 {
                     return false;
@@ -91,7 +114,6 @@ internal static partial class AnimeInlineSpecialsLinker
         }
 
         var nextEp = maxEp + 1;
-        var showName = CleanTitleKey(Path.GetFileName(parentDir));
         var safeMovie = string.Join("_", movieTitle.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries)).Trim();
         var baseName = $"{showName} - S00E{nextEp:D2} - {safeMovie}";
         var dstStrm = Path.Combine(s0Dir, $"{baseName}.strm");
@@ -255,16 +277,38 @@ internal static partial class AnimeInlineSpecialsLinker
             }
 
             regular.Sort((a, b) => string.CompareOrdinal(a.AirDate, b.AirDate));
+            var maxEpBySeason = BuildMaxEpisodeBySeason(seriesDir, regular);
 
             foreach (var sp in specials)
             {
-                if (IsFanEditEpisode(sp.Path, sp.Name, sp.SeriesName))
+                if (IsFanEditEpisode(sp.Path, sp.Name, sp.SeriesName) ||
+                    Jellyfin.Plugin.StreamHub.Providers.AnimeKaiNfoReader.IsFanEditPath(sp.Path))
                 {
+                    if (sp.AirsBeforeSeasonNumber.HasValue ||
+                        sp.AirsBeforeEpisodeNumber.HasValue ||
+                        sp.AirsAfterSeasonNumber.HasValue)
+                    {
+                        sp.AirsBeforeSeasonNumber = null;
+                        sp.AirsBeforeEpisodeNumber = null;
+                        sp.AirsAfterSeasonNumber = null;
+                        try
+                        {
+                            await libraryManager.UpdateItemAsync(sp, sp.GetParent(), ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+                            updated++;
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            logger.LogDebug(ex, "Could not clear inline placement for fan-edit episode {Name}", sp.Name);
+                        }
+                    }
                     continue;
                 }
 
-                // Preserve explicit AirsBeforeSeasonNumber/AirsBeforeEpisodeNumber (TVDB story order).
-                if (sp.AirsBeforeSeasonNumber is > 0)
+                // Preserve valid explicit AirsBeforeSeasonNumber/AirsBeforeEpisodeNumber (TVDB story order).
+                var hasInvalidPlacement = (sp.AirsBeforeSeasonNumber.HasValue && sp.AirsBeforeSeasonNumber.Value <= 0) ||
+                                          (sp.AirsBeforeSeasonNumber is > 0 &&
+                                           !IsValidInlinePlacement(sp.AirsBeforeSeasonNumber, sp.AirsBeforeEpisodeNumber, maxEpBySeason));
+                if (sp.AirsBeforeSeasonNumber is > 0 && !hasInvalidPlacement)
                 {
                     continue;
                 }
@@ -287,6 +331,13 @@ internal static partial class AnimeInlineSpecialsLinker
                 else if (afterSeason is > 0)
                 {
                     targetAfterSeason = afterSeason.Value;
+                }
+                else if (hasInvalidPlacement)
+                {
+                    // Clear broken placement so undated special stays cleanly in Season 00.
+                    targetBeforeSeason = null;
+                    targetBeforeEp = null;
+                    targetAfterSeason = null;
                 }
                 else if (sp.AirsAfterSeasonNumber is > 0)
                 {
