@@ -27,7 +27,8 @@ public sealed class AnimeHomeSectionsService : IHostedService
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
         bool hasCatalogSections = config.EnableVirtualCatalogMode && config.EnableHomeScreenSections;
         bool hasMediathekSections = config.Mediathek.EnableMediathek && config.Mediathek.EnableMediathekHomeSections;
-        if (!hasCatalogSections && !hasMediathekSections)
+        bool hasRecSections = config.EnableAiRecommendations && config.EnableHomeScreenSections;
+        if (!hasCatalogSections && !hasMediathekSections && !hasRecSections)
         {
             return Task.CompletedTask;
         }
@@ -35,7 +36,7 @@ public sealed class AnimeHomeSectionsService : IHostedService
         _ = Task.Run(async () =>
         {
             await Task.Delay(4500, cancellationToken).ConfigureAwait(false);
-            RegisterAllSections(hasCatalogSections, hasMediathekSections);
+            RegisterAllSections(hasCatalogSections, hasMediathekSections, hasRecSections);
         }, cancellationToken);
 
         return Task.CompletedTask;
@@ -43,7 +44,7 @@ public sealed class AnimeHomeSectionsService : IHostedService
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    private void RegisterAllSections(bool hasCatalogSections, bool hasMediathekSections)
+    private void RegisterAllSections(bool hasCatalogSections, bool hasMediathekSections, bool hasRecSections)
     {
         try
         {
@@ -60,6 +61,12 @@ public sealed class AnimeHomeSectionsService : IHostedService
             }
 
             var sections = new List<object>();
+            if (hasRecSections)
+            {
+                sections.Add(new { Id = "StreamHubEveningPicks", DisplayText = "StreamHub: Evening Picks For You", ResultsEndpoint = "/StreamHub/Recommendations/Sections/evening-picks", Limit = 1 });
+                sections.Add(new { Id = "StreamHubSeerrPicks", DisplayText = "StreamHub: Discover on Seerr", ResultsEndpoint = "/StreamHub/Recommendations/Sections/seerr-picks", Limit = 1 });
+            }
+
             if (hasCatalogSections)
             {
                 sections.Add(new { Id = "AnimeKaiTopAiring", DisplayText = "AnimeKai: Top Airing & Trending", ResultsEndpoint = "/AnimeKai/CloudStream/Sections/anime-airing", Limit = 1 });

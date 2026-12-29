@@ -104,8 +104,9 @@ public partial class AiSearchController
         // of the scope with its user data (thousands of rows once episodes are
         // indexed) is left to the paths that actually pick from the full pool:
         // surprise mode and the catalog fallback.
+        // Recommend discovery strictly returns Series/Movies, never individual episodes (S01E01).
         var scopeKinds = isTv
-            ? new[] { BaseItemKind.Series, BaseItemKind.Episode }
+            ? new[] { BaseItemKind.Series }
             : new[] { BaseItemKind.Movie };
 
         List<BaseItem>? candidates = null;
@@ -178,6 +179,33 @@ public partial class AiSearchController
             else
             {
                 (favorites, watched) = LoadTasteSignals(user, scopeKinds);
+            }
+        }
+
+        // Apply shared StreamHub dismissals & unified explicit ratings (0-10 precedence over 1-5 stars).
+        if (_dismissalStore != null)
+        {
+            var dismissedKeys = _dismissalStore.GetDismissed(userId)
+                .Select(d => FaserF.Jellyfin.Common.Recommendations.RecommendationGenreHelpers.NormalizeTitleKey(d.Title))
+                .Where(k => k.Length > 0)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (dismissedKeys.Count > 0)
+            {
+                enriched = enriched
+                    .Where(item => !dismissedKeys.Contains(FaserF.Jellyfin.Common.Recommendations.RecommendationGenreHelpers.NormalizeTitleKey(item.Item.Name)))
+                    .ToList();
+            }
+        }
+
+        if (personalize && _unifiedRatings != null)
+        {
+            var unified = _unifiedRatings.ReadForUser(userId);
+            foreach (var seed in unified.HighRatedSeeds.OrderByDescending(s => s.Rating).Take(10))
+            {
+                if (!string.IsNullOrWhiteSpace(seed.Title) && !favorites.Contains(seed.Title, StringComparer.OrdinalIgnoreCase))
+                {
+                    favorites.Insert(0, seed.Title);
+                }
             }
         }
 

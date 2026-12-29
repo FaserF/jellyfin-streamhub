@@ -56,6 +56,17 @@ internal sealed partial class NewsletterAiPersonalizer
                 DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
             });
 
+            var tasteSummaryObj = new FaserF.Jellyfin.Common.Recommendations.UserTasteSummary
+            {
+                GenreWeights = genreWeights,
+                AnimeAffinityRatio = animeAffinityRatio,
+                SeriesAffinityRatio = 0.5
+            };
+            var scorerCfg = new FaserF.Jellyfin.Common.Recommendations.RecommendationProfileConfig
+            {
+                EarlyDropPenalty = config.RecommendationEnableEarlyDropPenalty
+            };
+
             var candidates = pool
                 .Where(item => !excludeIds.Contains(item.Id.ToString("N")))
                 .Where(item => !startedSeriesIds.Contains(item.Id))
@@ -70,14 +81,22 @@ internal sealed partial class NewsletterAiPersonalizer
                 .Where(item => string.IsNullOrWhiteSpace(item.Path) || !excludedPaths.Any(p => item.Path.Contains(p, StringComparison.OrdinalIgnoreCase)))
                 .Select(item =>
                 {
-                    var affinity = TasteProfileHelpers.ComputeGenreAffinity(item.Genres, genreWeights);
                     var hasMeta = item.Genres is { Length: > 0 } && !string.IsNullOrWhiteSpace(item.Overview);
-                    var bayesian = TasteProfileHelpers.BayesianRating(item.CommunityRating, hasMeta ? 180 : 30, priorMean: 6.8, confidenceVotes: 180.0);
                     var isAnime = TasteProfileHelpers.IsLikelyAnime(item.Genres, null, item.Path, null);
-                    var animeBoost = isAnime && animeAffinityRatio >= 0.35 ? 6.0 : 0.0;
-                    var completeness = (item.Genres is { Length: > 0 } ? 4.0 : -6.0) + (!string.IsNullOrWhiteSpace(item.Overview) ? 3.0 : -4.0);
-                    var score = (affinity * 28.0) + (bayesian * 5.0) + animeBoost + completeness;
-                    return (Item: item, Score: score);
+                    var cand = new FaserF.Jellyfin.Common.Recommendations.RecommendationCandidate
+                    {
+                        Title = item.Name ?? string.Empty,
+                        MediaType = item is MediaBrowser.Controller.Entities.Movies.Movie ? "movie" : "series",
+                        Rating = item.CommunityRating,
+                        VoteCount = hasMeta ? 180 : 30,
+                        Genres = item.Genres ?? Array.Empty<string>(),
+                        HasOverview = !string.IsNullOrWhiteSpace(item.Overview),
+                        IsLocalLibrary = true,
+                        IsAnime = isAnime,
+                        Year = item.ProductionYear
+                    };
+                    var ranked = FaserF.Jellyfin.Common.Recommendations.TasteScorer.Score(cand, tasteSummaryObj, scorerCfg);
+                    return (Item: item, Score: ranked.Score);
                 })
                 .OrderByDescending(x => x.Score)
                 .ThenByDescending(x => x.Item.ProductionYear ?? 0)

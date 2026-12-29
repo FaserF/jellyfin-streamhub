@@ -26,7 +26,7 @@ namespace Jellyfin.Plugin.StreamHub.Controllers;
 [Route("StreamHub/Recommendations")]
 [Route("AnimeKai/Recommendations")]
 [Authorize]
-public class RecommendationsController : ControllerBase
+public partial class RecommendationsController : ControllerBase
 {
     private readonly AiRecommendationService _recommendationService;
     private readonly UserTasteProfileService _tasteService;

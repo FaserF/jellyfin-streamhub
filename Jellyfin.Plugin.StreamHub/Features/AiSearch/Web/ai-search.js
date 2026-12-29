@@ -233,7 +233,6 @@
     // ------------------------------------------------------------- helpers ---
 
     function api() { return window.ApiClient; }
-    function locale() { return isFrench() ? 'fr' : 'en'; }
 
     function esc(s) {
         return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {

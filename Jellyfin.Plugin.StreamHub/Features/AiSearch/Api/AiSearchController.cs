@@ -106,6 +106,8 @@ public partial class AiSearchController : ControllerBase
     private readonly TasteProfileStore _taste;
     private readonly UserRatingStore _ratingStore;
     private readonly SearchLogStore _searchLog;
+    private readonly Jellyfin.Plugin.StreamHub.Services.Recommendations.UnifiedRatingReader? _unifiedRatings;
+    private readonly Jellyfin.Plugin.StreamHub.Services.Recommendations.RecommendationDismissalStore? _dismissalStore;
     private readonly ILogger<AiSearchController> _logger;
 
     /// <summary>Initializes a new instance of the <see cref="AiSearchController"/> class.</summary>
@@ -124,7 +126,9 @@ public partial class AiSearchController : ControllerBase
         TasteProfileStore taste,
         UserRatingStore ratingStore,
         SearchLogStore searchLog,
-        ILogger<AiSearchController> logger)
+        ILogger<AiSearchController> logger,
+        Jellyfin.Plugin.StreamHub.Services.Recommendations.UnifiedRatingReader? unifiedRatings = null,
+        Jellyfin.Plugin.StreamHub.Services.Recommendations.RecommendationDismissalStore? dismissalStore = null)
     {
         _userManager = userManager;
         _libraryManager = libraryManager;
@@ -140,6 +144,8 @@ public partial class AiSearchController : ControllerBase
         _taste = taste;
         _ratingStore = ratingStore;
         _searchLog = searchLog;
+        _unifiedRatings = unifiedRatings;
+        _dismissalStore = dismissalStore;
         _logger = logger;
     }
 
