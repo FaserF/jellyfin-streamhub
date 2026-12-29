@@ -48,6 +48,14 @@ public partial class AiRecommendationService
             AddExclusionKeys(excludedSet, raw);
         }
 
+        foreach (var key in profile.OwnedTitleKeys.Concat(profile.RatedExclusionKeys))
+        {
+            if (!string.IsNullOrWhiteSpace(key))
+            {
+                excludedSet.Add(key);
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(config.ConsumetSubscribedShows))
         {
             foreach (var slug in config.ConsumetSubscribedShows.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -169,8 +177,11 @@ public partial class AiRecommendationService
             MediaType = c.MediaType == "movie" ? "movie" : "series",
             EpisodeCount = c.EpisodeCount,
             RuntimeMinutes = c.EpisodeRuntimeMin,
+            EpisodeRuntimeMinutes = c.MediaType == "movie" ? null : c.EpisodeRuntimeMin,
+            PosterUrl = c.ItemId != Guid.Empty ? $"/Items/{c.ItemId:N}/Images/Primary?maxWidth=300&quality=90" : null,
             Genres = c.Genres,
             Rating = c.CommunityRating,
+            VoteCount = c.VoteCount > 0 ? c.VoteCount : null,
             OriginalLanguage = c.OriginalLanguage,
             Reason = reason,
             TmdbId = c.TmdbId,
@@ -357,6 +368,21 @@ public partial class AiRecommendationService
 
             item.IsAnime = TasteProfileHelpers.IsLikelyAnime(item.Genres, best.OriginalLanguage, null, best.Source);
             item.MetadataSource = best.Source;
+            if (string.Equals(best.Source, "seerr", StringComparison.OrdinalIgnoreCase) && int.TryParse(best.Id, out var resolvedTmdbId) && resolvedTmdbId > 0)
+            {
+                var details = await _seerrBridge.FetchMediaDetailsAsync(resolvedTmdbId, best.MediaType, config, cancellationToken).ConfigureAwait(false);
+                if (details != null)
+                {
+                    item.RuntimeMinutes = details.RuntimeMinutes ?? item.RuntimeMinutes;
+                    item.EpisodeRuntimeMinutes = item.MediaType == "movie" ? null : (details.RuntimeMinutes ?? item.EpisodeRuntimeMinutes);
+                    item.EpisodeCount = details.NumberOfEpisodes ?? item.EpisodeCount;
+                    item.Rating = details.Rating ?? item.Rating;
+                    item.VoteCount = details.VoteCount ?? item.VoteCount;
+                    item.OriginalLanguage = details.OriginalLanguage ?? item.OriginalLanguage;
+                    item.PosterUrl = details.PosterUrl ?? item.PosterUrl;
+                    item.StreamingProviders = details.StreamingProviders.ToList();
+                }
+            }
             if (!item.Year.HasValue && best.Year.HasValue)
             {
                 item.Year = best.Year;

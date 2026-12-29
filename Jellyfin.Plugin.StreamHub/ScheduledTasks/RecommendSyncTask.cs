@@ -153,6 +153,20 @@ public class RecommendSyncTask : IScheduledTask
         PluginConfiguration config,
         DateTimeOffset nowUtc)
     {
+        // Fast pre-check before heavy BuildProfile EF scan for hidden/disabled/test accounts.
+        if (user.IsHidden || user.IsDisabled ||
+            user.Name.Contains("test", StringComparison.OrdinalIgnoreCase) ||
+            user.Name.Contains("bot", StringComparison.OrdinalIgnoreCase))
+        {
+            return gate.Evaluate(new AdaptiveRefreshInput
+            {
+                IsHidden = user.IsHidden,
+                IsDisabled = user.IsDisabled,
+                Username = user.Name,
+                NowUtc = nowUtc
+            });
+        }
+
         var profile = _tasteService.BuildProfile(user.Id, null, config);
         var lastActivity = profile.LastPlaybackUtc;
         if (seerrActivity.TryGetValue(user.Id.ToString("N"), out var seerrById) && (!lastActivity.HasValue || seerrById > lastActivity.Value))

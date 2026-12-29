@@ -61,9 +61,16 @@ public partial class AiRecommendationService
     /// <summary>
     /// Generates enriched, personalized recommendations (AI + optional Trending context, with retry &amp; taste-aware fallback).
     /// </summary>
-    public async Task<RecommendationResponse> GenerateAsync(
+    public Task<RecommendationResponse> GenerateAsync(
         RecommendationRequest request,
         PluginConfiguration config,
+        CancellationToken cancellationToken = default)
+        => GenerateInternalAsync(request, config, prebuiltProfile: null, cancellationToken);
+
+    internal async Task<RecommendationResponse> GenerateInternalAsync(
+        RecommendationRequest request,
+        PluginConfiguration config,
+        UserTasteProfile? prebuiltProfile,
         CancellationToken cancellationToken = default)
     {
         var (targetMovies, targetSeries, count) = ResolveQuotas(request, config);
@@ -79,7 +86,7 @@ public partial class AiRecommendationService
             _cacheStore?.RecordFeatureAccess(request.UserId, request.Surface);
         }
 
-        var profile = _tasteService.BuildProfile(request.UserId, request.LibraryIds, config, request.LibraryNames, request.ExcludedTags);
+        var profile = prebuiltProfile ?? _tasteService.BuildProfile(request.UserId, request.LibraryIds, config, request.LibraryNames, request.ExcludedTags);
         var dismissed = _dismissalStore.GetDismissed(request.UserId);
         var excludeInProgress = request.ExcludeInProgress ?? config.RecommendationExcludeInProgress;
         var enableEarlyDropPenalty = request.EnableEarlyDropPenalty ?? config.RecommendationEnableEarlyDropPenalty;
@@ -138,8 +145,14 @@ public partial class AiRecommendationService
         var includeMovies = mediaType is "mix_all" or "movies" or "anime_movies" or "anime_mix" || targetMovies > 0;
         var includeSeries = mediaType is "mix_all" or "series" or "anime_series" or "anime_mix" or "mix" || targetSeries > 0;
 
+        var dismissedKeySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in dismissed)
+        {
+            AddExclusionKeys(dismissedKeySet, d.Title);
+        }
+
         var scoredCandidates = !useAi || config.RecommendationIncludeTrendingContext || config.RecommendationIncludeTmdbSimilar
-            ? await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt, enableEarlyDropPenalty).ConfigureAwait(false)
+            ? await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt, enableEarlyDropPenalty, dismissedKeySet).ConfigureAwait(false)
             : new List<ScoredDiscoveryCandidate>();
 
         List<RecommendationItem> items;
@@ -149,20 +162,36 @@ public partial class AiRecommendationService
         {
             try
             {
-                (items, modelUsed) = await RunAiRecommendationsWithRetryAsync(
-                    request,
-                    profile,
-                    dismissed,
-                    scoredCandidates,
-                    excludedSet,
-                    targetMovies,
-                    targetSeries,
-                    count,
-                    mediaType,
-                    minEpisodes,
-                    audioPref,
-                    config,
-                    cancellationToken).ConfigureAwait(false);
+                if (scoredCandidates.Count >= 6)
+                {
+                    (items, modelUsed) = await RunGroundedHybridSeerrRerankAsync(
+                        request,
+                        profile,
+                        dismissed,
+                        scoredCandidates,
+                        excludedSet,
+                        count,
+                        mediaType,
+                        config,
+                        cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    (items, modelUsed) = await RunAiRecommendationsWithRetryAsync(
+                        request,
+                        profile,
+                        dismissed,
+                        scoredCandidates,
+                        excludedSet,
+                        targetMovies,
+                        targetSeries,
+                        count,
+                        mediaType,
+                        minEpisodes,
+                        audioPref,
+                        config,
+                        cancellationToken).ConfigureAwait(false);
+                }
 
                 if (allowDiscoveryFallback && items.Count < count && scoredCandidates.Count > 0)
                 {

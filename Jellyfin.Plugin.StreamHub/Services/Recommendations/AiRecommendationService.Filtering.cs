@@ -175,7 +175,9 @@ public partial class AiRecommendationService
         }
 
         var minRating = request.MinRating ?? config.RecommendationMinRating;
-        if (minRating > 0 && item.Rating.HasValue && item.Rating.Value < minRating)
+        var isLocalUnrated = string.Equals(item.MetadataSource, "local", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(item.MetadataSource, "local_ai", StringComparison.OrdinalIgnoreCase);
+        if (minRating > 0 && ((!item.Rating.HasValue && !isLocalUnrated) || (item.Rating.HasValue && item.Rating.Value < minRating)))
         {
             return false;
         }
@@ -290,16 +292,31 @@ public partial class AiRecommendationService
         var maxYear = request.MaxYear ?? config.RecommendationMaxYear;
         var hasExplicitQuotas = request.MovieCount.HasValue || request.SeriesCount.HasValue;
 
+        var resolvedMinEpisodes = request.MinEpisodes > 0 ? request.MinEpisodes : config.RecommendationDefaultMinEpisodes;
         var scored = candidates
             .Where(c => !IsTitleExcluded(c.Title, excludedSet))
             .Where(c => !TasteProfileHelpers.HasUnrequestedNoiseGenre(c.Genres, request.MoodPrompt))
             .Where(c => minRating <= 0 || !c.CommunityRating.HasValue || c.CommunityRating.Value >= minRating)
             .Where(c => minYear <= 0 || !c.Year.HasValue || c.Year.Value >= minYear)
             .Where(c => maxYear <= 0 || !c.Year.HasValue || c.Year.Value <= maxYear)
-            .Select(c => (Candidate: c, Score: ScoreLocalCandidate(c, profile, request.MinEpisodes, enableEarlyDropPenalty)))
+            .Select(c => (Candidate: c, Score: ScoreLocalCandidate(c, profile, resolvedMinEpisodes, enableEarlyDropPenalty)))
             .Where(x => PassesFilters(MapLocalCandidate(x.Candidate, string.Empty, "local"), request, config))
             .OrderByDescending(x => x.Score)
             .ToList();
+
+        var localMatchMap = new Dictionary<Guid, int>();
+        if (scored.Count > 0)
+        {
+            var minS = scored.Min(x => x.Score);
+            var maxS = scored.Max(x => x.Score);
+            var spanS = maxS - minS;
+            foreach (var x in scored)
+            {
+                localMatchMap[x.Candidate.ItemId] = spanS > 0.001
+                    ? (int)Math.Round(Math.Clamp(62.0 + (((x.Score - minS) / spanS) * 35.0), 50.0, 99.0))
+                    : 82;
+            }
+        }
 
         var selected = new List<RecommendationItem>();
         var modelUsed = "local-taste-scored";
@@ -373,12 +390,25 @@ public partial class AiRecommendationService
             var remSeries = Math.Max(0, targetSeries - selected.Count(i => !string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase)));
             var fallbackItems = scored
                 .Where(x => !existingKeys.Contains(NormalizeTitleKey(x.Candidate.Title)))
-                .Select(x => MapLocalCandidate(
-                    x.Candidate,
-                    $"Unwatched in {x.Candidate.LibraryName} (★ {x.Candidate.CommunityRating?.ToString("0.0") ?? "N/A"}, taste score {x.Score:0.0})",
-                    "local"))
+                .Select(x =>
+                {
+                    var mapped = MapLocalCandidate(
+                        x.Candidate,
+                        $"Unwatched in {x.Candidate.LibraryName} (★ {x.Candidate.CommunityRating?.ToString("0.0") ?? "N/A"}, taste score {x.Score:0.0})",
+                        "local");
+                    if (localMatchMap.TryGetValue(x.Candidate.ItemId, out var mp)) mapped.MatchPercent = mp;
+                    return mapped;
+                })
                 .ToList();
             selected.AddRange(SelectWithQuotas(fallbackItems, request, remMovies, remSeries, count - selected.Count, profile, config));
+        }
+
+        foreach (var item in selected)
+        {
+            if (!item.MatchPercent.HasValue && item.ItemId.HasValue && localMatchMap.TryGetValue(item.ItemId.Value, out var mp))
+            {
+                item.MatchPercent = mp;
+            }
         }
 
         return new RecommendationResponse
@@ -397,13 +427,13 @@ public partial class AiRecommendationService
     {
         if (request.MovieCount.HasValue || request.SeriesCount.HasValue)
         {
-            var movies = Math.Clamp(request.MovieCount ?? 0, 0, 20);
-            var series = Math.Clamp(request.SeriesCount ?? 0, 0, 20);
-            var total = Math.Clamp(movies + series, 1, 20);
+            var movies = Math.Clamp(request.MovieCount ?? 0, 0, 24);
+            var series = Math.Clamp(request.SeriesCount ?? 0, 0, 24);
+            var total = Math.Clamp(movies + series, 1, 24);
             return (movies, series, total);
         }
 
-        var count = Math.Clamp(request.Count > 0 ? request.Count : config.RecommendationDefaultCount, 1, 20);
+        var count = Math.Clamp(request.Count > 0 ? request.Count : config.RecommendationDefaultCount, 1, 24);
         return (count, count, count);
     }
 

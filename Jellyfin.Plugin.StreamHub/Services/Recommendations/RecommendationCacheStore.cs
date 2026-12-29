@@ -201,42 +201,6 @@ public sealed class RecommendationCacheStore
         }
     }
 
-    /// <summary>Persists a freshly computed standard Generate response snapshot.</summary>
-    public void SaveGenerateResponse(
-        Guid userId,
-        string username,
-        RecommendationResponse response,
-        string profileContentHash,
-        int watchedItemsCount,
-        int dismissalsCount,
-        string activityTier,
-        bool aiCalled,
-        DateTimeOffset? nowUtc = null)
-    {
-        if (userId == Guid.Empty)
-        {
-            return;
-        }
-
-        var stamp = nowUtc ?? DateTimeOffset.UtcNow;
-        lock (_lock)
-        {
-            var entry = GetOrCreateLocked(userId, username);
-            entry.ProfileContentHash = profileContentHash;
-            entry.WatchedItemsCount = watchedItemsCount;
-            entry.DismissalsCount = dismissalsCount;
-            entry.GeneratedAtUtc = stamp;
-            entry.ActivityTier = activityTier;
-            entry.CachedGenerateResponse = Clone(response);
-            if (aiCalled)
-            {
-                entry.LastAiCallUtc = stamp;
-            }
-
-            SaveToDiskLocked();
-        }
-    }
-
     /// <summary>Persists a user's weekly digest snapshot.</summary>
     public void SaveWeeklyDigest(Guid userId, string username, WeeklyDigestResponse digest)
     {
