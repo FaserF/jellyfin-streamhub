@@ -392,17 +392,15 @@ public partial class UserTasteProfileService
                     ep.Season > maxPlayedS || (ep.Season == maxPlayedS && ep.Episode > maxPlayedE))
                 ?? unplayedRegs.FirstOrDefault();
 
-            var latestEpUtc = rollup.RegularEpisodes
-                .Where(ep => !ep.IsPlayed)
-                .Select(ep => ep.AddedUtc ?? ep.PremiereUtc)
-                .Where(d => d.HasValue)
-                .OrderByDescending(d => d!.Value)
+            var latestEp = unplayedRegs
+                .OrderByDescending(ep => ep.AddedUtc ?? ep.PremiereUtc ?? DateTimeOffset.MinValue)
                 .FirstOrDefault();
+            var latestEpUtc = latestEp?.AddedUtc ?? latestEp?.PremiereUtc;
 
             var nextLabel = nextEp != null ? $"S{nextEp.Season:D2}E{nextEp.Episode:D2}" : string.Empty;
             var posterUrl = !string.IsNullOrWhiteSpace(jfUrl)
                 ? $"{jfUrl}/Items/{series.Id:N}/Images/Primary?maxWidth=300&quality=90"
-                : null;
+                : $"/Items/{series.Id:N}/Images/Primary?maxWidth=300&quality=90";
             var mediaUrl = !string.IsNullOrWhiteSpace(jfUrl)
                 ? $"{jfUrl}/web/#/details?id={(nextEp?.EpisodeId ?? series.Id):N}"
                 : null;
@@ -426,6 +424,9 @@ public partial class UserTasteProfileService
                 IsAnime = isAnime,
                 Reason = match.Reason,
                 MediaUrl = mediaUrl,
+                LatestSeason = latestEp?.Season,
+                LatestEpisode = latestEp?.Episode,
+                LatestAddedUtc = latestEpUtc,
                 LatestEpisodeUtc = latestEpUtc
             });
         }

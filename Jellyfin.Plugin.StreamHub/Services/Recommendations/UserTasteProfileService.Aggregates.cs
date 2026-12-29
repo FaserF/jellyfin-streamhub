@@ -317,14 +317,14 @@ public partial class UserTasteProfileService
         var droppedFranchises = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var d in drops)
         {
-            var fullKey = AiRecommendationService.NormalizeTitleKey(d.RawTitle);
+            var fullKey = FaserF.Jellyfin.Common.Recommendations.RecommendationGenreHelpers.NormalizeTitleKey(d.RawTitle);
             if (!string.IsNullOrEmpty(fullKey))
             {
                 droppedFranchises.Add(fullKey);
             }
 
-            var baseKey = AiRecommendationService.NormalizeTitleKey(AiRecommendationService.StripFranchiseSuffix(d.RawTitle));
-            if (!string.IsNullOrEmpty(baseKey) && baseKey.Length >= 5)
+            var baseKey = FaserF.Jellyfin.Common.Recommendations.RecommendationGenreHelpers.NormalizeFranchiseKey(d.RawTitle);
+            if (!string.IsNullOrEmpty(baseKey) && baseKey.Length >= 4)
             {
                 droppedFranchises.Add(baseKey);
             }

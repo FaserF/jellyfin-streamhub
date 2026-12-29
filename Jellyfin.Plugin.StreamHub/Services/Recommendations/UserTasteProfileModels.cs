@@ -98,6 +98,30 @@ public sealed class UserTasteProfile
     /// <summary>Gets or sets a deterministic SHA-256 hash summarizing this taste profile state.</summary>
     public string ProfileContentHash { get; set; } = string.Empty;
 
+    /// <summary>Gets or sets all normalized title keys already owned or watched across ALL Jellyfin/Emby/Silo libraries (no cap).</summary>
+    public HashSet<string> OwnedTitleKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets or sets all normalized franchise keys already owned or watched across ALL libraries.</summary>
+    public HashSet<string> OwnedFranchiseKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets or sets all TMDb keys (<c>tmdb:movie:123</c> / <c>tmdb:tv:456</c>) already owned or watched.</summary>
+    public HashSet<string> OwnedTmdbKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets or sets exclusion keys (title/franchise/tmdb) of explicitly rated items so they never leak into discovery.</summary>
+    public HashSet<string> RatedExclusionKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets or sets explicit ratings (0-10 scale; 0-10 store takes precedence over 1-5 stars).</summary>
+    public Dictionary<string, double> ExplicitRatingsByKey { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets or sets inferred preferred language shares (e.g. de/en/ja) from watch history.</summary>
+    public Dictionary<string, double> PreferredLanguages { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets or sets count of watched items carrying language metadata.</summary>
+    public int LanguageTaggedWatchCount { get; set; }
+
+    /// <summary>Gets or sets favorite actors/directors extracted from engaged hits.</summary>
+    public HashSet<string> FavoritePeople { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Gets or sets the IDs of series where at least one episode has been played.</summary>
     public HashSet<Guid> StartedSeriesIds { get; set; } = new();
 
@@ -136,7 +160,11 @@ public sealed class UserTasteProfile
         LiveMedianEpisodes = LiveMedianEpisodes,
         HasLengthCurve = HasLengthCurve,
         LibraryShares = new Dictionary<string, double>(LibraryShares, StringComparer.OrdinalIgnoreCase),
-        LibraryModes = new Dictionary<string, LibraryWeightMode>(LibraryModes, StringComparer.OrdinalIgnoreCase)
+        LibraryModes = new Dictionary<string, LibraryWeightMode>(LibraryModes, StringComparer.OrdinalIgnoreCase),
+        ExplicitRatings = new Dictionary<string, double>(ExplicitRatingsByKey, StringComparer.OrdinalIgnoreCase),
+        PreferredLanguages = new Dictionary<string, double>(PreferredLanguages, StringComparer.OrdinalIgnoreCase),
+        LanguageTaggedWatchCount = LanguageTaggedWatchCount,
+        FavoritePeople = new HashSet<string>(FavoritePeople, StringComparer.OrdinalIgnoreCase)
     };
 }
 
@@ -192,4 +220,10 @@ public sealed class LocalMediaCandidate
 
     /// <summary>Gets or sets a value indicating whether the item lives in a local (non-federated) library.</summary>
     public bool IsLocalLibrary { get; set; }
+
+    /// <summary>Gets or sets people (actors/directors) associated with this local item.</summary>
+    public List<string> People { get; set; } = new();
+
+    /// <summary>Gets or sets the community vote count if known.</summary>
+    public int VoteCount { get; set; }
 }

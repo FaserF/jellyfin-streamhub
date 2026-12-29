@@ -42,6 +42,12 @@ public sealed class CatchUpEpisodeItem
 
     public string? MediaUrl { get; set; }
 
+    public int? LatestSeason { get; set; }
+
+    public int? LatestEpisode { get; set; }
+
+    public DateTimeOffset? LatestAddedUtc { get; set; }
+
     public DateTimeOffset? LatestEpisodeUtc { get; set; }
 }
 

@@ -20,45 +20,25 @@ namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 public partial class UserTasteProfileService
 {
     private sealed record EngagedEntry(
-        double Score,
-        string Label,
-        int? TmdbId,
-        string MediaType,
-        string RawTitle,
-        bool IsAnime,
-        bool IsEmptyShell,
-        DateTime? LastPlayed,
-        int? Year,
-        IReadOnlyList<string> Genres,
-        int? EpisodeCount = null,
-        int MaxPlayCount = 1,
-        int RewatchEpisodeCount = 0,
-        int PlayedEpisodes = 0);
+        double Score, string Label, int? TmdbId, string MediaType, string RawTitle,
+        bool IsAnime, bool IsEmptyShell, DateTime? LastPlayed, int? Year,
+        IReadOnlyList<string> Genres, int? EpisodeCount = null,
+        int MaxPlayCount = 1, int RewatchEpisodeCount = 0, int PlayedEpisodes = 0);
 
     private sealed record EpisodeMeta(
-        Guid EpisodeId,
-        int Season,
-        int Episode,
-        string Title,
-        int? RuntimeMinutes,
-        DateTimeOffset? AddedUtc,
-        DateTimeOffset? PremiereUtc,
-        bool IsPlayed);
+        Guid EpisodeId, int Season, int Episode, string Title,
+        int? RuntimeMinutes, DateTimeOffset? AddedUtc, DateTimeOffset? PremiereUtc, bool IsPlayed);
 
     private sealed record EpisodeRollup(
-        int PlayedCount,
-        int TotalCount,
-        int MaxPlayCount,
-        int RewatchEpisodeCount,
-        DateTime? LastPlayed,
-        bool HasPartial,
-        IReadOnlyList<EpisodeMeta> RegularEpisodes);
+        int PlayedCount, int TotalCount, int MaxPlayCount, int RewatchEpisodeCount,
+        DateTime? LastPlayed, bool HasPartial, IReadOnlyList<EpisodeMeta> RegularEpisodes);
 
     private sealed record DroppedEntry(string Label, string RawTitle, IReadOnlyList<string> Genres);
 
     private readonly IUserManager _userManager;
     private readonly ILibraryManager _libraryManager;
     private readonly IUserDataManager _userDataManager;
+    private readonly UnifiedRatingReader? _ratingReader;
     private readonly ILogger<UserTasteProfileService> _logger;
 
     /// <summary>
@@ -68,12 +48,14 @@ public partial class UserTasteProfileService
         IUserManager userManager,
         ILibraryManager libraryManager,
         IUserDataManager userDataManager,
-        ILogger<UserTasteProfileService> logger)
+        ILogger<UserTasteProfileService> logger,
+        UnifiedRatingReader? ratingReader = null)
     {
         _userManager = userManager;
         _libraryManager = libraryManager;
         _userDataManager = userDataManager;
         _logger = logger;
+        _ratingReader = ratingReader;
     }
 
     /// <summary>
@@ -149,6 +131,10 @@ public partial class UserTasteProfileService
         var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var priorityOwned = new List<(double Priority, string Title)>();
         var watchHistory = new List<WatchHistoryEntry>();
+        var explicitRatings = _ratingReader?.ReadForUser(user.Id) ?? UserExplicitRatings.Empty;
+        var langCounts = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        var langTaggedWatches = 0;
+        var peopleWeights = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         var continuingInputs = new List<(ContinuingSeriesInput Input, Series Series, EpisodeRollup Rollup, string LibraryName, bool IsAnime)>();
         var libEngagement = allScanLibraries.ToDictionary(
             l => l.Id,
@@ -214,11 +200,14 @@ public partial class UserTasteProfileService
                 }
 
                 owned.Add(cleanName);
+                RegisterOwnedKeys(profile, cleanName, itemMediaType, tmdbId);
+                var itemLang = TryInferItemLanguage(item);
                 var ratingBonus = (item.CommunityRating ?? 0) * 1.5;
                 var localBonus = libMode == LibraryWeightMode.Primary ? 5.0 : 0.0;
                 priorityOwned.Add((ratingBonus + localBonus, cleanName));
 
                 var userData = _userDataManager.GetUserData(user, item);
+                var explicitScore = explicitRatings.ResolveRating(item.Id, tmdbId, itemMediaType, cleanName);
 
                 if (isMovie)
                 {
@@ -235,6 +224,14 @@ public partial class UserTasteProfileService
                         {
                             libEngagement[lib.Id] = (acc.Lib, acc.WatchedEp, acc.WatchedMovies + Math.Max(1, userData.PlayCount));
                         }
+
+                        RecordLanguageSignal(langCounts, ref langTaggedWatches, itemLang, Math.Max(1, userData.PlayCount));
+                        RecordFavoritePeople(peopleWeights, item, userData.IsFavorite ? 2.5 : 1.0);
+                    }
+                    else if (explicitScore >= TasteScorer.ExplicitRatingPositiveThreshold)
+                    {
+                        RecordLanguageSignal(langCounts, ref langTaggedWatches, itemLang, 1.0);
+                        RecordFavoritePeople(peopleWeights, item, 2.0);
                     }
 
                     ClassifyMovie(userData, isPrimaryLib, nowUtc, label, tmdbId, itemMediaType, cleanName, isAnime, item.ProductionYear, genres, hits, drops);
@@ -253,7 +250,8 @@ public partial class UserTasteProfileService
                         Tags = tags,
                         LibraryId = lib.Id.ToString("N"),
                         LibraryName = lib.Name,
-                        LibraryCollectionType = lib.CollectionType
+                        LibraryCollectionType = lib.CollectionType,
+                        OriginalLanguage = itemLang
                     });
                 }
                 else
@@ -271,6 +269,12 @@ public partial class UserTasteProfileService
                         if (libEngagement.TryGetValue(lib.Id, out var acc))
                         {
                             libEngagement[lib.Id] = (acc.Lib, acc.WatchedEp + rollup.PlayedCount, acc.WatchedMovies);
+                        }
+
+                        if (rollup.PlayedCount > 0)
+                        {
+                            RecordLanguageSignal(langCounts, ref langTaggedWatches, itemLang, Math.Min(rollup.PlayedCount, 12));
+                            RecordFavoritePeople(peopleWeights, item, userData?.IsFavorite == true ? 3.0 : 1.5);
                         }
                     }
 
@@ -295,7 +299,8 @@ public partial class UserTasteProfileService
                         Tags = tags,
                         LibraryId = lib.Id.ToString("N"),
                         LibraryName = lib.Name,
-                        LibraryCollectionType = lib.CollectionType
+                        LibraryCollectionType = lib.CollectionType,
+                        OriginalLanguage = itemLang
                     });
 
                     if (item is Series seriesEntity && rollup != null && rollup.RegularEpisodes.Count > 0)
@@ -315,6 +320,9 @@ public partial class UserTasteProfileService
         profile.WatchedItemsCount = watchedItemsCount;
         ApplyLibraryWeights(profile, libEngagement.Values);
         PopulateAggregates(profile, hits, inProgress, drops, owned, priorityOwned);
+        ApplyExplicitRatings(profile, explicitRatings, hits);
+        ApplyLanguageAffinity(profile, langCounts, langTaggedWatches);
+        profile.FavoritePeople = peopleWeights.OrderByDescending(kv => kv.Value).Take(30).Select(kv => kv.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         ApplyWatchDepthSummary(profile, watchHistory, libEngagement.Values);
         profile.CatchUpNewEpisodes = EvaluateCatchUpEpisodes(continuingInputs, excludedTags, config);
         profile.ProfileContentHash = ComputeProfileContentHash(profile);
@@ -469,6 +477,7 @@ public partial class UserTasteProfileService
                     LibraryName = lib.Name,
                     Genres = genres,
                     Tags = tags,
+                    OriginalLanguage = TryInferItemLanguage(item),
                     CommunityRating = item.CommunityRating,
                     Overview = item.Overview ?? string.Empty,
                     TmdbId = TryGetTmdbId(item),

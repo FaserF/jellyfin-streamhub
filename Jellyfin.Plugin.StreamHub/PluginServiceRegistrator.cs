@@ -183,6 +183,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         });
         serviceCollection.AddSingleton<RecommendationDismissalStore>();
         serviceCollection.AddSingleton<RecommendationCacheStore>();
+        serviceCollection.AddSingleton<UnifiedRatingReader>();
         serviceCollection.AddSingleton<UserTasteProfileService>();
         serviceCollection.AddSingleton<AiRecommendationService>();
 

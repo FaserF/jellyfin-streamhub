@@ -152,6 +152,12 @@ public sealed class RecommendationItem
     /// <summary>Gets or sets the runtime in minutes if available.</summary>
     public int? RuntimeMinutes { get; set; }
 
+    /// <summary>Gets or sets the average episode runtime in minutes (alias/explicit field for series).</summary>
+    public int? EpisodeRuntimeMinutes { get; set; }
+
+    /// <summary>Gets or sets flatrate DE streaming providers (e.g. Disney+, Amazon Prime Video) from Seerr watchProviders.</summary>
+    public List<string> StreamingProviders { get; set; } = new();
+
     /// <summary>Gets or sets a value indicating whether this item appears to be anime.</summary>
     public bool IsAnime { get; set; }
 
