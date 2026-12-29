@@ -218,7 +218,13 @@ public partial class NewznabIndexerService
         {
             var baseUrl = config.ConsumetApiUrl.TrimEnd('/');
             var url = $"{baseUrl}/anime/{provider}/search/{Uri.EscapeDataString(query)}";
-            var json = await _httpClient.GetStringAsync(url, cancellationToken).ConfigureAwait(false);
+            using var resp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                _httpClient,
+                url,
+                cancellationToken: cancellationToken,
+                apiKey: config.ConsumetProxyApiKey).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            var json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.TryGetProperty("results", out var resEl) && resEl.ValueKind == JsonValueKind.Array)
             {
@@ -255,7 +261,7 @@ public partial class NewznabIndexerService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Consumet Newznab search failed for {Query}", LogSanitizer.Sanitize(query));
+            _logger.LogWarning(ex, "Consumet Newznab search failed for {Query}", LogSanitizer.Sanitize(query));
         }
 
         return list;
@@ -304,12 +310,12 @@ public partial class NewznabIndexerService
 
         if (isPack)
         {
-            return $"[AnimeKai] {safeTitle} - S{season:D2} [1080p][WEB-DL]{langTags}";
+            return $"[AnimeKai] {safeTitle} - S{season:D2} [1080p][WEB-DL][STRM]{langTags}";
         }
 
         return isMovie
-            ? $"[AnimeKai] {FormatMovieTitleWithYear(safeTitle, year)} [1080p][WEB-DL]{langTags}"
-            : $"[AnimeKai] {safeTitle} - S{season:D2}E{episode:D2} [1080p][WEB-DL]{langTags}";
+            ? $"[AnimeKai] {FormatMovieTitleWithYear(safeTitle, year)} [1080p][WEB-DL][STRM]{langTags}"
+            : $"[AnimeKai] {safeTitle} - S{season:D2}E{episode:D2} [1080p][WEB-DL][STRM]{langTags}";
     }
 
     internal static List<ConsumetSearchItem> RankAndFilterConsumetResults(List<ConsumetSearchItem> items, string query, int? season)
@@ -360,12 +366,18 @@ public partial class NewznabIndexerService
             var baseUrl = config.ConsumetApiUrl.TrimEnd('/');
             var provider = string.IsNullOrWhiteSpace(config.ConsumetProvider) ? "hianime" : config.ConsumetProvider.ToLowerInvariant();
             var url = $"{baseUrl}/anime/{provider}/info/{Uri.EscapeDataString(slug)}";
-            var json = await _httpClient.GetStringAsync(url, cancellationToken).ConfigureAwait(false);
+            using var resp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                _httpClient,
+                url,
+                cancellationToken: cancellationToken,
+                apiKey: config.ConsumetProxyApiKey).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            var json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             return JsonSerializer.Deserialize<ConsumetAnimeInfo>(json);
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Consumet Newznab info failed for {Slug}", slug);
+            _logger.LogWarning(ex, "Consumet Newznab info failed for {Slug}", slug);
             return null;
         }
     }

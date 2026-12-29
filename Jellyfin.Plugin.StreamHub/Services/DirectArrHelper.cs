@@ -88,7 +88,7 @@ internal static class DirectArrHelper
                     {
                         var packToken = NewznabIndexerService.EncodeToken(new NzbPayloadToken(
                             "direct-anime", "anilist", idStr, a.Title, "0", sNum, 0, tmdbId, tvdbId, imdbId, false));
-                        var packTitle = $"[AnimeKai][StreamHub-Direct] {SanitizeTitle(a.Title)} - S{sNum:D2} [1080p][WEB-DL][Dual-Audio][Multi-Sub]";
+                        var packTitle = $"[AnimeKai][StreamHub-Direct] {SanitizeTitle(a.Title)} - S{sNum:D2} [1080p][WEB-DL][STRM][Dual-Audio][Multi-Sub]";
                         var packUrl = $"{baseTrimmed}/StreamHub/Newznab?t=get&id={Uri.EscapeDataString(packToken)}&apikey={Uri.EscapeDataString(apiKey)}";
                         results.Add(buildRssItem(packTitle, packUrl, packToken, "5070", sNum, 1, tvdbId, imdbId, tmdbId));
                     }
@@ -96,7 +96,7 @@ internal static class DirectArrHelper
                     var epNum = episode ?? 1;
                     var token = NewznabIndexerService.EncodeToken(new NzbPayloadToken(
                         "direct-anime", "anilist", idStr, a.Title, epNum.ToString(CultureInfo.InvariantCulture), sNum, epNum, tmdbId, tvdbId, imdbId, false));
-                    var releaseTitle = $"[AnimeKai][StreamHub-Direct] {SanitizeTitle(a.Title)} - S{sNum:D2}E{epNum:D2} [1080p][WEB-DL][Dual-Audio][Multi-Sub]";
+                    var releaseTitle = $"[AnimeKai][StreamHub-Direct] {SanitizeTitle(a.Title)} - S{sNum:D2}E{epNum:D2} [1080p][WEB-DL][STRM][Dual-Audio][Multi-Sub]";
                     var downloadUrl = $"{baseTrimmed}/StreamHub/Newznab?t=get&id={Uri.EscapeDataString(token)}&apikey={Uri.EscapeDataString(apiKey)}";
                     results.Add(buildRssItem(releaseTitle, downloadUrl, token, "5070", sNum, epNum, tvdbId, imdbId, tmdbId));
                     if (results.Count >= 6)
@@ -145,7 +145,7 @@ internal static class DirectArrHelper
                         "direct-film", "tmdb", idStr, f.Title, idStr, sNum, epNum, idStr, tvdbId, imdbId, isMovie));
                     var yearSuffix = f.Year.HasValue ? $" ({f.Year.Value})" : string.Empty;
                     var epPart = isMovie ? string.Empty : $" - S{sNum:D2}E{epNum:D2}";
-                    var releaseTitle = $"[StreamHub-Direct] {SanitizeTitle(f.Title)}{yearSuffix}{epPart} [1080p][WEB-DL][Multi-Sub]";
+                    var releaseTitle = $"[StreamHub-Direct] {SanitizeTitle(f.Title)}{yearSuffix}{epPart} [1080p][WEB-DL][STRM][Multi-Sub]";
                     var downloadUrl = $"{baseTrimmed}/StreamHub/Newznab?t=get&id={Uri.EscapeDataString(token)}&apikey={Uri.EscapeDataString(apiKey)}";
                     results.Add(buildRssItem(releaseTitle, downloadUrl, token, cat, sNum, epNum, tvdbId, imdbId, idStr));
                 }

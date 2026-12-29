@@ -18,6 +18,7 @@ public class NewznabLanguageTagTests
             year: "2026",
             hasDub: false);
 
+        ep.Should().Contain("[STRM]");
         ep.Should().Contain("[Japanese][Multi-Sub]");
         ep.Should().NotContain("[English]");
         ep.Should().NotContain("[Dual-Audio]");
@@ -31,6 +32,7 @@ public class NewznabLanguageTagTests
             hasDub: false,
             isPack: true);
 
+        pack.Should().Contain("[STRM]");
         pack.Should().Contain("[Japanese][Multi-Sub]");
         pack.Should().NotContain("[Dual-Audio]");
     }
@@ -46,6 +48,7 @@ public class NewznabLanguageTagTests
             year: "2018",
             hasDub: true);
 
+        ep.Should().Contain("[STRM]");
         ep.Should().Contain("[English][Dual-Audio][Multi-Sub]");
     }
 

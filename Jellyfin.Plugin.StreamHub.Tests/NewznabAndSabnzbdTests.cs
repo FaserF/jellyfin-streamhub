@@ -57,10 +57,17 @@ public class NewznabAndSabnzbdTests
     }
 
     [Fact]
-    public async Task SearchAsync_MockConsumet_ReturnsRssItemsWithNewznabAttributes()
+    public async Task SearchAsync_MockConsumet_ReturnsRssItemsWithNewznabAttributesAndAuthHeader()
     {
-        var handler = new StubHandler(url =>
+        var seenHeaders = new System.Collections.Generic.List<(string Url, string? ApiKey)>();
+        var handler = StubHandler.FromRequest(req =>
         {
+            var url = req.RequestUri?.ToString() ?? string.Empty;
+            var key = req.Headers.TryGetValues(ConsumetProxyAuthHelper.HeaderName, out var vals)
+                ? string.Join(",", vals)
+                : null;
+            seenHeaders.Add((url, key));
+
             if (url.Contains("/search/"))
             {
                 return "{\"results\":[{\"id\":\"fairy-tail-1236\",\"title\":\"Fairy Tail\"}]}";
@@ -75,13 +82,21 @@ public class NewznabAndSabnzbdTests
         });
 
         var svc = new NewznabIndexerService(new HttpClient(handler), NullLogger<NewznabIndexerService>.Instance);
-        var cfg = new PluginConfiguration { ConsumetApiUrl = "http://consumet-proxy:3000", ConsumetProvider = "hianime" };
+        var cfg = new PluginConfiguration
+        {
+            ConsumetApiUrl = "http://consumet-proxy:3000",
+            ConsumetProvider = "hianime",
+            ConsumetProxyApiKey = "proxy-secret-key"
+        };
         var xml = await svc.SearchAsync("tvsearch", "Fairy Tail", "114801", "tt1528406", "46261", 1, 1, "http://jellyfin:8096", "testkey", cfg, CancellationToken.None);
         var doc = XDocument.Parse(xml);
 
         var items = doc.Descendants("item").ToList();
         Assert.Single(items);
         Assert.Contains("[AnimeKai] Fairy Tail - S01E01", items[0].Element("title")?.Value);
+        Assert.Contains("[STRM]", items[0].Element("title")?.Value);
+        Assert.Contains(seenHeaders, h => h.Url.Contains("/search/") && h.ApiKey == "proxy-secret-key");
+        Assert.Contains(seenHeaders, h => h.Url.Contains("/info/") && h.ApiKey == "proxy-secret-key");
     }
 
     [Fact]
@@ -167,12 +182,14 @@ public class NewznabAndSabnzbdTests
 
     private sealed class StubHandler : HttpMessageHandler
     {
-        private readonly System.Func<string, string> _responder;
-        public StubHandler(System.Func<string, string> responder) => _responder = responder;
+        private readonly System.Func<HttpRequestMessage, string> _responder;
+        public StubHandler(System.Func<string, string> responder) => _responder = req => responder(req.RequestUri?.ToString() ?? string.Empty);
+        private StubHandler(System.Func<HttpRequestMessage, string> responder) => _responder = responder;
+        public static StubHandler FromRequest(System.Func<HttpRequestMessage, string> responder) => new(responder);
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            var body = _responder(request.RequestUri?.ToString() ?? string.Empty);
+            var body = _responder(request);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
