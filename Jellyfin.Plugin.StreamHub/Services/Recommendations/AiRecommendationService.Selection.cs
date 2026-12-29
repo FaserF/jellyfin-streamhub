@@ -82,10 +82,18 @@ public partial class AiRecommendationService
         {
             seriesPct = 100;
         }
+        else if (rawSeries < 0 && profile.SeriesAffinityRatio is > 0.02 and < 0.98)
+        {
+            seriesPct = Math.Clamp(seriesPct, 25, 80);
+        }
 
         if (scope is "anime_movies" or "anime_series" or "anime_mix")
         {
             animePct = 100;
+        }
+        else if (rawAnime < 0 && profile.AnimeAffinityRatio is > 0.02 and < 0.98)
+        {
+            animePct = Math.Clamp(animePct, 15, 75);
         }
 
         return (Math.Clamp(seriesPct, 0, 100), Math.Clamp(animePct, 0, 100));

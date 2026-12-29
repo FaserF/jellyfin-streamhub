@@ -55,8 +55,9 @@ public partial class AiRecommendationService
         CancellationToken cancellationToken)
     {
         var modelName = string.IsNullOrWhiteSpace(config.OmniRouteModel) ? "chat-cascade" : config.OmniRouteModel;
-        var pool = scoredCandidates.Take(60).ToList();
-        var (systemPrompt, userPrompt) = BuildGroundedRerankPrompts(profile, dismissed, pool, targetCount, mediaType, request.MoodPrompt);
+        var (effSeriesPct, effAnimePct) = ResolveEffectiveRatios(request, profile, config);
+        var pool = BuildBalancedSeerrPool(scoredCandidates, effSeriesPct, effAnimePct, 60);
+        var (systemPrompt, userPrompt) = BuildGroundedRerankPrompts(profile, dismissed, pool, targetCount, mediaType, request.MoodPrompt, effSeriesPct, effAnimePct);
 
         var raw = await _chatClient.CompleteAsync(config, systemPrompt, userPrompt, cancellationToken).ConfigureAwait(false);
         var envelope = ParseHybridRerankEnvelope(raw);
@@ -171,23 +172,115 @@ public partial class AiRecommendationService
         return (balanced, $"{modelName} (grounded-hybrid)");
     }
 
+    private static List<ScoredDiscoveryCandidate> BuildBalancedSeerrPool(
+        IReadOnlyList<ScoredDiscoveryCandidate> scoredCandidates,
+        int seriesPct,
+        int animePct,
+        int maxPool)
+    {
+        if (maxPool <= 0 || scoredCandidates.Count == 0)
+        {
+            return new List<ScoredDiscoveryCandidate>();
+        }
+
+        static int QualityTier(ScoredDiscoveryCandidate c)
+        {
+            var isMovie = string.Equals(c.Item.MediaType, "movie", StringComparison.OrdinalIgnoreCase);
+            var isShortPromo = !isMovie && c.RuntimeMinutes is > 0 and < 15;
+            if (isShortPromo)
+            {
+                return 2;
+            }
+
+            if (c.Item.Rating.HasValue && c.Item.Rating.Value < 7.0)
+            {
+                return 1;
+            }
+
+            return 0;
+        }
+
+        var ordered = scoredCandidates
+            .OrderBy(QualityTier)
+            .ThenByDescending(c => c.Score)
+            .ToList();
+
+        var movieQuota = seriesPct >= 100 ? 0 : Math.Clamp((int)Math.Round(maxPool * ((100 - seriesPct) / 100.0)), 10, Math.Max(10, maxPool - 10));
+        var seriesQuota = Math.Max(0, maxPool - movieQuota);
+        var pool = new List<ScoredDiscoveryCandidate>(maxPool);
+        var used = new HashSet<ScoredDiscoveryCandidate>(ReferenceEqualityComparer.Instance);
+        void AddFrom(IEnumerable<ScoredDiscoveryCandidate> src, int take)
+        {
+            if (take <= 0)
+            {
+                return;
+            }
+
+            var added = 0;
+            foreach (var c in src)
+            {
+                if (added >= take || pool.Count >= maxPool)
+                {
+                    break;
+                }
+
+                if (used.Add(c))
+                {
+                    pool.Add(c);
+                    added++;
+                }
+            }
+        }
+
+        var moviesAll = ordered.Where(c => string.Equals(c.Item.MediaType, "movie", StringComparison.OrdinalIgnoreCase)).ToList();
+        var seriesAll = ordered.Where(c => !string.Equals(c.Item.MediaType, "movie", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (movieQuota > 0)
+        {
+            var animeMovieTake = animePct >= 100 ? movieQuota : (animePct <= 0 ? 0 : Math.Max(0, movieQuota - (int)Math.Ceiling(movieQuota * 0.65)));
+            AddFrom(moviesAll.Where(c => !c.IsAnime), movieQuota - animeMovieTake);
+            AddFrom(moviesAll.Where(c => c.IsAnime), animeMovieTake);
+            AddFrom(moviesAll, movieQuota - pool.Count);
+        }
+
+        if (seriesQuota > 0)
+        {
+            var liveFloor = animePct < 100 ? Math.Min(12, seriesQuota / 3) : 0;
+            var animeSeriesTake = animePct >= 100 ? seriesQuota : (animePct <= 0 ? 0 : Math.Clamp((int)Math.Round(seriesQuota * (animePct / 100.0)), Math.Min(6, seriesQuota), Math.Max(0, seriesQuota - liveFloor)));
+            AddFrom(seriesAll.Where(c => c.IsAnime), animeSeriesTake);
+            AddFrom(seriesAll.Where(c => !c.IsAnime), seriesQuota - animeSeriesTake);
+            AddFrom(seriesAll, maxPool - pool.Count);
+        }
+
+        if (pool.Count < maxPool)
+        {
+            AddFrom(ordered, maxPool - pool.Count);
+        }
+
+        return pool;
+    }
+
     private static (string SystemPrompt, string UserPrompt) BuildGroundedRerankPrompts(
         UserTasteProfile profile,
         IReadOnlyList<DismissedTitleEntry> dismissed,
         IReadOnlyList<ScoredDiscoveryCandidate> pool,
         int targetCount,
         string mediaType,
-        string? moodPrompt)
+        string? moodPrompt,
+        int effSeriesPct = 70,
+        int effAnimePct = 50)
     {
+        var estMovies = (int)Math.Round(targetCount * ((100 - effSeriesPct) / 100.0));
+        var estSeries = Math.Max(0, targetCount - estMovies);
         var systemPrompt =
             "You are a precision media curator. Pick and explain the best items from the indexed CANDIDATES table. " +
             "Return ONLY valid JSON object (no markdown, no <think> tags): " +
             "{\"picks\":[{\"idx\":0,\"reason\":\"concise 1-2 sentences citing user hits\"}],\"wildcards\":[{\"title\":\"...\",\"year\":2022,\"mediaType\":\"movie|series\",\"reason\":\"...\"}]}. " +
-            $"Pick up to {targetCount} items by integer idx matching the user's mix of movies, live-action series, and anime. " +
+            $"Target mix: ~{estMovies} movies, ~{estSeries} series; ~{effAnimePct}% anime, ~{100 - effAnimePct}% live-action. " +
+            "Avoid promotional shorts (<15m runtime) and sequel movies of unwatched franchises. " +
             "Include AT MOST 2 non-owned hidden-gem wildcards (omitting them if unsure). NEVER pick owned/watched/dismissed franchises.";
 
         var sb = new StringBuilder();
-        sb.AppendLine($"User: {profile.Username} | Scope: {mediaType} | SeriesRatio: {(int)Math.Round(profile.SeriesAffinityRatio * 100)}% | AnimeRatio: {(int)Math.Round(profile.AnimeAffinityRatio * 100)}%");
+        sb.AppendLine($"User: {profile.Username} | Scope: {mediaType} | SeriesRatio: {effSeriesPct}% | AnimeRatio: {effAnimePct}%");
         if (profile.GenreWeights.Count > 0)
         {
             sb.AppendLine($"TopGenres: {string.Join(", ", profile.GenreWeights.OrderByDescending(kv => kv.Value).Take(8).Select(kv => kv.Key))}");

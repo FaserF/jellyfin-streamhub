@@ -230,4 +230,79 @@ public sealed class RecommendationCentralizationV21Tests
         Assert.True(AiRecommendationService.HasNonDefaultFilterOverrides(new EveningFeedRequest { ExcludedGenres = "Horror" }));
         Assert.True(AiRecommendationService.HasNonDefaultFilterOverrides(new EveningFeedRequest { MoodPrompt = "cozy" }));
     }
+
+    [Fact]
+    public void ResolveEffectiveRatios_ClampsAutoMixedScopeForDiversity()
+    {
+        var cfg = new PluginConfiguration
+        {
+            RecommendationSeriesRatioPct = -1,
+            RecommendationAnimeRatioPct = -1
+        };
+        var profile = new UserTasteProfile
+        {
+            SeriesAffinityRatio = 0.91,
+            AnimeAffinityRatio = 0.88
+        };
+
+        var (seriesPct, animePct) = AiRecommendationService.ResolveEffectiveRatios(
+            new RecommendationRequest { MediaType = "mix_all" },
+            profile,
+            cfg);
+        Assert.Equal(80, seriesPct);
+        Assert.Equal(75, animePct);
+
+        var (moviesOnly, moviesAnime) = AiRecommendationService.ResolveEffectiveRatios(
+            new RecommendationRequest { MediaType = "movies" },
+            profile,
+            cfg);
+        Assert.Equal(0, moviesOnly);
+        Assert.Equal(75, moviesAnime);
+
+        var (overrideSeries, overrideAnime) = AiRecommendationService.ResolveEffectiveRatios(
+            new RecommendationRequest { MediaType = "mix_all", SeriesRatioPct = 95, AnimeRatioPct = 100 },
+            profile,
+            cfg);
+        Assert.Equal(95, overrideSeries);
+        Assert.Equal(100, overrideAnime);
+    }
+
+    [Fact]
+    public void SelectWithRatios_IncludesMoviesAndLiveActionFromHighAnimePool()
+    {
+        var cfg = new PluginConfiguration { RecommendationSeriesRatioPct = -1, RecommendationAnimeRatioPct = -1 };
+        var profile = new UserTasteProfile { SeriesAffinityRatio = 0.91, AnimeAffinityRatio = 0.60 };
+        var animeNames = new[] { "Frieren", "Dungeon Meshi", "Vinland Saga", "Mob Psycho", "Chainsaw Man", "Dandadan", "Pluto", "Orb", "Odd Taxi", "Bocchi", "Gintama", "Monster", "Mushishi", "Nana", "Erased", "Paranoia", "Steins Gate", "Trigun", "Samurai Champloo", "Kaguya" };
+        var liveSeriesNames = new[] { "Andor", "Severance", "Silo", "Shogun", "Fallout", "Slow Horses", "The Bear", "Succession", "Chernobyl", "Mindhunter" };
+        var liveMovieNames = new[] { "Arrival", "Blade Runner", "Interstellar", "Parasite", "Whiplash", "Memento", "Prisoners", "Zodiac", "Ex Machina", "Dune" };
+        var animeMovieNames = new[] { "Spirited Away", "Akira", "Your Name", "Perfect Blue" };
+        var candidates = new List<RecommendationItem>();
+        foreach (var t in animeNames)
+        {
+            candidates.Add(new RecommendationItem { Title = t, MediaType = "series", IsAnime = true, Rating = 8.5 });
+        }
+        foreach (var t in liveSeriesNames)
+        {
+            candidates.Add(new RecommendationItem { Title = t, MediaType = "series", IsAnime = false, Rating = 8.2 });
+        }
+        foreach (var t in liveMovieNames)
+        {
+            candidates.Add(new RecommendationItem { Title = t, MediaType = "movie", IsAnime = false, Rating = 8.0 });
+        }
+        foreach (var t in animeMovieNames)
+        {
+            candidates.Add(new RecommendationItem { Title = t, MediaType = "movie", IsAnime = true, Rating = 8.4 });
+        }
+
+        var selected = AiRecommendationService.SelectWithRatios(
+            candidates,
+            new RecommendationRequest { MediaType = "mix_all" },
+            profile,
+            cfg,
+            24);
+
+        Assert.Equal(24, selected.Count);
+        Assert.True(selected.Count(i => i.MediaType == "movie") >= 3, "Expected >= 3 movies");
+        Assert.True(selected.Count(i => !i.IsAnime) >= 5, "Expected >= 5 live-action picks");
+    }
 }

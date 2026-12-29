@@ -153,19 +153,79 @@ public partial class AiRecommendationService
         bool hasExplicitQuotas,
         int targetMovies,
         int targetSeries,
-        int maxPool)
+        int maxPool,
+        int seriesPct = 70,
+        int animePct = 50)
     {
-        if (!hasExplicitQuotas)
+        if (maxPool <= 0 || ranked.Count == 0)
         {
-            return ranked.Take(maxPool).ToList();
+            return new List<LocalMediaCandidate>();
         }
 
-        var movieShare = targetMovies > 0 ? Math.Max(10, (int)Math.Round(maxPool * ((double)targetMovies / Math.Max(1, targetMovies + targetSeries)))) : 0;
-        var seriesShare = targetSeries > 0 ? Math.Max(10, maxPool - movieShare) : 0;
+        var movieQuota = hasExplicitQuotas
+            ? (targetMovies > 0 ? Math.Max(10, (int)Math.Round(maxPool * ((double)targetMovies / Math.Max(1, targetMovies + targetSeries)))) : 0)
+            : (seriesPct >= 100 ? 0 : Math.Clamp((int)Math.Round(maxPool * ((100 - seriesPct) / 100.0)), 10, Math.Max(10, maxPool - 10)));
+        var seriesQuota = hasExplicitQuotas
+            ? (targetSeries > 0 ? Math.Max(0, maxPool - movieQuota) : 0)
+            : Math.Max(0, maxPool - movieQuota);
 
-        var movies = ranked.Where(c => string.Equals(c.MediaType, "movie", StringComparison.OrdinalIgnoreCase)).Take(movieShare);
-        var series = ranked.Where(c => !string.Equals(c.MediaType, "movie", StringComparison.OrdinalIgnoreCase)).Take(seriesShare);
-        return movies.Concat(series).Take(maxPool).ToList();
+        var moviesAll = ranked.Where(c => string.Equals(c.MediaType, "movie", StringComparison.OrdinalIgnoreCase)).ToList();
+        var seriesAll = ranked.Where(c => !string.Equals(c.MediaType, "movie", StringComparison.OrdinalIgnoreCase)).ToList();
+        var liveMovies = moviesAll.Where(c => !c.IsAnime).ToList();
+        var animeMovies = moviesAll.Where(c => c.IsAnime).ToList();
+        var liveSeries = seriesAll.Where(c => !c.IsAnime).ToList();
+        var animeSeries = seriesAll.Where(c => c.IsAnime).ToList();
+
+        var pool = new List<LocalMediaCandidate>(maxPool);
+        var usedIds = new HashSet<Guid>();
+        void AddFrom(IEnumerable<LocalMediaCandidate> source, int take)
+        {
+            if (take <= 0)
+            {
+                return;
+            }
+
+            var added = 0;
+            foreach (var item in source)
+            {
+                if (added >= take || pool.Count >= maxPool)
+                {
+                    break;
+                }
+
+                if (item.ItemId == Guid.Empty || usedIds.Add(item.ItemId))
+                {
+                    pool.Add(item);
+                    added++;
+                }
+            }
+        }
+
+        if (movieQuota > 0)
+        {
+            var animeMovieTake = animePct >= 100 ? movieQuota : (animePct <= 0 ? 0 : Math.Max(0, movieQuota - (int)Math.Ceiling(movieQuota * 0.65)));
+            var liveMovieTake = movieQuota - animeMovieTake;
+            AddFrom(liveMovies, liveMovieTake);
+            AddFrom(animeMovies, animeMovieTake);
+            AddFrom(moviesAll, movieQuota - pool.Count);
+        }
+
+        if (seriesQuota > 0)
+        {
+            var liveFloor = animePct < 100 ? Math.Min(12, seriesQuota / 3) : 0;
+            var animeSeriesTake = animePct >= 100 ? seriesQuota : (animePct <= 0 ? 0 : Math.Clamp((int)Math.Round(seriesQuota * (animePct / 100.0)), Math.Min(6, seriesQuota), Math.Max(0, seriesQuota - liveFloor)));
+            var liveSeriesTake = seriesQuota - animeSeriesTake;
+            AddFrom(animeSeries, animeSeriesTake);
+            AddFrom(liveSeries, liveSeriesTake);
+            AddFrom(seriesAll, seriesQuota - (pool.Count - Math.Min(movieQuota, pool.Count)));
+        }
+
+        if (pool.Count < maxPool)
+        {
+            AddFrom(ranked, maxPool - pool.Count);
+        }
+
+        return pool;
     }
 
     private static RecommendationItem MapLocalCandidate(LocalMediaCandidate c, string reason, string metadataSource)

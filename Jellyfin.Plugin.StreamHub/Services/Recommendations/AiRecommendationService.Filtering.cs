@@ -321,15 +321,21 @@ public partial class AiRecommendationService
         var selected = new List<RecommendationItem>();
         var modelUsed = "local-taste-scored";
         var hasOmniKey = !string.IsNullOrWhiteSpace(OmniRouteChatClient.ResolveApiKey(config));
+        var (effSeriesPct, effAnimePct) = ResolveEffectiveRatios(request, profile, config);
 
         if (config.EnableAiRecommendations && hasOmniKey && scored.Count > 0)
         {
-            var topPool = BuildBalancedLocalPool(scored.Select(x => x.Candidate).ToList(), hasExplicitQuotas, targetMovies, targetSeries, 60);
+            var topPool = BuildBalancedLocalPool(scored.Select(x => x.Candidate).ToList(), hasExplicitQuotas, targetMovies, targetSeries, 60, effSeriesPct, effAnimePct);
             var promptBuilder = new StringBuilder();
             promptBuilder.AppendLine($"Select the best matching unwatched local titles for user '{profile.Username}'.");
             if (hasExplicitQuotas)
             {
                 promptBuilder.AppendLine($"STRICT QUOTA: Select {targetMovies} movies ([movie]) and {targetSeries} series ([tv]).");
+            }
+            else
+            {
+                var estMovies = (int)Math.Round(count * ((100 - effSeriesPct) / 100.0));
+                promptBuilder.AppendLine($"Target mix: ~{estMovies} movies ([movie]) and ~{count - estMovies} series ([series]), ~{effAnimePct}% anime and ~{100 - effAnimePct}% live-action.");
             }
 
             if (!string.IsNullOrWhiteSpace(request.MoodPrompt))
@@ -383,23 +389,29 @@ public partial class AiRecommendationService
             }
         }
 
-        if (selected.Count < count)
+        var existingKeys = new HashSet<string>(selected.Select(s => NormalizeTitleKey(s.Title)), StringComparer.OrdinalIgnoreCase);
+        var fallbackItems = scored
+            .Where(x => !existingKeys.Contains(NormalizeTitleKey(x.Candidate.Title)))
+            .Select(x =>
+            {
+                var mapped = MapLocalCandidate(
+                    x.Candidate,
+                    $"Unwatched in {x.Candidate.LibraryName} (★ {x.Candidate.CommunityRating?.ToString("0.0") ?? "N/A"}, taste score {x.Score:0.0})",
+                    "local");
+                if (localMatchMap.TryGetValue(x.Candidate.ItemId, out var mp)) mapped.MatchPercent = mp;
+                return mapped;
+            })
+            .ToList();
+
+        if (!hasExplicitQuotas)
         {
-            var existingKeys = new HashSet<string>(selected.Select(s => NormalizeTitleKey(s.Title)), StringComparer.OrdinalIgnoreCase);
+            // Run final 4-quadrant RatioQuotaSelector across AI picks (first) + taste-scored fallback so movies/live-action are never starved.
+            selected = SelectWithRatios(selected.Concat(fallbackItems).ToList(), request, profile, config, count);
+        }
+        else if (selected.Count < count)
+        {
             var remMovies = Math.Max(0, targetMovies - selected.Count(i => string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase)));
             var remSeries = Math.Max(0, targetSeries - selected.Count(i => !string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase)));
-            var fallbackItems = scored
-                .Where(x => !existingKeys.Contains(NormalizeTitleKey(x.Candidate.Title)))
-                .Select(x =>
-                {
-                    var mapped = MapLocalCandidate(
-                        x.Candidate,
-                        $"Unwatched in {x.Candidate.LibraryName} (★ {x.Candidate.CommunityRating?.ToString("0.0") ?? "N/A"}, taste score {x.Score:0.0})",
-                        "local");
-                    if (localMatchMap.TryGetValue(x.Candidate.ItemId, out var mp)) mapped.MatchPercent = mp;
-                    return mapped;
-                })
-                .ToList();
             selected.AddRange(SelectWithQuotas(fallbackItems, request, remMovies, remSeries, count - selected.Count, profile, config));
         }
 
