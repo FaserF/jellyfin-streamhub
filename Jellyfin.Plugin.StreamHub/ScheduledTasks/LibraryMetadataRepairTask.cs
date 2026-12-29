@@ -2,12 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Providers.Consumet;
 using Jellyfin.Plugin.StreamHub.Services;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Tasks;
@@ -73,14 +76,49 @@ public class LibraryMetadataRepairTask : IScheduledTask
                 : Array.Empty<string>();
 
         // Run full-tree NFO sweeps only on local SSD storage to avoid sequential rclone cloud scans.
-        if (Directory.Exists("/data/local/tv"))
+        var animekaiTvRoot = AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
+        var localHygieneRoots = new List<string>();
+        if (Directory.Exists("/data/local/tv")) localHygieneRoots.Add("/data/local/tv");
+        if (!string.IsNullOrWhiteSpace(animekaiTvRoot) && Directory.Exists(animekaiTvRoot) &&
+            !string.Equals(animekaiTvRoot, "/data/tv", StringComparison.OrdinalIgnoreCase))
+        {
+            localHygieneRoots.Add(animekaiTvRoot);
+        }
+
+        if (localHygieneRoots.Count > 0)
         {
             var localSw = Stopwatch.StartNew();
-            var localOnly = new[] { "/data/local/tv" };
-            ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localOnly, _logger);
-            ConsumetLibraryHygieneHelper.RepairStubEpisodeNfos(localOnly, _logger);
-            ConsumetLibraryHygieneHelper.RemoveOrphanEpisodeSidecars(localOnly, _logger);
+            ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localHygieneRoots, _logger);
+            ConsumetLibraryHygieneHelper.RepairStubEpisodeNfos(localHygieneRoots, _logger);
+            ConsumetLibraryHygieneHelper.RemoveOrphanEpisodeSidecars(localHygieneRoots, _logger);
             _logger.LogInformation("Local SSD NFO hygiene completed in {ElapsedMs}ms.", localSw.ElapsedMilliseconds);
+        }
+
+        // Phase 0.5: Consolidate cross-root duplicate series (/data/animekai/tv -> /data/tv) using DB ProviderIds
+        // and prune stale Jellyfin DB items pointing to deleted files under /data/animekai/tv.
+        if (canonicalTvRoots.Length > 0 &&
+            !string.IsNullOrWhiteSpace(animekaiTvRoot) &&
+            Directory.Exists(animekaiTvRoot) &&
+            !string.Equals(canonicalTvRoots[0], animekaiTvRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            var dupSw = Stopwatch.StartNew();
+            var preloadedIds = BuildSeriesIdLookup();
+            var consolidateRoots = new[] { canonicalTvRoots[0], animekaiTvRoot };
+            var (mergedFiles, removedCrossDups, removedDirs) = CanonicalTvRootHelper.ConsolidateDuplicateSeriesFolders(
+                consolidateRoots,
+                _logger,
+                dryRun: config.HygieneDryRun,
+                preloadedIds: preloadedIds);
+            var prunedEmbyOverlap = config.HygieneDryRun ? 0 : RemoveAnimeKaiDuplicatesOfSameLibraryEmbySeries(animekaiTvRoot);
+            var prunedDb = config.HygieneDryRun ? 0 : PruneMissingAnimeKaiDbItems(animekaiTvRoot);
+            _logger.LogInformation(
+                "Phase 0.5 (DuplicateSeriesConsolidation) finished in {ElapsedMs}ms (merged={Merged}, removedDups={Dups}, removedDirs={Dirs}, embyOverlap={EmbyOverlap}, prunedDb={Pruned}).",
+                dupSw.ElapsedMilliseconds,
+                mergedFiles,
+                removedCrossDups,
+                removedDirs,
+                prunedEmbyOverlap,
+                prunedDb);
         }
 
         progress.Report(10);
@@ -124,6 +162,179 @@ public class LibraryMetadataRepairTask : IScheduledTask
 
         progress.Report(100);
         _logger.LogInformation("Completed StreamHub Library Metadata, Specials & Bounds Repair in {ElapsedMs}ms.", totalSw.ElapsedMilliseconds);
+    }
+
+    private Dictionary<string, CanonicalTvRootHelper.SeriesIds> BuildSeriesIdLookup()
+    {
+        var map = new Dictionary<string, CanonicalTvRootHelper.SeriesIds>(StringComparer.OrdinalIgnoreCase);
+        var seriesList = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
+        {
+            IncludeItemTypes = new[] { BaseItemKind.Series },
+            IsVirtualItem = false,
+            Recursive = true
+        }).OfType<Series>();
+
+        foreach (var s in seriesList)
+        {
+            if (string.IsNullOrWhiteSpace(s.Path) || s.ProviderIds == null) continue;
+            s.ProviderIds.TryGetValue("Tmdb", out var tmdb);
+            s.ProviderIds.TryGetValue("Tvdb", out var tvdb);
+            s.ProviderIds.TryGetValue("Imdb", out var imdb);
+            s.ProviderIds.TryGetValue("AniList", out var anilist);
+            var ids = new CanonicalTvRootHelper.SeriesIds(tmdb, tvdb, imdb, anilist);
+            if (!ids.HasAny) continue;
+
+            var trimmed = Path.TrimEndingDirectorySeparator(s.Path);
+            map[trimmed] = ids;
+            var folderName = Path.GetFileName(trimmed);
+            if (!string.IsNullOrWhiteSpace(folderName))
+            {
+                map.TryAdd(folderName, ids);
+            }
+        }
+
+        return map;
+    }
+
+    private int RemoveAnimeKaiDuplicatesOfSameLibraryEmbySeries(string animekaiTvRoot)
+    {
+        var akPrefix = Path.TrimEndingDirectorySeparator(animekaiTvRoot).Replace('\\', '/') + "/";
+        var sharedEmbyPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var vf in _libraryManager.GetVirtualFolders())
+            {
+                var locs = vf.Locations ?? Array.Empty<string>();
+                if (!locs.Any(l => string.Equals(Path.TrimEndingDirectorySeparator(l).Replace('\\', '/'), akPrefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                foreach (var loc in locs)
+                {
+                    var normLoc = Path.TrimEndingDirectorySeparator(loc).Replace('\\', '/');
+                    if (normLoc.Contains("/emby/profiles/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        sharedEmbyPrefixes.Add(normLoc + "/");
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not inspect virtual folders for AnimeKai/Emby overlap.");
+            return 0;
+        }
+
+        if (sharedEmbyPrefixes.Count == 0)
+        {
+            return 0;
+        }
+
+        var seriesList = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
+        {
+            IncludeItemTypes = new[] { BaseItemKind.Series },
+            IsVirtualItem = false,
+            Recursive = true
+        }).OfType<Series>().ToList();
+
+        var embyIdKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in seriesList)
+        {
+            if (string.IsNullOrWhiteSpace(s.Path) || s.ProviderIds == null) continue;
+            var normPath = s.Path.Replace('\\', '/');
+            if (!sharedEmbyPrefixes.Any(p => normPath.StartsWith(p, StringComparison.OrdinalIgnoreCase))) continue;
+            foreach (var key in new[] { "Tvdb", "Tmdb", "Imdb" })
+            {
+                if (s.ProviderIds.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val))
+                {
+                    embyIdKeys.Add($"{key}:{val.Trim()}");
+                }
+            }
+        }
+
+        if (embyIdKeys.Count == 0)
+        {
+            return 0;
+        }
+
+        var removed = 0;
+        foreach (var s in seriesList)
+        {
+            if (string.IsNullOrWhiteSpace(s.Path) || s.ProviderIds == null) continue;
+            var normPath = s.Path.Replace('\\', '/');
+            if (!normPath.StartsWith(akPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+            var matchesEmby = new[] { "Tvdb", "Tmdb", "Imdb" }.Any(k =>
+                s.ProviderIds.TryGetValue(k, out var val) &&
+                !string.IsNullOrWhiteSpace(val) &&
+                embyIdKeys.Contains($"{k}:{val.Trim()}"));
+            if (!matchesEmby) continue;
+
+            if (CanonicalTvRootHelper.DeleteDirectoryIfNoRealVideo(s.Path))
+            {
+                removed++;
+                _logger.LogInformation("Removed duplicate AnimeKai series folder {Path} (already in same library via Emby profile).", s.Path);
+            }
+        }
+
+        return removed;
+    }
+
+    private int PruneMissingAnimeKaiDbItems(string animekaiTvRoot)
+    {
+        var prefix = Path.TrimEndingDirectorySeparator(animekaiTvRoot).Replace('\\', '/') + "/";
+        var removed = 0;
+        var episodes = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
+        {
+            IncludeItemTypes = new[] { BaseItemKind.Episode },
+            IsVirtualItem = false,
+            Recursive = true
+        }).OfType<Episode>().ToList();
+
+        foreach (var ep in episodes)
+        {
+            if (string.IsNullOrWhiteSpace(ep.Path)) continue;
+            var norm = ep.Path.Replace('\\', '/');
+            if (!norm.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (File.Exists(ep.Path)) continue;
+
+            try
+            {
+                _libraryManager.DeleteItem(ep, new DeleteOptions { DeleteFileLocation = false }, true);
+                removed++;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Could not prune missing AnimeKai episode DB item {Path}", ep.Path);
+            }
+        }
+
+        var seriesList = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
+        {
+            IncludeItemTypes = new[] { BaseItemKind.Series },
+            IsVirtualItem = false,
+            Recursive = true
+        }).OfType<Series>().ToList();
+
+        foreach (var s in seriesList)
+        {
+            if (string.IsNullOrWhiteSpace(s.Path)) continue;
+            var norm = s.Path.Replace('\\', '/');
+            if (!norm.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (Directory.Exists(s.Path)) continue;
+
+            try
+            {
+                _libraryManager.DeleteItem(s, new DeleteOptions { DeleteFileLocation = false }, true);
+                removed++;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Could not prune missing AnimeKai series DB item {Path}", s.Path);
+            }
+        }
+
+        return removed;
     }
 
     /// <inheritdoc />

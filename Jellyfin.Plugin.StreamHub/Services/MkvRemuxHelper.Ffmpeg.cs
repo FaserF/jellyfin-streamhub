@@ -109,6 +109,7 @@ internal static partial class MkvRemuxHelper
 
         foreach (var sub in subs)
         {
+            AddHttpHeaders(psi, headers);
             psi.ArgumentList.Add("-rw_timeout");
             psi.ArgumentList.Add("8000000");
             psi.ArgumentList.Add("-i");

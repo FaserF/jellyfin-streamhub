@@ -223,6 +223,12 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
                 budget.Exhaust(DateTime.UtcNow, ex.RetryAfter ?? TimeSpan.FromMinutes(1));
                 throw new RateLimitedException("AniList is busy. Please try again in a minute.", ex.RetryAfter);
             }
+            catch (SourceStatusException ex) when (ex.Message.Contains("403", StringComparison.Ordinal))
+            {
+                logger.LogWarning("AniList returned HTTP 403; pausing catalog requests for 15m to avoid repeated blocks.");
+                budget.Exhaust(DateTime.UtcNow, TimeSpan.FromMinutes(15));
+                throw;
+            }
         }
     }
 

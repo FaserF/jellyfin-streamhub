@@ -12,7 +12,8 @@ internal static partial class CanonicalTvRootHelper
         ILogger logger,
         Func<string, bool>? isProtected = null,
         Action<string, string, SeriesIds?>? onDelete = null,
-        bool dryRun = false)
+        bool dryRun = false,
+        IReadOnlyDictionary<string, SeriesIds>? preloadedIds = null)
     {
         var entries = new List<(string Dir, string Root, SeriesIds Ids, string NormTitle)>();
         foreach (var root in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)))
@@ -21,7 +22,18 @@ internal static partial class CanonicalTvRootHelper
             {
                 foreach (var dir in Directory.EnumerateDirectories(root))
                 {
-                    entries.Add((dir, root, ReadSeriesIds(dir), NormalizeTitle(Path.GetFileName(dir))));
+                    var trimmed = Path.TrimEndingDirectorySeparator(dir);
+                    var folderName = Path.GetFileName(trimmed);
+                    SeriesIds? ids = null;
+                    if (preloadedIds != null &&
+                        (preloadedIds.TryGetValue(trimmed, out var exactIds) ||
+                         (!string.IsNullOrWhiteSpace(folderName) && preloadedIds.TryGetValue(folderName, out exactIds))))
+                    {
+                        ids = exactIds;
+                    }
+
+                    ids ??= ReadSeriesIds(dir);
+                    entries.Add((dir, root, ids, NormalizeTitle(folderName)));
                 }
             }
             catch (IOException)

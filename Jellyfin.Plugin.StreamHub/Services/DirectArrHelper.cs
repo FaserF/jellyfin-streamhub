@@ -107,6 +107,14 @@ internal static class DirectArrHelper
                     }
                 }
             }
+            catch (RateLimitedException ex)
+            {
+                logger.LogDebug("Direct Anime Newznab search paused for '{Query}': {Reason}", LogSanitizer.Sanitize(resolvedQuery), LogSanitizer.Sanitize(ex.Message));
+            }
+            catch (SourceStatusException ex) when (ex.Message.Contains("403", StringComparison.Ordinal))
+            {
+                logger.LogDebug("Direct Anime Newznab search skipped for '{Query}' due to AniList HTTP 403 cooldown.", LogSanitizer.Sanitize(resolvedQuery));
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.LogWarning(ex, "Direct Anime Newznab search failed for '{Query}'", LogSanitizer.Sanitize(resolvedQuery));
