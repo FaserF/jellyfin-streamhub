@@ -15,7 +15,7 @@ PLUGIN_GUID = "aaf63d7c-95e2-4cda-a6fc-7fbea2b90f8a"
 
 
 def compute_md5(file_path: str) -> str:
-    hash_md5 = hashlib.md5()
+    hash_md5 = hashlib.md5(usedforsecurity=False)
     with open(file_path, "rb") as f:
         for chunk in iter(lambda: f.read(65536), b""):
             hash_md5.update(chunk)
