@@ -165,6 +165,11 @@ internal static partial class AnimeInlineSpecialsLinker
         return true;
     }
 
+    private static readonly HashSet<string> RegularMediaExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mkv", ".mp4", ".strm", ".avi", ".mov", ".m4v", ".ts", ".webm"
+    };
+
     private static List<(string AirDate, int Season, int Episode)> CollectRegularEpisodeDates(string seriesDir)
     {
         var list = new List<(string, int, int)>();
@@ -176,9 +181,22 @@ internal static partial class AnimeInlineSpecialsLinker
                 continue;
             }
 
+            var mediaStems = new HashSet<string>(
+                Directory.EnumerateFiles(sDir)
+                    .Where(f => RegularMediaExts.Contains(Path.GetExtension(f)))
+                    .Select(Path.GetFileNameWithoutExtension)
+                    .Where(s => !string.IsNullOrWhiteSpace(s))!,
+                StringComparer.OrdinalIgnoreCase);
+
             foreach (var nfo in Directory.EnumerateFiles(sDir, "*.nfo"))
             {
                 if (string.Equals(Path.GetFileName(nfo), "season.nfo", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var stem = Path.GetFileNameWithoutExtension(nfo);
+                if (string.IsNullOrWhiteSpace(stem) || !mediaStems.Contains(stem))
                 {
                     continue;
                 }

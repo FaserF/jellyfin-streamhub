@@ -67,9 +67,11 @@ public class SpecialsPlacementAndBoundsTests
         Directory.CreateDirectory(s4Dir);
         try
         {
+            File.WriteAllText(Path.Combine(s1Dir, "Show - S01E01.strm"), "x");
             File.WriteAllText(Path.Combine(s1Dir, "Show - S01E01.nfo"), """
                 <episodedetails><season>1</season><episode>1</episode><aired>2016-04-04</aired></episodedetails>
                 """);
+            File.WriteAllText(Path.Combine(s4Dir, "Show - S04E05.strm"), "x");
             File.WriteAllText(Path.Combine(s4Dir, "Show - S04E05.nfo"), """
                 <episodedetails><season>4</season><episode>5</episode><aired>2026-05-10</aired></episodedetails>
                 """);
@@ -95,6 +97,58 @@ public class SpecialsPlacementAndBoundsTests
             xml.Should().Contain("<airsbefore_episode>5</airsbefore_episode>");
             xml.Should().NotContain("<displayseason>");
             xml.Should().NotContain("<displayepisode>");
+        }
+        finally
+        {
+            Directory.Delete(tmpDir, true);
+        }
+    }
+
+    [Fact]
+    public void PlaceSeasonZeroSpecials_ShouldIgnoreOrphanSeasonOneNfoWhenValidatingBounds()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"streamhub-orphan-nfo-{Path.GetRandomFileName()}");
+        var s0Dir = Path.Combine(tmpDir, "Season 00");
+        var s1Dir = Path.Combine(tmpDir, "Season 01");
+        var s4Dir = Path.Combine(tmpDir, "Season 04");
+        Directory.CreateDirectory(s0Dir);
+        Directory.CreateDirectory(s1Dir);
+        Directory.CreateDirectory(s4Dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(s1Dir, "Show - S01E01.strm"), "x");
+            File.WriteAllText(Path.Combine(s1Dir, "Show - S01E01.nfo"), """
+                <episodedetails><season>1</season><episode>1</episode><aired>2016-04-04</aired></episodedetails>
+                """);
+            // Orphan NFO without matching media file must not inflate maxEpBySeason[1].
+            File.WriteAllText(Path.Combine(s1Dir, "S01E66 - Orphan.nfo"), """
+                <episodedetails><season>1</season><episode>66</episode><aired>2025-03-26</aired></episodedetails>
+                """);
+            File.WriteAllText(Path.Combine(s4Dir, "Show - S04E05.strm"), "x");
+            File.WriteAllText(Path.Combine(s4Dir, "Show - S04E05.nfo"), """
+                <episodedetails><season>4</season><episode>5</episode><aired>2026-05-10</aired></episodedetails>
+                """);
+            var spNfo = Path.Combine(s0Dir, "S00E75 - Break Time [EmbyEpisode-123].nfo");
+            File.WriteAllText(spNfo, """
+                <episodedetails>
+                  <title>Break Time</title>
+                  <showtitle>Re:ZERO</showtitle>
+                  <season>0</season><episode>75</episode>
+                  <aired>2026-05-06</aired>
+                  <airsbefore_season>1</airsbefore_season>
+                  <airsbefore_episode>55</airsbefore_episode>
+                  <displayseason>1</displayseason>
+                  <displayepisode>55</displayepisode>
+                </episodedetails>
+                """);
+
+            var updated = AnimeInlineSpecialsLinker.PlaceSeasonZeroSpecials(tmpDir);
+            updated.Should().Be(1);
+
+            var xml = File.ReadAllText(spNfo);
+            xml.Should().Contain("<airsbefore_season>4</airsbefore_season>");
+            xml.Should().Contain("<airsbefore_episode>5</airsbefore_episode>");
+            xml.Should().NotContain("<displayseason>");
         }
         finally
         {
