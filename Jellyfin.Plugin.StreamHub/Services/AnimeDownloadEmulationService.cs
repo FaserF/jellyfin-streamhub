@@ -145,7 +145,7 @@ public class AnimeDownloadEmulationService
                 nzb_name = $"{j.Name}.nzb",
                 category = j.Category,
                 status = j.Status,
-                storage = j.StoragePath,
+                storage = ArrStagingHelper.IsSafeStagingPath(j.StoragePath) ? j.StoragePath : string.Empty,
                 bytes = j.SizeBytes,
                 completed = new DateTimeOffset(j.CompletedUtc ?? DateTime.UtcNow).ToUnixTimeSeconds()
             })
@@ -166,9 +166,7 @@ public class AnimeDownloadEmulationService
     /// </summary>
     public object GetSabConfig(PluginConfiguration config)
     {
-        var completeDir = !string.IsNullOrWhiteSpace(config.ArrDownloadPath)
-            ? config.ArrDownloadPath
-            : (!string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai");
+        var completeDir = ArrStagingHelper.ResolveStagingBase(config);
 
         return new
         {
@@ -184,8 +182,8 @@ public class AnimeDownloadEmulationService
                 {
                     new { name = "animekai", dir = completeDir },
                     new { name = "anime", dir = completeDir },
-                    new { name = "tv", dir = string.IsNullOrWhiteSpace(config.TvStoragePath) ? "/data/streams/tv" : config.TvStoragePath },
-                    new { name = "movies", dir = string.IsNullOrWhiteSpace(config.MoviesStoragePath) ? "/data/streams/movies" : config.MoviesStoragePath }
+                    new { name = "tv", dir = completeDir },
+                    new { name = "movies", dir = completeDir }
                 }
             }
         };
@@ -206,18 +204,13 @@ public class AnimeDownloadEmulationService
                 && _aniListCatalog != null && _sourceRegistry != null
                 && int.TryParse(payload.ShowSlug, out var aniListId) && aniListId > 0)
             {
-                var root = !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai";
                 var specificEp = payload.Episode > 0 ? payload.Episode : (int?)null;
-                var (targetDir, epsWritten) = await DirectArrHelper.FulfillDirectAnimeAsync(
-                    aniListId, payload.ShowTitle, payload.Season, specificEp, root, _aniListCatalog, _sourceRegistry, config, _logger, CancellationToken.None, payload.TmdbId, payload.TvdbId).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(targetDir))
+                var (jobDir, epsWritten) = await ArrStagingHelper.StageDirectAnimeAsync(
+                    config, job.NzoId, aniListId, payload.ShowTitle, payload.Season, specificEp, _aniListCatalog, _sourceRegistry, _logger, CancellationToken.None).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(jobDir) && epsWritten > 0)
                 {
-                    TriggerTargetedScan(targetDir);
-                    if (epsWritten > 0)
-                    {
-                        NotifySeerrScan(config);
-                    }
-                    job.StoragePath = targetDir;
+                    NotifySeerrScan(config);
+                    job.StoragePath = jobDir;
                     job.Status = "Completed";
                 }
                 else
@@ -231,19 +224,22 @@ public class AnimeDownloadEmulationService
 
             if (string.Equals(payload.Source, "direct-film", StringComparison.OrdinalIgnoreCase))
             {
-                var targetDir = await DirectArrHelper.FulfillDirectFilmAsync(payload, _tmdbCatalog, config, CancellationToken.None).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(targetDir))
-                {
-                    TriggerTargetedScan(targetDir);
-                    NotifySeerrScan(config);
-                    job.StoragePath = targetDir;
-                    job.Status = "Completed";
-                }
-                else
+                var tmdbId = int.TryParse(payload.ShowSlug, out var parsedTmdb) ? parsedTmdb : 0;
+                if (tmdbId <= 0)
                 {
                     job.Status = "Failed";
+                    job.CompletedUtc = DateTime.UtcNow;
+                    return;
                 }
 
+                var safeFilmTitle = Sanitize(payload.ShowTitle);
+                var filmName = payload.IsMovie
+                    ? $"{safeFilmTitle}.strm"
+                    : $"{safeFilmTitle} - S{Math.Max(1, payload.Season):D2}E{Math.Max(1, payload.Episode):D2}.strm";
+                var filmUrl = DirectArrHelper.BuildSignedDirectFilmUrl(config, tmdbId, payload.IsMovie, Math.Max(1, payload.Season), Math.Max(1, payload.Episode));
+                job.StoragePath = await ArrStagingHelper.StageStrmFileAsync(config, job.NzoId, filmName, filmUrl, CancellationToken.None).ConfigureAwait(false);
+                NotifySeerrScan(config);
+                job.Status = "Completed";
                 job.CompletedUtc = DateTime.UtcNow;
                 return;
             }
@@ -252,43 +248,12 @@ public class AnimeDownloadEmulationService
             {
                 var streamUrl = MovieTvStreamProvider.BuildSignedStreamUrl(config, payload.Provider, payload.EpisodeId, payload.ShowSlug);
                 var safeTitle = Sanitize(payload.ShowTitle);
-                string targetDir;
-                string strmFile;
-                if (payload.IsMovie)
-                {
-                    var moviesRoot = string.IsNullOrWhiteSpace(config.MoviesStoragePath) ? "/data/streams/movies" : config.MoviesStoragePath;
-                    targetDir = Path.Combine(moviesRoot, safeTitle);
-                    Directory.CreateDirectory(targetDir);
-                    strmFile = Path.Combine(targetDir, $"{safeTitle}.strm");
-                    var nfoPath = Path.Combine(targetDir, $"{safeTitle}.nfo");
-                    if (!File.Exists(nfoPath))
-                    {
-                        var nfo = $"<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n<movie>\n  <title>{System.Security.SecurityElement.Escape(payload.ShowTitle)}</title>\n</movie>\n";
-                        await File.WriteAllTextAsync(nfoPath, nfo, CancellationToken.None).ConfigureAwait(false);
-                    }
-                }
-                else
-                {
-                    var tvRoot = string.IsNullOrWhiteSpace(config.TvStoragePath) ? "/data/streams/tv" : config.TvStoragePath;
-                    var showDir = Path.Combine(tvRoot, safeTitle);
-                    targetDir = Path.Combine(showDir, $"Season {payload.Season:D2}");
-                    Directory.CreateDirectory(targetDir);
-                    strmFile = Path.Combine(targetDir, $"{safeTitle} - S{payload.Season:D2}E{payload.Episode:D2}.strm");
-                }
-
-                await File.WriteAllTextAsync(strmFile, streamUrl, CancellationToken.None).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(targetDir))
-                {
-                    TriggerTargetedScan(targetDir);
-                    NotifySeerrScan(config);
-                    job.StoragePath = targetDir;
-                    job.Status = "Completed";
-                }
-                else
-                {
-                    job.Status = "Failed";
-                }
-
+                var strmName = payload.IsMovie
+                    ? $"{safeTitle}.strm"
+                    : $"{safeTitle} - S{payload.Season:D2}E{payload.Episode:D2}.strm";
+                job.StoragePath = await ArrStagingHelper.StageStrmFileAsync(config, job.NzoId, strmName, streamUrl, CancellationToken.None).ConfigureAwait(false);
+                NotifySeerrScan(config);
+                job.Status = "Completed";
                 job.CompletedUtc = DateTime.UtcNow;
                 return;
             }
@@ -304,11 +269,7 @@ public class AnimeDownloadEmulationService
                     return;
                 }
 
-                var baseDir = !string.IsNullOrWhiteSpace(config.ArrDownloadPath)
-                    ? config.ArrDownloadPath
-                    : "/tmp/animekai-arr-downloads";
-                var jobDir = Path.Combine(baseDir, Sanitize(job.Name));
-                Directory.CreateDirectory(jobDir);
+                var jobDir = ArrStagingHelper.CreateJobStagingDir(config, job.NzoId);
                 var destMkv = Path.Combine(jobDir, $"{Sanitize(job.Name)}.mkv");
                 File.Copy(cachedMkv, destMkv, overwrite: true);
 
@@ -374,8 +335,10 @@ public class AnimeDownloadEmulationService
             var typedRoot = payload.IsMovie
                 ? AnimeStorageLinker.ResolveMoviesStorageRoot(storageRoot)
                 : AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
-            job.StoragePath = ResolveShowDirectory(typedRoot, payload.ShowTitle, payload.ShowSlug);
-            job.Status = "Completed";
+            var showDir = ResolveShowDirectory(typedRoot, payload.ShowTitle, payload.ShowSlug);
+            var stagedDir = ArrStagingHelper.StageConsumetStrmFromDirectory(config, job.NzoId, showDir, payload);
+            job.StoragePath = stagedDir;
+            job.Status = string.IsNullOrWhiteSpace(stagedDir) ? "Failed" : "Completed";
             job.CompletedUtc = DateTime.UtcNow;
             if (syncedEpisodes > 0)
             {
