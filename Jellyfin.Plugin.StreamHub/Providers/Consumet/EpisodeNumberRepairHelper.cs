@@ -176,7 +176,8 @@ internal static partial class EpisodeNumberRepairHelper
         IDirectoryService? directoryService = null)
     {
         var repaired = 0;
-        var refreshQueue = new List<(Episode Episode, bool ReplaceAllMetadata)>();
+        var highPriorityRefresh = new List<(Episode Episode, bool ReplaceAllMetadata)>();
+        var normalRefresh = new List<(Episode Episode, bool ReplaceAllMetadata)>();
         var seriesImdbCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
 
         try
@@ -217,6 +218,18 @@ internal static partial class EpisodeNumberRepairHelper
                 var badTitle = AnimeNfoBuilder.IsGenericOrBrokenEpisodeTitle(effectiveTitle, showTitle) ||
                                AnimeNfoBuilder.IsSceneFilenameTitle(effectiveTitle);
                 var missingPlot = !AnimeNfoBuilder.IsValidPlot(ep.Overview);
+
+                // Skip healthy episodes before touching sidecar NFOs (avoids slow rclone cloud reads).
+                var needsAttention = (missingNumbers && hasParsed) ||
+                                     falselyLocked ||
+                                     badTitle ||
+                                     missingPlot ||
+                                     dbHasPoisonedImdb ||
+                                     dbHasPrefixedTitle;
+                if (!needsAttention || !File.Exists(ep.Path))
+                {
+                    continue;
+                }
 
                 var nfoRemovedImdb = false;
                 var nfoStrippedPrefix = false;
@@ -284,12 +297,24 @@ internal static partial class EpisodeNumberRepairHelper
                     repaired++;
                 }
 
-                if (needsRefresh && providerManager != null && directoryService != null && refreshQueue.Count < MaxRefreshesPerRun)
+                if (needsRefresh && providerManager != null && directoryService != null)
                 {
-                    var replaceAll = (missingNumbers && hasParsed) || badTitle || hadPoisonedSeriesImdb;
-                    refreshQueue.Add((ep, replaceAll));
+                    var isHighPriority = (missingNumbers && hasParsed) || badTitle || hadPoisonedSeriesImdb || dbHasPrefixedTitle || nfoStrippedPrefix;
+                    if (isHighPriority)
+                    {
+                        highPriorityRefresh.Add((ep, (missingNumbers && hasParsed) || badTitle || hadPoisonedSeriesImdb));
+                    }
+                    else
+                    {
+                        normalRefresh.Add((ep, false));
+                    }
                 }
             }
+
+            var refreshQueue = highPriorityRefresh
+                .Concat(normalRefresh)
+                .Take(MaxRefreshesPerRun)
+                .ToList();
 
             if (refreshQueue.Count > 0 && providerManager != null && directoryService != null)
             {

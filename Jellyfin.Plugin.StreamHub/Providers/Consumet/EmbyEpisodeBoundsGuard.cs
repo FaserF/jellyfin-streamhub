@@ -132,7 +132,11 @@ internal static partial class EmbyEpisodeBoundsGuard
 
                 var fileName = Path.GetFileName(file);
                 var isEmby = fileName.Contains("[EmbyEpisode-", StringComparison.OrdinalIgnoreCase);
-                var rawTitle = ExtractEpisodeTitle(file);
+                var rawTitle = ExtractEpisodeTitleFromFileName(file);
+                if (isEmby && string.IsNullOrWhiteSpace(rawTitle))
+                {
+                    rawTitle = ExtractEpisodeTitle(file);
+                }
                 var normTitle = NormalizeTitle(rawTitle);
                 list.Add((file, ep, isEmby, normTitle, rawTitle));
             }
@@ -234,6 +238,15 @@ internal static partial class EmbyEpisodeBoundsGuard
         return false;
     }
 
+    private static string ExtractEpisodeTitleFromFileName(string filePath)
+    {
+        var stem = Path.GetFileNameWithoutExtension(filePath);
+        stem = BracketTagRx().Replace(stem, " ").Trim();
+        var m = Regex.Match(stem, @"S\d{1,2}E\d{1,3}\s*[-–—_.]*\s*(?<title>.+)$", RegexOptions.IgnoreCase);
+        var raw = m.Success ? m.Groups["title"].Value.Trim(' ', '-', '_', '.') : string.Empty;
+        return LeadingEpCodeRx().Replace(raw, string.Empty).Trim();
+    }
+
     private static string ExtractEpisodeTitle(string filePath)
     {
         var nfoPath = Path.ChangeExtension(filePath, ".nfo");
@@ -253,11 +266,7 @@ internal static partial class EmbyEpisodeBoundsGuard
             }
         }
 
-        var stem = Path.GetFileNameWithoutExtension(filePath);
-        stem = BracketTagRx().Replace(stem, " ").Trim();
-        var m = Regex.Match(stem, @"S\d{1,2}E\d{1,3}\s*[-–—_.]*\s*(?<title>.+)$", RegexOptions.IgnoreCase);
-        var raw = m.Success ? m.Groups["title"].Value.Trim(' ', '-', '_', '.') : stem;
-        return LeadingEpCodeRx().Replace(raw, string.Empty).Trim();
+        return ExtractEpisodeTitleFromFileName(filePath);
     }
 
     private static string NormalizeTitle(string title) =>
