@@ -17,41 +17,20 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 
 internal static partial class AnimeInlineSpecialsLinker
 {
-    private static async Task<bool> TryLinkMovieToParentSeriesAsync(
+    private static async Task<string?> TryLinkMovieToParentSeriesAsync(
         string movieDir,
         IReadOnlyList<(string Dir, string NormKey, string CleanName)> seriesDirs,
+        Dictionary<string, SeriesDbIndex>? dbIndex,
         CancellationToken ct)
     {
-        var movieNfo = Path.Combine(movieDir, "movie.nfo");
-        var strmFile = Directory.EnumerateFiles(movieDir, "*.strm")
-            .FirstOrDefault(f => !Path.GetFileName(f).Contains("-trailer.", StringComparison.OrdinalIgnoreCase));
-        if (string.IsNullOrWhiteSpace(strmFile) || !File.Exists(movieNfo))
-        {
-            return false;
-        }
-
-        var streamUrl = (await File.ReadAllTextAsync(strmFile, ct).ConfigureAwait(false)).Trim();
-        if (string.IsNullOrWhiteSpace(streamUrl))
-        {
-            return false;
-        }
-
-        var doc = XDocument.Load(movieNfo);
-        var root = doc.Root;
-        if (root == null) return false;
-
-        var movieTitle = (root.Element("title")?.Value ?? Path.GetFileName(movieDir)).Trim();
-        var normMovie = NormalizeAlphaNum(CleanTitleKey(movieTitle));
+        // Filter by folder name before touching any file over rclone/mergerfs.
         var normFolder = NormalizeAlphaNum(CleanTitleKey(Path.GetFileName(movieDir)));
-
-        // Find best matching parent series (longest prefix match >= 8 chars)
         string? parentDir = null;
         var bestLen = 0;
         foreach (var (sDir, sNorm, _) in seriesDirs)
         {
             if (sNorm.Length < 8) continue;
-            if ((normMovie.StartsWith(sNorm, StringComparison.Ordinal) || normFolder.StartsWith(sNorm, StringComparison.Ordinal)) &&
-                sNorm.Length > bestLen)
+            if (normFolder.StartsWith(sNorm, StringComparison.Ordinal) && sNorm.Length > bestLen)
             {
                 parentDir = sDir;
                 bestLen = sNorm.Length;
@@ -60,8 +39,28 @@ internal static partial class AnimeInlineSpecialsLinker
 
         if (string.IsNullOrWhiteSpace(parentDir))
         {
-            return false;
+            return null;
         }
+
+        var movieNfo = Path.Combine(movieDir, "movie.nfo");
+        var strmFile = Directory.EnumerateFiles(movieDir, "*.strm")
+            .FirstOrDefault(f => !Path.GetFileName(f).Contains("-trailer.", StringComparison.OrdinalIgnoreCase));
+        if (string.IsNullOrWhiteSpace(strmFile) || !File.Exists(movieNfo))
+        {
+            return null;
+        }
+
+        var streamUrl = (await File.ReadAllTextAsync(strmFile, ct).ConfigureAwait(false)).Trim();
+        if (string.IsNullOrWhiteSpace(streamUrl))
+        {
+            return null;
+        }
+
+        var doc = XDocument.Load(movieNfo);
+        var root = doc.Root;
+        if (root == null) return null;
+
+        var movieTitle = (root.Element("title")?.Value ?? Path.GetFileName(movieDir)).Trim();
 
         var s0Dir = Path.Combine(parentDir, "Season 00");
         Directory.CreateDirectory(s0Dir);
@@ -91,7 +90,7 @@ internal static partial class AnimeInlineSpecialsLinker
             if (movieTitleKey.Length >= 5 &&
                 string.Equals(NormalizeSpecialTitleKey(existingName, showName), movieTitleKey, StringComparison.Ordinal))
             {
-                return false;
+                return null;
             }
 
             if (!ext.Equals(".strm", StringComparison.OrdinalIgnoreCase))
@@ -104,7 +103,7 @@ internal static partial class AnimeInlineSpecialsLinker
                 var existingUrl = (await File.ReadAllTextAsync(existingFile, ct).ConfigureAwait(false)).Trim();
                 if (string.Equals(existingUrl, streamUrl, StringComparison.OrdinalIgnoreCase))
                 {
-                    return false;
+                    return null;
                 }
             }
             catch (IOException)
@@ -131,11 +130,12 @@ internal static partial class AnimeInlineSpecialsLinker
 
         var thumb = root.Element("thumb")?.Value?.Trim();
         var runtime = root.Element("runtime")?.Value?.Trim();
-        var regular = CollectRegularEpisodeDates(parentDir);
+        var dbEntry = dbIndex != null ? LookupSeriesDbIndex(dbIndex, parentDir) : null;
+        var regular = dbEntry != null && dbEntry.Regular.Count > 0 ? dbEntry.Regular : CollectRegularEpisodeDates(parentDir);
         var (abs, abe, aas) = ComputeInlinePlacement(aired.Length >= 10 ? aired[..10] : aired, regular);
         if (!abs.HasValue && !aas.HasValue)
         {
-            var maxS = GetHighestRegularSeason(parentDir);
+            var maxS = dbEntry != null && dbEntry.MaxRegularSeason > 0 ? dbEntry.MaxRegularSeason : GetHighestRegularSeason(parentDir);
             if (maxS > 0) aas = maxS;
         }
 
@@ -162,7 +162,7 @@ internal static partial class AnimeInlineSpecialsLinker
 
         var epDoc = new XDocument(new XDeclaration("1.0", "utf-8", "yes"), epEl);
         await AnimeStorageLinker.WriteIfChangedAsync(dstNfo, epDoc.Declaration + Environment.NewLine + epDoc, ct).ConfigureAwait(false);
-        return true;
+        return parentDir;
     }
 
     private static readonly HashSet<string> RegularMediaExts = new(StringComparer.OrdinalIgnoreCase)
@@ -225,12 +225,19 @@ internal static partial class AnimeInlineSpecialsLinker
         return list;
     }
 
+    internal static Task<int> SyncLibrarySeasonZeroSpecialsAsync(
+        ILibraryManager libraryManager,
+        ILogger logger,
+        CancellationToken cancellationToken) =>
+        SyncLibrarySeasonZeroSpecialsAsync(libraryManager, logger, cancellationToken, null);
+
     internal static async Task<int> SyncLibrarySeasonZeroSpecialsAsync(
         ILibraryManager libraryManager,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<Episode>? preloadedEpisodes)
     {
-        var allEpisodes = libraryManager.GetItemList(new InternalItemsQuery
+        var allEpisodes = preloadedEpisodes ?? libraryManager.GetItemList(new InternalItemsQuery
         {
             IncludeItemTypes = new[] { BaseItemKind.Episode },
             IsVirtualItem = false,
@@ -254,39 +261,47 @@ internal static partial class AnimeInlineSpecialsLinker
             }
 
             var regular = new List<(string AirDate, int Season, int Episode)>();
+            var maxEpBySeason = new Dictionary<int, int>();
             var maxRegularSeason = 0;
             foreach (var ep in episodes)
             {
                 if (ep.ParentIndexNumber is > 0 and var s)
                 {
                     if (s > maxRegularSeason) maxRegularSeason = s;
-                    if (ep.IndexNumber is > 0 and var e && ep.PremiereDate.HasValue)
+                    if (ep.IndexNumber is > 0 and var e)
                     {
-                        regular.Add((ep.PremiereDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), s, e));
+                        if (!maxEpBySeason.TryGetValue(s, out var cur) || e > cur) maxEpBySeason[s] = e;
+                        if (ep.PremiereDate.HasValue)
+                        {
+                            regular.Add((ep.PremiereDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), s, e));
+                        }
                     }
                 }
             }
 
-            var seriesDir = libraryManager.GetItemById(group.Key)?.Path;
-            if (string.IsNullOrWhiteSpace(seriesDir))
+            string? seriesDir = null;
+            if (regular.Count == 0 || maxEpBySeason.Count == 0)
             {
-                var samplePath = episodes.Select(e => e.Path).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p));
-                seriesDir = string.IsNullOrWhiteSpace(samplePath)
-                    ? null
-                    : Path.GetDirectoryName(Path.GetDirectoryName(samplePath));
-            }
-            if (!string.IsNullOrWhiteSpace(seriesDir) && Directory.Exists(seriesDir))
-            {
-                var seen = new HashSet<(int, int)>(regular.Select(r => (r.Season, r.Episode)));
-                foreach (var nfoEp in CollectRegularEpisodeDates(seriesDir))
+                seriesDir = libraryManager.GetItemById(group.Key)?.Path;
+                if (string.IsNullOrWhiteSpace(seriesDir))
                 {
-                    if (seen.Add((nfoEp.Season, nfoEp.Episode)))
-                    {
-                        regular.Add(nfoEp);
-                    }
+                    var samplePath = episodes.Select(e => e.Path).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p));
+                    seriesDir = string.IsNullOrWhiteSpace(samplePath) ? null : Path.GetDirectoryName(Path.GetDirectoryName(samplePath));
                 }
 
-                maxRegularSeason = Math.Max(maxRegularSeason, GetHighestRegularSeason(seriesDir));
+                if (!string.IsNullOrWhiteSpace(seriesDir) && Directory.Exists(seriesDir))
+                {
+                    if (regular.Count == 0)
+                    {
+                        regular.AddRange(CollectRegularEpisodeDates(seriesDir));
+                    }
+
+                    maxRegularSeason = Math.Max(maxRegularSeason, GetHighestRegularSeason(seriesDir));
+                    if (maxEpBySeason.Count == 0)
+                    {
+                        maxEpBySeason = BuildMaxEpisodeBySeason(seriesDir, regular);
+                    }
+                }
             }
 
             if (regular.Count == 0 && maxRegularSeason <= 0)
@@ -295,7 +310,6 @@ internal static partial class AnimeInlineSpecialsLinker
             }
 
             regular.Sort((a, b) => string.CompareOrdinal(a.AirDate, b.AirDate));
-            var maxEpBySeason = BuildMaxEpisodeBySeason(seriesDir, regular);
 
             foreach (var sp in specials)
             {

@@ -91,7 +91,22 @@ internal static partial class AnimeInlineSpecialsLinker
             }
         }
 
+        // 1b. Build DB index once when libraryManager is available to avoid sequential rclone NFO scans.
+        List<Episode>? allDbEpisodes = null;
+        Dictionary<string, SeriesDbIndex>? dbIndex = null;
+        if (libraryManager != null)
+        {
+            allDbEpisodes = libraryManager.GetItemList(new InternalItemsQuery
+            {
+                IncludeItemTypes = new[] { BaseItemKind.Episode },
+                IsVirtualItem = false,
+                Recursive = true
+            }).OfType<Episode>().ToList();
+            dbIndex = BuildLibrarySeriesIndex(libraryManager, allDbEpisodes);
+        }
+
         // 2. Link anime movies inline into their parent TV series Season 00
+        var newlyLinkedParents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var movieRoots = new[] { moviesRoot, "/data/movies" }
             .Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r))
             .Distinct(StringComparer.OrdinalIgnoreCase);
@@ -102,8 +117,10 @@ internal static partial class AnimeInlineSpecialsLinker
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    if (await TryLinkMovieToParentSeriesAsync(movieDir, seriesDirs, cancellationToken).ConfigureAwait(false))
+                    var linkedParent = await TryLinkMovieToParentSeriesAsync(movieDir, seriesDirs, dbIndex, cancellationToken).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(linkedParent))
                     {
+                        newlyLinkedParents.Add(linkedParent);
                         linkedMovies++;
                     }
                 }
@@ -120,7 +137,17 @@ internal static partial class AnimeInlineSpecialsLinker
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                placedSpecials += PlaceSeasonZeroSpecials(dir);
+                SeriesDbIndex? entry = null;
+                if (dbIndex != null)
+                {
+                    entry = LookupSeriesDbIndex(dbIndex, dir);
+                    if (entry != null && entry.SpecialsByStem.Count == 0 && !newlyLinkedParents.Contains(dir))
+                    {
+                        continue;
+                    }
+                }
+
+                placedSpecials += PlaceSeasonZeroSpecials(dir, entry);
             }
             catch (IOException)
             {
@@ -131,7 +158,7 @@ internal static partial class AnimeInlineSpecialsLinker
         // 4. Also link Season 00 episodes directly in Jellyfin's library DB (handles .strm episodes without .nfo files)
         if (libraryManager != null)
         {
-            placedSpecials += await SyncLibrarySeasonZeroSpecialsAsync(libraryManager, logger, cancellationToken).ConfigureAwait(false);
+            placedSpecials += await SyncLibrarySeasonZeroSpecialsAsync(libraryManager, logger, cancellationToken, allDbEpisodes).ConfigureAwait(false);
         }
 
         if (linkedMovies > 0 || placedSpecials > 0)
@@ -143,7 +170,9 @@ internal static partial class AnimeInlineSpecialsLinker
         }
     }
 
-    internal static int PlaceSeasonZeroSpecials(string seriesDir)
+    internal static int PlaceSeasonZeroSpecials(string seriesDir) => PlaceSeasonZeroSpecials(seriesDir, null);
+
+    internal static int PlaceSeasonZeroSpecials(string seriesDir, SeriesDbIndex? dbEntry)
     {
         var s0Dir = Path.Combine(seriesDir, "Season 00");
         if (!Directory.Exists(s0Dir))
@@ -151,11 +180,14 @@ internal static partial class AnimeInlineSpecialsLinker
             return 0;
         }
 
-        var regular = CollectRegularEpisodeDates(seriesDir);
-        var maxEpBySeason = BuildMaxEpisodeBySeason(seriesDir, regular);
-        var maxRegularSeason = maxEpBySeason.Count > 0
-            ? maxEpBySeason.Keys.Max()
-            : GetHighestRegularSeason(seriesDir);
+        var useDbRegular = dbEntry != null && dbEntry.Regular.Count > 0;
+        var regular = useDbRegular ? dbEntry!.Regular : CollectRegularEpisodeDates(seriesDir);
+        var maxEpBySeason = dbEntry != null && dbEntry.MaxEpBySeason.Count > 0
+            ? dbEntry.MaxEpBySeason
+            : BuildMaxEpisodeBySeason(seriesDir, regular);
+        var maxRegularSeason = dbEntry != null && dbEntry.MaxRegularSeason > 0
+            ? dbEntry.MaxRegularSeason
+            : maxEpBySeason.Count > 0 ? maxEpBySeason.Keys.Max() : GetHighestRegularSeason(seriesDir);
         if (regular.Count == 0 && maxRegularSeason <= 0)
         {
             return 0;
@@ -168,6 +200,17 @@ internal static partial class AnimeInlineSpecialsLinker
             if (string.Equals(Path.GetFileName(nfo), "season.nfo", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
+            }
+
+            if (dbEntry != null)
+            {
+                var stem = Path.GetFileNameWithoutExtension(nfo);
+                if (!string.IsNullOrWhiteSpace(stem) &&
+                    dbEntry.SpecialsByStem.TryGetValue(stem, out var dbEp) &&
+                    ShouldSkipSpecialNfoRead(nfo, dbEp, maxEpBySeason, maxRegularSeason))
+                {
+                    continue;
+                }
             }
 
             try
@@ -364,91 +407,6 @@ internal static partial class AnimeInlineSpecialsLinker
         }
 
         return true;
-    }
-
-    internal static string NormalizeSpecialTitleKey(string? fileNameOrTitle, string? showName)
-    {
-        var text = Path.HasExtension(fileNameOrTitle)
-            ? Path.GetFileNameWithoutExtension(fileNameOrTitle) ?? string.Empty
-            : fileNameOrTitle ?? string.Empty;
-        text = Regex.Replace(text, @"\[[^\]]*\]", " ");
-        text = EpisodeNumRegex.Replace(text, " ");
-        var showNorm = NormalizeAlphaNum(CleanTitleKey(showName ?? string.Empty));
-        var norm = NormalizeAlphaNum(text);
-        while (showNorm.Length >= 4 && norm.StartsWith(showNorm, StringComparison.Ordinal) && norm.Length > showNorm.Length)
-        {
-            norm = norm[showNorm.Length..];
-        }
-
-        return norm;
-    }
-
-    internal static int DeduplicateSeasonZeroMovieLinks(string s0Dir, string showName)
-    {
-        if (!Directory.Exists(s0Dir))
-        {
-            return 0;
-        }
-
-        var mediaFiles = Directory.EnumerateFiles(s0Dir)
-            .Where(f =>
-            {
-                var ext = Path.GetExtension(f);
-                return ext.Equals(".strm", StringComparison.OrdinalIgnoreCase) ||
-                       ext.Equals(".mkv", StringComparison.OrdinalIgnoreCase) ||
-                       ext.Equals(".mp4", StringComparison.OrdinalIgnoreCase);
-            })
-            .Where(f => !Path.GetFileName(f).Contains("-trailer.", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        var groups = mediaFiles
-            .Select(f => (Path: f, Key: NormalizeSpecialTitleKey(Path.GetFileName(f), showName)))
-            .Where(x => x.Key.Length >= 5)
-            .GroupBy(x => x.Key, StringComparer.Ordinal);
-
-        var removed = 0;
-        foreach (var group in groups)
-        {
-            var items = group.Select(g => g.Path).ToList();
-            if (items.Count <= 1)
-            {
-                continue;
-            }
-
-            // Only prune synthetic movie-link STRMs (created without [EmbyEpisode-) when another copy exists.
-            var ordered = items
-                .OrderBy(f => f.EndsWith(".strm", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
-                .ThenBy(f => f.Contains("[EmbyEpisode-", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-                .ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            var keep = ordered[0];
-            foreach (var dup in ordered.Skip(1))
-            {
-                if (!dup.EndsWith(".strm", StringComparison.OrdinalIgnoreCase) ||
-                    dup.Contains("[EmbyEpisode-", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                try
-                {
-                    if (string.Equals(dup, keep, StringComparison.OrdinalIgnoreCase)) continue;
-                    File.Delete(dup);
-                    var nfo = Path.ChangeExtension(dup, ".nfo");
-                    if (File.Exists(nfo)) File.Delete(nfo);
-                    var thumb = Path.ChangeExtension(dup, null) + "-thumb.jpg";
-                    if (File.Exists(thumb)) File.Delete(thumb);
-                    removed++;
-                }
-                catch (IOException)
-                {
-                    // Ignore transient lock
-                }
-            }
-        }
-
-        return removed;
     }
 
     private static int GetHighestRegularSeason(string seriesDir)
