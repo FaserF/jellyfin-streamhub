@@ -319,7 +319,7 @@ public partial class AnimeController
         var vpnProxyUrl = Config.VpnProxyUrl;
         if (isMasterPlaylist && Config.ConsumetDynamicDirectEnabled && !string.IsNullOrWhiteSpace(vpnProxyUrl))
         {
-            // Direct VPN exit (zoko -> privado-vpn-media) for single-audio episodes or when consumet-proxy is slow/down.
+            // Direct VPN exit via configured VpnProxyUrl for single-audio episodes or when upstream proxy is slow/down.
             var direct = await _dynamicDirectResolver.TryResolveAsync(provider, episodeId, normCat, cancellationToken, includeAlternate: false).ConfigureAwait(false);
             if (direct is not null && MkvRemuxHelper.IsAllowedDirectProxyHost(direct.Primary.Url.Host))
             {

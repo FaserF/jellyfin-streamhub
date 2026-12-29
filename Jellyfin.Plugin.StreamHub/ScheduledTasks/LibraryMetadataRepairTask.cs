@@ -160,8 +160,91 @@ public class LibraryMetadataRepairTask : IScheduledTask
             _logger.LogInformation("Phase 3 (EpisodeNumberRepairHelper) finished in {ElapsedMs}ms (repaired={Count}).", sw.ElapsedMilliseconds, rCount);
         }
 
+        if (!config.HygieneDryRun)
+        {
+            var signedCount = SignUnsignedDirectStreamStrms(config, storageRoot);
+            if (signedCount > 0)
+            {
+                _logger.LogInformation("Phase 4 (DirectStreamStrmSigner) signed {Count} unsigned DirectStream .strm file(s).", signedCount);
+            }
+        }
+
         progress.Report(100);
         _logger.LogInformation("Completed StreamHub Library Metadata, Specials & Bounds Repair in {ElapsedMs}ms.", totalSw.ElapsedMilliseconds);
+    }
+
+    internal static int SignUnsignedDirectStreamStrms(PluginConfiguration config, params string[] extraRoots)
+    {
+        var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "/data/animekai", "/data/streams" };
+        foreach (var r in extraRoots)
+        {
+            if (!string.IsNullOrWhiteSpace(r))
+            {
+                roots.Add(r.Trim());
+            }
+        }
+
+        var updated = 0;
+        foreach (var root in roots)
+        {
+            if (!Directory.Exists(root))
+            {
+                continue;
+            }
+
+            foreach (var file in Directory.EnumerateFiles(root, "*.strm", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    var raw = File.ReadAllText(file).Trim();
+                    if (!raw.Contains("/StreamHub/DirectStream/", StringComparison.OrdinalIgnoreCase)
+                        || raw.Contains("sig=", StringComparison.OrdinalIgnoreCase)
+                        || !Uri.TryCreate(raw, UriKind.Absolute, out var uri))
+                    {
+                        continue;
+                    }
+
+                    var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
+                    string? sig = null;
+                    if (uri.AbsolutePath.EndsWith("/DirectStream/anime", StringComparison.OrdinalIgnoreCase)
+                        && query.TryGetValue("aniListId", out var aniId) && !string.IsNullOrWhiteSpace(aniId))
+                    {
+                        var epVal = query.TryGetValue("ep", out var epQ) && !string.IsNullOrWhiteSpace(epQ) ? epQ.ToString() : "1";
+                        sig = Controllers.MovieTvController.CreatePermanentSignature(config, "direct-anime", epVal, aniId.ToString());
+                    }
+                    else if (uri.AbsolutePath.EndsWith("/DirectStream/film", StringComparison.OrdinalIgnoreCase)
+                        && query.TryGetValue("tmdbId", out var tmdbId) && !string.IsNullOrWhiteSpace(tmdbId))
+                    {
+                        var kind = query.TryGetValue("kind", out var kQ) ? kQ.ToString() : "movie";
+                        var epKey = string.Equals(kind, "tv", StringComparison.OrdinalIgnoreCase)
+                            ? $"{(query.TryGetValue("season", out var sQ) ? sQ.ToString() : "1")}:{(query.TryGetValue("ep", out var eQ) ? eQ.ToString() : "1")}"
+                            : "movie";
+                        sig = Controllers.MovieTvController.CreatePermanentSignature(config, "direct-film", epKey, tmdbId.ToString());
+                    }
+
+                    if (sig is null)
+                    {
+                        continue;
+                    }
+
+                    var basePart = System.Text.RegularExpressions.Regex.Replace(raw, @"[?&]exp=[^&]*", string.Empty, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (!basePart.Contains('?', StringComparison.Ordinal))
+                    {
+                        basePart = basePart.Replace('&', '?');
+                    }
+
+                    var sep = basePart.Contains('?', StringComparison.Ordinal) ? "&" : "?";
+                    File.WriteAllText(file, $"{basePart}{sep}exp=0&sig={sig}", new System.Text.UTF8Encoding(false));
+                    updated++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Skip locked/inaccessible files
+                }
+            }
+        }
+
+        return updated;
     }
 
     private Dictionary<string, CanonicalTvRootHelper.SeriesIds> BuildSeriesIdLookup()

@@ -32,13 +32,25 @@ public class VpnRoutingService
         return set;
     }
 
-    private static readonly HashSet<string> SafeMetadataHosts = new(StringComparer.OrdinalIgnoreCase)
+    private static bool IsLocalOrPrivateHost(string host)
     {
-        "graphql.anilist.co", "api.jikan.moe", "api.aniskip.com", "api.ani.zip",
-        "api.themoviedb.org", "lrclib.net", "musicbrainz.org", "api.listenbrainz.org",
-        "api.deezer.com", "v3-cinemeta.strem.io", "consumet-proxy", "jellyseerr",
-        "sonarr", "radarr", "127.0.0.1", "localhost"
-    };
+        var clean = host.Trim().TrimEnd('.').Trim('[', ']');
+        if (string.IsNullOrWhiteSpace(clean)
+            || string.Equals(clean, "localhost", StringComparison.OrdinalIgnoreCase)
+            || clean.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+            || clean.EndsWith(".local", StringComparison.OrdinalIgnoreCase)
+            || clean.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (IPAddress.TryParse(clean, out var literal))
+        {
+            return !SafeHttp.IsPublicAddress(literal);
+        }
+
+        return !clean.Contains('.', StringComparison.Ordinal);
+    }
 
     private static readonly Dictionary<string, string> PrivadoEndpoints = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -79,7 +91,7 @@ public class VpnRoutingService
 
         if (!string.IsNullOrWhiteSpace(targetUrl) && Uri.TryCreate(targetUrl, UriKind.Absolute, out var uri))
         {
-            if (SafeMetadataHosts.Contains(uri.Host))
+            if (IsLocalOrPrivateHost(uri.Host))
             {
                 return false;
             }

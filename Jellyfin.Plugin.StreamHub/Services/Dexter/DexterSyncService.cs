@@ -349,10 +349,12 @@ public sealed class DexterSyncService(
         var pubBase = string.IsNullOrWhiteSpace(config.PublicServerUrl)
             ? "http://127.0.0.1:8096"
             : config.PublicServerUrl.TrimEnd('/');
-        // Emit stable token-free URLs so .strm files never churn mtime across syncs.
+        // Emit deterministic permanent HMAC-signed URLs so .strm files never churn mtime across syncs and pass auth.
+        var epKey = kind == FilmKind.Movie ? "movie" : $"{season ?? 1}:{episode ?? 1}";
+        var sig = Controllers.MovieTvController.CreatePermanentSignature(config, "direct-film", epKey, tmdbId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var path = kind == FilmKind.Movie
-            ? $"/StreamHub/DirectStream/film?tmdbId={tmdbId}&kind=movie&provider=dexter"
-            : $"/StreamHub/DirectStream/film?tmdbId={tmdbId}&kind=tv&season={season ?? 1}&ep={episode ?? 1}&provider=dexter";
+            ? $"/StreamHub/DirectStream/film?tmdbId={tmdbId}&kind=movie&provider=dexter&exp=0&sig={sig}"
+            : $"/StreamHub/DirectStream/film?tmdbId={tmdbId}&kind=tv&season={season ?? 1}&ep={episode ?? 1}&provider=dexter&exp=0&sig={sig}";
         return $"{pubBase}{path}";
     }
 

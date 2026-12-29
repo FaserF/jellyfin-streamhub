@@ -201,19 +201,35 @@ public class MovieTvController : ControllerBase
         return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
     }
 
+    internal static string CreatePermanentSignature(PluginConfiguration config, string provider, string episodeId, string mediaId)
+    {
+        var secret = EnsureSigningSecret(config);
+        var payload = $"{provider}:{episodeId}:{mediaId}:permanent";
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
+        return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+    }
+
     internal static bool VerifySignature(PluginConfiguration config, string provider, string episodeId, string mediaId, long exp, string sig)
     {
-        if (string.IsNullOrWhiteSpace(config.StreamSigningSecret))
+        if (string.IsNullOrWhiteSpace(config.StreamSigningSecret) || string.IsNullOrWhiteSpace(sig))
         {
             return false;
         }
 
-        if (exp <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() || string.IsNullOrWhiteSpace(sig))
+        string payload;
+        if (exp == 0)
+        {
+            payload = $"{provider}:{episodeId}:{mediaId}:permanent";
+        }
+        else if (exp > DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+        {
+            payload = $"{provider}:{episodeId}:{mediaId}:{exp}";
+        }
+        else
         {
             return false;
         }
 
-        var payload = $"{provider}:{episodeId}:{mediaId}:{exp}";
         using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(config.StreamSigningSecret));
         var expected = Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
         return CryptographicOperations.FixedTimeEquals(

@@ -17,24 +17,22 @@ internal static class DirectArrHelper
     public static string BuildSignedDirectAnimeUrl(PluginConfiguration config, int aniListId, decimal episodeNumber, string? publicBaseOverride = null)
     {
         var pubBase = !string.IsNullOrWhiteSpace(publicBaseOverride) ? publicBaseOverride.TrimEnd('/') : ResolvePublicBase(config);
-        var exp = DateTimeOffset.UtcNow.AddYears(10).ToUnixTimeSeconds();
         var epStr = episodeNumber.ToString(CultureInfo.InvariantCulture);
         var idStr = aniListId.ToString(CultureInfo.InvariantCulture);
         var path = $"/StreamHub/DirectStream/anime?aniListId={aniListId}&ep={Uri.EscapeDataString(epStr)}";
-        var sig = DirectStreamController.SignPayload(config, "direct-anime", epStr, idStr, exp);
-        return $"{pubBase}{path}&exp={exp}&sig={sig}";
+        var sig = MovieTvController.CreatePermanentSignature(config, "direct-anime", epStr, idStr);
+        return $"{pubBase}{path}&exp=0&sig={sig}";
     }
 
     public static string BuildSignedDirectFilmUrl(PluginConfiguration config, int tmdbId, bool isMovie, int season, int episodeNumber, string? publicBaseOverride = null)
     {
         var pubBase = !string.IsNullOrWhiteSpace(publicBaseOverride) ? publicBaseOverride.TrimEnd('/') : ResolvePublicBase(config);
-        var exp = DateTimeOffset.UtcNow.AddYears(10).ToUnixTimeSeconds();
         var kind = isMovie ? "movie" : "tv";
         var epKey = isMovie ? "movie" : $"{season}:{episodeNumber}";
         var idStr = tmdbId.ToString(CultureInfo.InvariantCulture);
         var path = $"/StreamHub/DirectStream/film?tmdbId={tmdbId}&kind={kind}&season={season}&ep={episodeNumber}";
-        var sig = DirectStreamController.SignPayload(config, "direct-film", epKey, idStr, exp);
-        return $"{pubBase}{path}&exp={exp}&sig={sig}";
+        var sig = MovieTvController.CreatePermanentSignature(config, "direct-film", epKey, idStr);
+        return $"{pubBase}{path}&exp=0&sig={sig}";
     }
 
     public static async Task<List<XElement>> SearchDirectNewznabItemsAsync(

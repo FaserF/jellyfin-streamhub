@@ -21,7 +21,10 @@ public class VpnRoutingTests
         Assert.True(VpnRoutingService.IsLegallyUncertain(cfg, "flixhq"));
         Assert.True(VpnRoutingService.IsLegallyUncertain(cfg, "hianime"));
         Assert.True(VpnRoutingService.IsLegallyUncertain(cfg, "consumet"));
-        Assert.False(VpnRoutingService.IsLegallyUncertain(cfg, "consumet", "https://graphql.anilist.co"));
+        // Provider-agnostic routing: local/private hosts stay direct; external URLs follow provider classification (zero hardcoded metadata host bypasses).
+        Assert.False(VpnRoutingService.IsLegallyUncertain(cfg, "consumet", "http://consumet-proxy:3000/anime"));
+        Assert.False(VpnRoutingService.IsLegallyUncertain(cfg, "consumet", "http://127.0.0.1:8096/Items"));
+        Assert.True(VpnRoutingService.IsLegallyUncertain(cfg, "consumet", "https://graphql.anilist.co"));
         Assert.False(VpnRoutingService.IsLegallyUncertain(cfg, "aniskip", "https://api.aniskip.com/v2/skip-times/1/1"));
     }
 

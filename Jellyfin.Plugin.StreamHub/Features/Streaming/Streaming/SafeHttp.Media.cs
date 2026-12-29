@@ -34,6 +34,11 @@ public sealed partial class SafeHttp
             return client;
         }
 
+        return await EnsureProxyClientAsync(config, ct).ConfigureAwait(false);
+    }
+
+    private async Task<HttpClient> EnsureProxyClientAsync(PluginConfiguration config, CancellationToken ct)
+    {
         if (string.Equals(config.VpnMode, "KomodoOnDemand", StringComparison.OrdinalIgnoreCase))
         {
             if (vpnRouting is not null)
@@ -69,9 +74,14 @@ public sealed partial class SafeHttp
                 AutomaticDecompression = DecompressionMethods.All,
                 ConnectTimeout = TimeSpan.FromSeconds(10),
                 PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-                EnableMultipleHttp2Connections = true
+                EnableMultipleHttp2Connections = false
             };
-            var created = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+            var created = new HttpClient(handler)
+            {
+                Timeout = Timeout.InfiniteTimeSpan,
+                DefaultRequestVersion = HttpVersion.Version11,
+                DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower
+            };
             created.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
             proxyClient = created;
             activeProxyUrl = rawProxy;
@@ -103,44 +113,50 @@ public sealed partial class SafeHttp
                 Validate(uri, media);
             }
 
-            using var request = new HttpRequestMessage(
-                head ? HttpMethod.Head : json is null && form is null ? HttpMethod.Get : HttpMethod.Post,
-                uri);
+            HttpRequestMessage BuildRequest(Uri targetUri)
+            {
+                var req = new HttpRequestMessage(
+                    head ? HttpMethod.Head : json is null && form is null ? HttpMethod.Get : HttpMethod.Post,
+                    targetUri);
 
-            if (json is not null)
-            {
-                request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-            }
-            else if (form is not null)
-            {
-                request.Content = new FormUrlEncodedContent(form);
-            }
-
-            if (headers is not null)
-            {
-                foreach (var pair in headers)
+                if (json is not null)
                 {
-                    if (pair.Key is not ("Referer" or "Origin" or "Cookie" or "Authorization" or "x-embed-parent")
-                        || (pair.Key == "Authorization" && originalHost is not ("api.themoviedb.org" or PlaylistImport.SpotifyPlayerApi)))
-                    {
-                        throw new ProviderException("Unsupported source header.");
-                    }
+                    req.Content = new StringContent(json, Encoding.UTF8, "application/json");
+                    req.Headers.Accept.TryParseAdd("application/json");
+                }
+                else if (form is not null)
+                {
+                    req.Content = new FormUrlEncodedContent(form);
+                }
 
-                    if (pair.Key is not ("Cookie" or "Authorization") || (uri.IdnHost == originalHost && (!secure || uri.Scheme == Uri.UriSchemeHttps)))
+                if (headers is not null)
+                {
+                    foreach (var pair in headers)
                     {
-                        request.Headers.TryAddWithoutValidation(pair.Key, pair.Value);
+                        if (pair.Key is not ("Referer" or "Origin" or "Cookie" or "Authorization" or "x-embed-parent")
+                            || (pair.Key == "Authorization" && originalHost is not ("api.themoviedb.org" or PlaylistImport.SpotifyPlayerApi)))
+                        {
+                            throw new ProviderException("Unsupported source header.");
+                        }
+
+                        if (pair.Key is not ("Cookie" or "Authorization") || (targetUri.IdnHost == originalHost && (!secure || targetUri.Scheme == Uri.UriSchemeHttps)))
+                        {
+                            req.Headers.TryAddWithoutValidation(pair.Key, pair.Value);
+                        }
                     }
                 }
-            }
 
-            if (uri.IdnHost is MusicRadio.MusicBrainzHost or MusicRadio.ListenBrainzHost)
-            {
-                request.Headers.TryAddWithoutValidation("User-Agent", MusicRadio.ContactAgent);
-            }
+                if (targetUri.IdnHost is MusicRadio.MusicBrainzHost or MusicRadio.ListenBrainzHost)
+                {
+                    req.Headers.TryAddWithoutValidation("User-Agent", MusicRadio.ContactAgent);
+                }
 
-            if (range is not null)
-            {
-                request.Headers.Range = System.Net.Http.Headers.RangeHeaderValue.Parse(range);
+                if (range is not null)
+                {
+                    req.Headers.Range = System.Net.Http.Headers.RangeHeaderValue.Parse(range);
+                }
+
+                return req;
             }
 
             var selectedClient = await SelectClientAsync(uri, providerId: null, ct).ConfigureAwait(false);
@@ -149,7 +165,27 @@ public sealed partial class SafeHttp
                 await EnsurePublicHostAsync(uri, ct).ConfigureAwait(false);
             }
 
-            var response = await selectedClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            HttpResponseMessage response;
+            using (var request = BuildRequest(uri))
+            {
+                response = await selectedClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            }
+
+            // Dynamic 403/429 fallback: retry once through the configured VPN proxy without hardcoding host bypass lists.
+            var config = Plugin.Instance?.Configuration;
+            if (ReferenceEquals(selectedClient, client)
+                && response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests
+                && HasValidVpnProxy(config)
+                && config is not null)
+            {
+                MarkHostRequiresVpn(uri.IdnHost);
+                response.Dispose();
+                var vpnClient = await EnsureProxyClientAsync(config, ct).ConfigureAwait(false);
+                await EnsurePublicHostAsync(uri, ct).ConfigureAwait(false);
+                using var retryRequest = BuildRequest(uri);
+                response = await vpnClient.SendAsync(retryRequest, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            }
+
             if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
             {
                 var next = new Uri(uri, location);

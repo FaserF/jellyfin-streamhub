@@ -20,23 +20,42 @@ public sealed partial class SafeHttp : IDisposable
     private HttpClient? proxyClient;
     private string? activeProxyUrl;
 
-    private static readonly HashSet<string> DirectMetadataHosts = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> DynamicVpnHosts = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan DynamicVpnTtl = TimeSpan.FromMinutes(60);
+
+    internal static void MarkHostRequiresVpn(string host, TimeSpan? ttl = null)
     {
-        "api.themoviedb.org",
-        "api.jikan.moe",
-        "api.aniskip.com",
-        "api.ani.zip",
-        "lrclib.net",
-        "musicbrainz.org",
-        "api.listenbrainz.org",
-        "ws.audioscrobbler.com",
-        "api.deezer.com",
-        "e-cdns-images.dzcdn.net",
-        "cdn-images.dzcdn.net",
-        "api.spotify.com",
-        "iptv-org.github.io",
-        "raw.githubusercontent.com"
-    };
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return;
+        }
+
+        DynamicVpnHosts[host.Trim().ToLowerInvariant()] = DateTime.UtcNow.Add(ttl ?? DynamicVpnTtl);
+    }
+
+    internal static bool ShouldPreferVpnForHost(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return false;
+        }
+
+        var key = host.Trim().ToLowerInvariant();
+        if (!DynamicVpnHosts.TryGetValue(key, out var expiresUtc))
+        {
+            return false;
+        }
+
+        if (expiresUtc <= DateTime.UtcNow)
+        {
+            DynamicVpnHosts.TryRemove(key, out _);
+            return false;
+        }
+
+        return true;
+    }
+
+    internal static void ClearDynamicVpnHostsForTest() => DynamicVpnHosts.Clear();
 
     private sealed record Interfaces(DateTime At, IPAddress[] Addresses);
     private static Interfaces own = new(DateTime.MinValue, []);
@@ -239,33 +258,31 @@ public sealed partial class SafeHttp : IDisposable
         }
     }
 
+    internal static bool HasValidVpnProxy(PluginConfiguration? config) =>
+        config is { EnableVpn: true } &&
+        !string.Equals(config.VpnMode, "Off", StringComparison.OrdinalIgnoreCase) &&
+        !string.IsNullOrWhiteSpace(config.VpnProxyUrl) &&
+        Uri.TryCreate(config.VpnProxyUrl.Trim(), UriKind.Absolute, out _);
+
     internal static bool ShouldUseVpnProxy(PluginConfiguration? config, Uri uri)
     {
-        if (config is not { EnableVpn: true } ||
-            string.Equals(config.VpnMode, "Off", StringComparison.OrdinalIgnoreCase) ||
-            string.IsNullOrWhiteSpace(config.VpnProxyUrl) ||
-            !Uri.TryCreate(config.VpnProxyUrl.Trim(), UriKind.Absolute, out _))
+        if (!HasValidVpnProxy(config))
         {
             return false;
         }
 
-        if (string.Equals(config.VpnRouteScope, "All", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(config!.VpnRouteScope, "All", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
         var host = Host(uri);
-        return !DirectMetadataHosts.Contains(host);
+        return ShouldPreferVpnForHost(host) || StreamingProviderCatalog.RequiresVpn(providerId: null, host: host);
     }
 
     internal static bool IsVpnRequiredForRequest(PluginConfiguration? config, Uri uri, string? providerId = null)
     {
         var host = Host(uri);
-        if (DirectMetadataHosts.Contains(host))
-        {
-            return false;
-        }
-
         var requiresVpn = StreamingProviderCatalog.RequiresVpn(providerId, host);
         if (!requiresVpn)
         {

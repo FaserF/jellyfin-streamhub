@@ -20,21 +20,61 @@ public sealed class SafeHttpVpnTests
     }
 
     [Fact]
-    public void ShouldUseVpnProxy_RoutesUncertainSitesThroughProxyAndKeepsMetadataDirect()
+    public void ShouldUseVpnProxy_RoutesUncertainSitesThroughProxyAndSupportsDynamic403Fallback()
     {
+        SafeHttp.ClearDynamicVpnHostsForTest();
         var config = new PluginConfiguration
         {
             EnableVpn = true,
             VpnMode = "Proxy",
-            VpnProxyUrl = "http://privado-vpn-media:8888",
+            VpnProxyUrl = "http://vpn-proxy.internal:8888",
             VpnRouteScope = "UncertainOnly"
         };
 
         Assert.True(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://zokoanime.video/api")));
         Assert.True(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://animegg.org/")));
         Assert.True(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://flixhqz.net/movie")));
-        Assert.True(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://graphql.anilist.co")));
+        Assert.False(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://graphql.anilist.co")));
         Assert.False(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://api.themoviedb.org/3/movie/1")));
+
+        // Dynamic 403/429 fallback marks host to use VPN temporarily without hardcoding hostnames.
+        SafeHttp.MarkHostRequiresVpn("graphql.anilist.co", TimeSpan.FromMinutes(5));
+        Assert.True(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://graphql.anilist.co")));
+
+        // Expired entry falls back to direct.
+        SafeHttp.MarkHostRequiresVpn("expired.example.test", TimeSpan.FromMilliseconds(-1));
+        Assert.False(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://expired.example.test")));
+        SafeHttp.ClearDynamicVpnHostsForTest();
+    }
+
+    [Fact]
+    public void VpnRoutingService_KeepsLocalAndPrivateHostsDirectWithoutHardcodedMetadataLists()
+    {
+        var config = new PluginConfiguration
+        {
+            EnableVpn = true,
+            VpnMode = "HttpProxy",
+            VpnProxyUrl = "http://vpn-proxy.internal:8888",
+            VpnRouteScope = "UncertainOnly"
+        };
+
+        Assert.False(Jellyfin.Plugin.StreamHub.Services.VpnRoutingService.IsLegallyUncertain(config, "hianime", "http://consumet-proxy:3000/test"));
+        Assert.False(Jellyfin.Plugin.StreamHub.Services.VpnRoutingService.IsLegallyUncertain(config, "hianime", "http://127.0.0.1:8096/test"));
+        Assert.False(Jellyfin.Plugin.StreamHub.Services.VpnRoutingService.IsLegallyUncertain(config, "hianime", "http://service.local/test"));
+        Assert.True(Jellyfin.Plugin.StreamHub.Services.VpnRoutingService.IsLegallyUncertain(config, "hianime", "https://example.org/video"));
+    }
+
+    [Fact]
+    public void PermanentDirectStreamSignature_IsDeterministicAndVerified()
+    {
+        var config = new PluginConfiguration { StreamSigningSecret = "unit-test-signing-secret" }; // gitleaks:allow
+        var sig1 = Jellyfin.Plugin.StreamHub.Controllers.MovieTvController.CreatePermanentSignature(config, "direct-film", "movie", "801688");
+        var sig2 = Jellyfin.Plugin.StreamHub.Controllers.MovieTvController.CreatePermanentSignature(config, "direct-film", "movie", "801688");
+
+        Assert.Equal(sig1, sig2);
+        Assert.True(Jellyfin.Plugin.StreamHub.Controllers.MovieTvController.VerifySignature(config, "direct-film", "movie", "801688", 0, sig1));
+        Assert.False(Jellyfin.Plugin.StreamHub.Controllers.MovieTvController.VerifySignature(config, "direct-film", "movie", "801689", 0, sig1));
+        Assert.False(Jellyfin.Plugin.StreamHub.Controllers.MovieTvController.VerifySignature(config, "direct-film", "movie", "801688", 0, "deadbeef"));
     }
 
     [Fact]

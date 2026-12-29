@@ -88,8 +88,9 @@ public class DexterSourceTests
 
         Assert.Equal("dexter", query["provider"]);
         Assert.Equal("1405", query["tmdbId"]);
-        Assert.Null(query["exp"]);
-        Assert.Null(query["sig"]);
+        Assert.Equal("0", query["exp"]);
+        Assert.False(string.IsNullOrWhiteSpace(query["sig"]));
+        Assert.True(MovieTvController.VerifySignature(config, "direct-film", "1:2", "1405", 0, query["sig"]!));
 
         var exp = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
         var sig = MovieTvController.CreateSignature(config, "direct-film", "1:2", "1405", exp);
