@@ -34,11 +34,30 @@ internal static partial class AnimeInlineSpecialsLinker
         CancellationToken cancellationToken,
         ILibraryManager? libraryManager = null)
     {
-        var allTvRoots = tvRoots
-            .Append(AnimeStorageLinker.ResolveTvStorageRoot(storageRoot))
-            .Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var seenTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var allTvRoots = new List<string>();
+        foreach (var r in tvRoots.Append(AnimeStorageLinker.ResolveTvStorageRoot(storageRoot)))
+        {
+            if (string.IsNullOrWhiteSpace(r) || !Directory.Exists(r))
+            {
+                continue;
+            }
+
+            string target;
+            try
+            {
+                target = Directory.ResolveLinkTarget(r, returnFinalTarget: true)?.FullName ?? Path.GetFullPath(r);
+            }
+            catch (IOException)
+            {
+                target = Path.GetFullPath(r);
+            }
+
+            if (seenTargets.Add(target.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)))
+            {
+                allTvRoots.Add(r);
+            }
+        }
 
         var moviesRoot = AnimeStorageLinker.ResolveMoviesStorageRoot(storageRoot);
         var linkedMovies = 0;

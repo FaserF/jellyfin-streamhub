@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -58,49 +60,70 @@ public class LibraryMetadataRepairTask : IScheduledTask
     /// <inheritdoc />
     public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
+        var totalSw = Stopwatch.StartNew();
         _logger.LogInformation("Starting StreamHub Library Metadata, Specials & Bounds Repair...");
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
         var storageRoot = !string.IsNullOrWhiteSpace(config.DedicatedStoragePath)
             ? config.DedicatedStoragePath.Trim()
             : "/data/animekai";
-        var localTvRoots = new[] { "/data/merged/tv", "/data/tv" };
+        var canonicalTvRoots = Directory.Exists("/data/tv")
+            ? new[] { "/data/tv" }
+            : Directory.Exists("/data/merged/tv")
+                ? new[] { "/data/merged/tv" }
+                : Array.Empty<string>();
 
-        progress.Report(0);
-        ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localTvRoots, _logger);
-        ConsumetLibraryHygieneHelper.RepairStubEpisodeNfos(localTvRoots, _logger);
-        ConsumetLibraryHygieneHelper.RemoveOrphanEpisodeSidecars(localTvRoots, _logger);
-
-        progress.Report(25);
-        await AnimeInlineSpecialsLinker.SyncAllInlineSpecialsAndMoviesAsync(
-            storageRoot,
-            localTvRoots,
-            _logger,
-            cancellationToken,
-            _libraryManager).ConfigureAwait(false);
-
-        progress.Report(50);
-        if (!config.HygieneDryRun)
+        // Run full-tree NFO sweeps only on local SSD storage to avoid sequential rclone cloud scans.
+        if (Directory.Exists("/data/local/tv"))
         {
+            var localSw = Stopwatch.StartNew();
+            var localOnly = new[] { "/data/local/tv" };
+            ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localOnly, _logger);
+            ConsumetLibraryHygieneHelper.RepairStubEpisodeNfos(localOnly, _logger);
+            ConsumetLibraryHygieneHelper.RemoveOrphanEpisodeSidecars(localOnly, _logger);
+            _logger.LogInformation("Local SSD NFO hygiene completed in {ElapsedMs}ms.", localSw.ElapsedMilliseconds);
+        }
+
+        progress.Report(10);
+        if (!config.HygieneDryRun && canonicalTvRoots.Length > 0)
+        {
+            var sw = Stopwatch.StartNew();
             using var httpClient = _httpClientFactory?.CreateClient() ?? new HttpClient();
             httpClient.Timeout = TimeSpan.FromSeconds(10);
-            await EmbyEpisodeBoundsGuard.QuarantineOutOfBoundsEmbyEpisodesAsync(
-                localTvRoots,
+            var qCount = await EmbyEpisodeBoundsGuard.QuarantineOutOfBoundsEmbyEpisodesAsync(
+                canonicalTvRoots,
                 "/data/.quarantine/invalid-emby-episodes",
                 httpClient,
                 _logger,
                 cancellationToken).ConfigureAwait(false);
+            _logger.LogInformation("Phase 1 (EmbyEpisodeBoundsGuard) finished in {ElapsedMs}ms (quarantined={Count}).", sw.ElapsedMilliseconds, qCount);
         }
 
-        progress.Report(75);
-        await EpisodeNumberRepairHelper.RepairMissingEpisodeNumbersInDbAsync(
-            _libraryManager,
-            _logger,
-            cancellationToken,
-            _providerManager,
-            _directoryService).ConfigureAwait(false);
+        progress.Report(40);
+        {
+            var sw = Stopwatch.StartNew();
+            var rCount = await EpisodeNumberRepairHelper.RepairMissingEpisodeNumbersInDbAsync(
+                _libraryManager,
+                _logger,
+                cancellationToken,
+                _providerManager,
+                _directoryService).ConfigureAwait(false);
+            _logger.LogInformation("Phase 2 (EpisodeNumberRepairHelper) finished in {ElapsedMs}ms (repaired={Count}).", sw.ElapsedMilliseconds, rCount);
+        }
+
+        progress.Report(70);
+        {
+            var sw = Stopwatch.StartNew();
+            await AnimeInlineSpecialsLinker.SyncAllInlineSpecialsAndMoviesAsync(
+                storageRoot,
+                canonicalTvRoots,
+                _logger,
+                cancellationToken,
+                _libraryManager).ConfigureAwait(false);
+            _logger.LogInformation("Phase 3 (AnimeInlineSpecialsLinker) finished in {ElapsedMs}ms.", sw.ElapsedMilliseconds);
+        }
 
         progress.Report(100);
-        _logger.LogInformation("Completed StreamHub Library Metadata, Specials & Bounds Repair.");
+        _logger.LogInformation("Completed StreamHub Library Metadata, Specials & Bounds Repair in {ElapsedMs}ms.", totalSw.ElapsedMilliseconds);
     }
 
     /// <inheritdoc />
