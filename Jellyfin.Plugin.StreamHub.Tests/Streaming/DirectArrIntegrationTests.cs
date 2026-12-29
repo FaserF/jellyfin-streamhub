@@ -101,6 +101,10 @@ public class DirectArrIntegrationTests
     [InlineData("Frieren: Beyond Journey's End", "Frieren: Beyond Journey's End", true)]
     [InlineData("Frieren", "Frieren: Beyond Journey's End", true)]
     [InlineData("Solo Leveling", "One Piece", false)]
+    [InlineData("Tokyo Revengers", "Tokyo Revengers", true)]
+    [InlineData("Restaurant to Another World", "Restaurant to Another World", true)]
+    [InlineData("Failure Frame", "Failure Frame: I Became the Strongest and Annihilated Everything with Low-Level Spells", true)]
+    [InlineData("Secrets of the Silent Witch", "Secrets of the Silent Witch", true)]
     public void DirectArrHelper_IsTitleMatch_PreventsFalseMatches(string query, string candidate, bool expected)
     {
         DirectArrHelper.IsTitleMatch(query, candidate).Should().Be(expected);

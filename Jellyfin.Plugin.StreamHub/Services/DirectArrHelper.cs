@@ -61,7 +61,9 @@ internal static class DirectArrHelper
         }
 
         var baseTrimmed = requestBaseUrl.TrimEnd('/');
-        if (!isMovie && SourceRegistry.AnyEnabled && aniList is not null && !string.IsNullOrWhiteSpace(resolvedQuery))
+        var anyAnimeProviderEnabled = SourceRegistry.AnyEnabled
+            || SourceRegistry.Order.Any(id => SourceRegistry.IsEnabledForSeerr(id, config.Streaming));
+        if (!isMovie && anyAnimeProviderEnabled && aniList is not null && !string.IsNullOrWhiteSpace(resolvedQuery))
         {
             try
             {
@@ -107,7 +109,7 @@ internal static class DirectArrHelper
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                logger.LogDebug(ex, "Direct Anime Newznab search failed for '{Query}'", LogSanitizer.Sanitize(resolvedQuery));
+                logger.LogWarning(ex, "Direct Anime Newznab search failed for '{Query}'", LogSanitizer.Sanitize(resolvedQuery));
             }
         }
 
