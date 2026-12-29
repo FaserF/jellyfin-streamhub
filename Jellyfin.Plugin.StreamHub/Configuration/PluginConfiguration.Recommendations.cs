@@ -180,4 +180,14 @@ public partial class PluginConfiguration
     /// Gets or sets a value indicating whether early-dropped titles apply negative genre and franchise penalties.
     /// </summary>
     public bool RecommendationEnableEarlyDropPenalty { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets comma-separated DE flatrate streaming providers already subscribed to (e.g. "Disney+,Amazon Prime Video").
+    /// </summary>
+    public string RecommendationSubscribedStreamingProviders { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets how recommendations on subscribed DE providers are handled: "badge_only", "demote", or "exclude".
+    /// </summary>
+    public string RecommendationStreamingProviderPolicy { get; set; } = "badge_only";
 }

@@ -83,7 +83,7 @@ public partial class SeerrBridgeService
             return Array.Empty<AnimeDiscoverItem>();
         }
 
-        var endpoint = $"{config.SeerrUrl.TrimEnd('/')}/api/v1/search?query={Uri.EscapeDataString(query)}";
+        var endpoint = $"/api/v1/search?query={Uri.EscapeDataString(query)}";
         var items = await FetchSeerrListAsync(endpoint, config, null, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(mediaType))
         {
@@ -111,7 +111,7 @@ public partial class SeerrBridgeService
 
         var kind = string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movies" : "tv";
         var defaultType = kind == "movies" ? "movie" : "tv";
-        var endpoint = $"{config.SeerrUrl.TrimEnd('/')}/api/v1/discover/{kind}?sortBy={Uri.EscapeDataString(sortBy)}&page={Math.Max(1, page)}";
+        var endpoint = $"/api/v1/discover/{kind}?sortBy={Uri.EscapeDataString(sortBy)}&page={Math.Max(1, page)}";
 
         return await FetchSeerrListAsync(endpoint, config, defaultType, cancellationToken).ConfigureAwait(false);
     }
@@ -131,7 +131,7 @@ public partial class SeerrBridgeService
         }
 
         var kind = string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv";
-        var endpoint = $"{config.SeerrUrl.TrimEnd('/')}/api/v1/{kind}/{tmdbId}/recommendations";
+        var endpoint = $"/api/v1/{kind}/{tmdbId}/recommendations";
         return await FetchSeerrListAsync(endpoint, config, kind, cancellationToken).ConfigureAwait(false);
     }
 
@@ -150,7 +150,7 @@ public partial class SeerrBridgeService
         }
 
         var kind = string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv";
-        var endpoint = $"{config.SeerrUrl.TrimEnd('/')}/api/v1/{kind}/{tmdbId}/similar";
+        var endpoint = $"/api/v1/{kind}/{tmdbId}/similar";
         return await FetchSeerrListAsync(endpoint, config, kind, cancellationToken).ConfigureAwait(false);
     }
 
@@ -335,10 +335,9 @@ public partial class SeerrBridgeService
         PluginConfiguration config,
         CancellationToken cancellationToken)
     {
-        var baseUrl = config.SeerrUrl.TrimEnd('/');
         var endpoint = string.IsNullOrWhiteSpace(query)
-            ? $"{baseUrl}/api/v1/discover/tv?genre=16&sortBy=popularity.desc"
-            : $"{baseUrl}/api/v1/search?query={Uri.EscapeDataString(query)}";
+            ? "/api/v1/discover/tv?genre=16&sortBy=popularity.desc"
+            : $"/api/v1/search?query={Uri.EscapeDataString(query)}";
         return await FetchSeerrListAsync(endpoint, config, null, cancellationToken).ConfigureAwait(false);
     }
 
@@ -351,10 +350,12 @@ public partial class SeerrBridgeService
         var results = new List<AnimeDiscoverItem>();
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, endpoint);
-            req.Headers.Add("X-Api-Key", config.SeerrApiKey);
-            using var resp = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
+            var isRelative = endpoint.StartsWith('/');
+            using var resp = await SendSeerrRequestAsync(
+                baseUrl => new HttpRequestMessage(HttpMethod.Get, isRelative ? $"{baseUrl}{endpoint}" : endpoint),
+                config,
+                cancellationToken).ConfigureAwait(false);
+            if (resp == null || !resp.IsSuccessStatusCode)
             {
                 return results;
             }

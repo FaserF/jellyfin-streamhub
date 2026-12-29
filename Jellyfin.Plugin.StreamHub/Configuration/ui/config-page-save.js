@@ -205,6 +205,8 @@
                         config.RecommendationMaxRuntimeMinutes = parseInt(page.querySelector("#txtRecMaxRuntimeMinutes").value, 10) || 0;
                         config.RecommendationExcludedGenres = page.querySelector("#txtRecExcludedGenres").value.trim();
                         config.RecommendationExcludedLanguages = page.querySelector("#txtRecExcludedLanguages").value.trim();
+                        if (page.querySelector("#txtRecSubscribedProviders")) config.RecommendationSubscribedStreamingProviders = page.querySelector("#txtRecSubscribedProviders").value.trim();
+                        if (page.querySelector("#selectRecProviderPolicy")) config.RecommendationStreamingProviderPolicy = page.querySelector("#selectRecProviderPolicy").value || "badge_only";
                         if (page.querySelector("#txtRecSeriesRatioPct")) {
                             var seriesRatio = parseInt(page.querySelector("#txtRecSeriesRatioPct").value, 10);
                             config.RecommendationSeriesRatioPct = isNaN(seriesRatio) ? -1 : Math.max(-1, Math.min(100, seriesRatio));

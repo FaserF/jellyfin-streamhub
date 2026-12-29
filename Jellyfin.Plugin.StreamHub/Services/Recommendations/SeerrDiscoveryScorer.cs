@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using FaserF.Jellyfin.Common.Recommendations;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Models;
 using Jellyfin.Plugin.StreamHub.Providers.Consumet;
@@ -14,23 +15,31 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 
 /// <summary>
-/// Scored Seerr/TMDb/Jikan candidate with seed provenance and taste affinity score.
+/// Scored Seerr/TMDb/Jikan candidate with seed provenance, enriched metadata, and Spec v2.1 taste score.
 /// </summary>
 public sealed class ScoredDiscoveryCandidate
 {
-    public required AnimeDiscoverItem Item { get; init; }
+    public required AnimeDiscoverItem Item { get; set; }
     public double Score { get; set; }
     public double GenreAffinity { get; set; }
     public bool IsAnime { get; set; }
+    public int? MatchPercent { get; set; }
+    public int? RuntimeMinutes { get; set; }
+    public int? EpisodeCount { get; set; }
+    public List<string> Genres { get; set; } = new();
+    public List<string> StreamingProviders { get; set; } = new();
     public HashSet<string> MatchedSeeds { get; } = new(StringComparer.OrdinalIgnoreCase);
     public bool FromSeedRecommendation { get; set; }
 }
 
 /// <summary>
-/// Fetches, taste-scores, noise-filters, and selects Seerr/TMDb/Jikan discovery candidates with per-type quotas.
+/// Fetches, 100%-deduplicates, enriches (DE watchProviders + runtime), and TasteScorer-ranks Seerr/TMDb/Jikan candidates.
 /// </summary>
-public sealed class SeerrDiscoveryScorer
+public sealed partial class SeerrDiscoveryScorer
 {
+    private const int MaxEnrichCandidates = 60;
+    private const int EnrichConcurrency = 6;
+
     private readonly SeerrBridgeService _seerrBridge;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger _logger;
@@ -53,8 +62,11 @@ public sealed class SeerrDiscoveryScorer
         PluginConfiguration config,
         CancellationToken cancellationToken,
         string? moodPrompt = null,
-        bool enableEarlyDropPenalty = true)
+        bool enableEarlyDropPenalty = true,
+        HashSet<string>? dismissedSet = null)
     {
+        var tasteSummary = profile.ToTasteSummary();
+        var profileConfig = BuildProfileConfig(config, enableEarlyDropPenalty);
         var byKey = new Dictionary<string, ScoredDiscoveryCandidate>(StringComparer.OrdinalIgnoreCase);
         var animeOnly = mediaScope is "anime_series" or "anime_movies" or "anime_mix";
         var includeAnime = mediaScope is "mix_all" or "anime_series" or "anime_movies" or "anime_mix" or "mix";
@@ -62,6 +74,20 @@ public sealed class SeerrDiscoveryScorer
         void AddCandidate(AnimeDiscoverItem item, double baseBonus, string? seedTitle = null, bool isRec = false)
         {
             if (string.IsNullOrWhiteSpace(item.Title) || item.AlreadyInSeerr || TasteProfileHelpers.IsJunkTitle(item.Title))
+            {
+                return;
+            }
+
+            var normType = string.Equals(item.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv";
+            int? tmdbId = string.Equals(item.Source, "seerr", StringComparison.OrdinalIgnoreCase) && int.TryParse(item.Id, out var parsed) ? parsed : null;
+
+            // 100% pre-filter against ALL owned/watched/rated/dismissed titles, franchises, and TMDb IDs.
+            if (UserTasteProfileService.IsOwnedOrRated(profile, item.Title, tmdbId, normType))
+            {
+                return;
+            }
+
+            if (dismissedSet != null && AiRecommendationService.IsTitleExcluded(item.Title, dismissedSet))
             {
                 return;
             }
@@ -78,61 +104,28 @@ public sealed class SeerrDiscoveryScorer
                 return;
             }
 
-            var isUnverifiedBareSlug = string.Equals(item.Source, "consumet", StringComparison.OrdinalIgnoreCase) &&
-                                       !item.Rating.HasValue &&
-                                       genres.Count == 0;
-
-            var key = $"{(string.Equals(item.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv")}:{AiRecommendationService.NormalizeTitleKey(item.Title)}";
+            var key = $"{normType}:{RecommendationGenreHelpers.NormalizeTitleKey(TasteProfileHelpers.CleanDisplayTitle(item.Title))}";
             if (!byKey.TryGetValue(key, out var entry))
             {
-                var bayesian = TasteProfileHelpers.BayesianRating(item.Rating, item.VoteCount, priorMean: 6.8, confidenceVotes: 250.0);
-                var voteLog = Math.Log10(Math.Max(1, item.VoteCount ?? 1)) * 2.5;
-                var genreAffinity = TasteProfileHelpers.ComputeGenreAffinity(genres, profile.GenreWeights);
-                var affinityBonus = genreAffinity * 28.0;
-                var unverifiedPenalty = isUnverifiedBareSlug ? -25.0 : 0.0;
-
-                // Slight boost for anime/live-action balance matching user profile.
-                var animeBonus = (isAnime && profile.AnimeAffinityRatio >= 0.35) ? 6.0 : 0.0;
-                // Penalize completely unseeded generic discover items with zero genre overlap.
-                var zeroMatchPenalty = string.IsNullOrWhiteSpace(seedTitle) && !isAnime && profile.GenreWeights.Count >= 3 && genreAffinity < 0.05 ? -20.0 : 0.0;
-                // Smooth era affinity penalty so 1960s/1980s titles do not beat user-era matches without strong seed affinity.
-                var eraPenalty = 0.0;
-                if (profile.MedianPreferredYear.HasValue && item.Year.HasValue && item.Year.Value > 1900)
-                {
-                    var p25 = profile.P25Year ?? (profile.MedianPreferredYear.Value - 6.0);
-                    if (item.Year.Value < p25 - 12.0)
-                    {
-                        eraPenalty = -18.0;
-                    }
-                    else if (item.Year.Value < p25 - 6.0)
-                    {
-                        eraPenalty = -9.0;
-                    }
-                    else if (item.Year.Value >= p25 - 2.0 && item.Year.Value <= (profile.P75Year ?? (profile.MedianPreferredYear.Value + 4.0)) + 2.0)
-                    {
-                        eraPenalty = 4.0;
-                    }
-                }
-
-                var dropPenalty = AiRecommendationService.ComputeEarlyDropPenalty(item.Title, genres, profile, enableEarlyDropPenalty);
-
+                var ranked = ScoreWithTasteEngine(item, genres, isAnime, tmdbId, Array.Empty<string>(), tasteSummary, profileConfig);
+                var isUnverifiedConsumet = string.Equals(item.Source, "consumet", StringComparison.OrdinalIgnoreCase) && !item.Rating.HasValue && genres.Count == 0;
+                var zeroMatchPenalty = string.IsNullOrWhiteSpace(seedTitle) && !isAnime && profile.GenreWeights.Count >= 3 && ranked.NormalizedGenres.Count > 0 &&
+                                       TasteProfileHelpers.ComputeGenreAffinity(genres, profile.GenreWeights) < 0.05 ? -10.0 : 0.0;
                 entry = new ScoredDiscoveryCandidate
                 {
                     Item = item,
-                    GenreAffinity = genreAffinity,
+                    Genres = genres,
+                    GenreAffinity = TasteProfileHelpers.ComputeGenreAffinity(genres, profile.GenreWeights),
                     IsAnime = isAnime,
-                    Score = (bayesian * 5.0) + voteLog + affinityBonus + animeBonus + baseBonus + unverifiedPenalty + zeroMatchPenalty + eraPenalty + dropPenalty,
+                    Score = ranked.Score + baseBonus + (isUnverifiedConsumet ? -25.0 : 0.0) + zeroMatchPenalty,
                     FromSeedRecommendation = isRec
                 };
                 byKey[key] = entry;
             }
             else
             {
-                entry.Score += Math.Max(8.0, baseBonus * 0.45);
-                if (isRec)
-                {
-                    entry.FromSeedRecommendation = true;
-                }
+                entry.Score += Math.Max(4.0, baseBonus * 0.35);
+                if (isRec) entry.FromSeedRecommendation = true;
             }
 
             if (!string.IsNullOrWhiteSpace(seedTitle))
@@ -141,15 +134,11 @@ public sealed class SeerrDiscoveryScorer
             }
         }
 
+        // 1. Seed /recommendations & /similar across balanced movie + live-action TV + anime seeds.
         if (config.RecommendationIncludeTmdbSimilar && profile.SeedTmdbItems.Count > 0)
         {
-            var movieSeeds = includeMovies
-                ? profile.SeedTmdbItems.Where(s => string.Equals(s.MediaType, "movie", StringComparison.OrdinalIgnoreCase)).Take(6)
-                : Enumerable.Empty<(int TmdbId, string MediaType, string Title)>();
-            var tvSeeds = includeSeries
-                ? profile.SeedTmdbItems.Where(s => !string.Equals(s.MediaType, "movie", StringComparison.OrdinalIgnoreCase)).Take(8)
-                : Enumerable.Empty<(int TmdbId, string MediaType, string Title)>();
-
+            var movieSeeds = includeMovies ? profile.SeedTmdbItems.Where(s => s.MediaType == "movie").Take(6) : [];
+            var tvSeeds = includeSeries ? profile.SeedTmdbItems.Where(s => s.MediaType != "movie").Take(8) : [];
             var seedTasks = movieSeeds.Concat(tvSeeds).Select(async seed =>
             {
                 try
@@ -167,38 +156,44 @@ public sealed class SeerrDiscoveryScorer
 
             foreach (var res in await Task.WhenAll(seedTasks).ConfigureAwait(false))
             {
-                foreach (var r in res.recs)
-                {
-                    AddCandidate(r, 38.0, res.Title, isRec: true);
-                }
-
-                foreach (var s in res.sim)
-                {
-                    AddCandidate(s, 22.0, res.Title, isRec: false);
-                }
+                foreach (var r in res.recs) AddCandidate(r, 14.0, res.Title, isRec: true);
+                foreach (var s in res.sim) AddCandidate(s, 8.0, res.Title, isRec: false);
             }
         }
 
+        // 2. Targeted genre/era/rating /discover pools (prevents 100%-anime monoculture).
+        var minEraYear = profile.P25Year.HasValue ? Math.Max(1995, (int)Math.Floor(profile.P25Year.Value) - 4) : 2005;
+        var topGenreNames = profile.GenreWeights
+            .Where(kv => !string.Equals(kv.Key, "Animation", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(kv => kv.Value)
+            .Select(kv => kv.Key)
+            .Take(2)
+            .ToList();
+
+        var discoverTasks = new List<Task<(double Bonus, IReadOnlyList<AnimeDiscoverItem> Items)>>();
         if (includeMovies && mediaScope is not "anime_movies")
         {
-            foreach (var page in new[] { 1, 2 })
+            discoverTasks.Add(FetchDiscoverAsync("movie", config, cancellationToken, 1, null, null, null, null, "popularity.desc", 0.0));
+            var mGenre = topGenreNames.Select(g => CanonicalGenreToTmdbMovieId.TryGetValue(g, out var id) ? (int?)id : null).FirstOrDefault(id => id.HasValue);
+            if (mGenre.HasValue)
             {
-                foreach (var m in await _seerrBridge.DiscoverMediaAsync("movie", config, cancellationToken, page).ConfigureAwait(false))
-                {
-                    AddCandidate(m, 0.0);
-                }
+                discoverTasks.Add(FetchDiscoverAsync("movie", config, cancellationToken, 1, mGenre.Value.ToString(CultureInfo.InvariantCulture), minEraYear, 7.0, null, "vote_average.desc", 4.0));
             }
         }
 
         if (includeSeries && mediaScope is not "anime_series")
         {
-            foreach (var page in new[] { 1, 2 })
+            discoverTasks.Add(FetchDiscoverAsync("tv", config, cancellationToken, 1, null, null, null, null, "popularity.desc", 0.0));
+            var tvGenre = topGenreNames.Select(g => CanonicalGenreToTmdbTvId.TryGetValue(g, out var id) ? (int?)id : null).FirstOrDefault(id => id.HasValue);
+            if (tvGenre.HasValue)
             {
-                foreach (var t in await _seerrBridge.DiscoverMediaAsync("tv", config, cancellationToken, page).ConfigureAwait(false))
-                {
-                    AddCandidate(t, 0.0);
-                }
+                discoverTasks.Add(FetchDiscoverAsync("tv", config, cancellationToken, 1, tvGenre.Value.ToString(CultureInfo.InvariantCulture), minEraYear, 7.2, null, "vote_average.desc", 4.0));
             }
+        }
+
+        foreach (var batch in await Task.WhenAll(discoverTasks).ConfigureAwait(false))
+        {
+            foreach (var item in batch.Items) AddCandidate(item, batch.Bonus);
         }
 
         if (includeAnime)
@@ -206,7 +201,145 @@ public sealed class SeerrDiscoveryScorer
             await FetchAnimeCandidatesAsync(AddCandidate, config, cancellationToken).ConfigureAwait(false);
         }
 
-        return byKey.Values.OrderByDescending(c => c.Score).ToList();
+        // 3. Select balanced top ~60 candidates and enrich details (DE watchProviders + runtime + episodes + ratings).
+        var balancedTop = SelectBalancedForEnrichment(byKey.Values.ToList(), MaxEnrichCandidates);
+        await EnrichAndRescoreAsync(balancedTop, profile, tasteSummary, profileConfig, config, cancellationToken).ConfigureAwait(false);
+
+        // Apply exclude policy for subscribed DE streaming providers after enrichment.
+        var policy = (config.RecommendationStreamingProviderPolicy ?? "badge_only").Trim().ToLowerInvariant();
+        if (policy == "exclude" && profileConfig.SubscribedStreamingProviders.Count > 0)
+        {
+            var subSet = new HashSet<string>(profileConfig.SubscribedStreamingProviders, StringComparer.OrdinalIgnoreCase);
+            balancedTop = balancedTop
+                .Where(c => !c.StreamingProviders.Any(p => subSet.Contains(p)))
+                .ToList();
+        }
+
+        // Compute normalized MatchPercent across the final scored pool.
+        AssignMatchPercents(balancedTop);
+        return balancedTop.OrderByDescending(c => c.Score).ToList();
+    }
+
+    private async Task<(double Bonus, IReadOnlyList<AnimeDiscoverItem> Items)> FetchDiscoverAsync(
+        string mediaType,
+        PluginConfiguration config,
+        CancellationToken ct,
+        int page,
+        string? genreIds,
+        int? minYear,
+        double? minRating,
+        string? lang,
+        string sortBy,
+        double bonus)
+    {
+        var items = genreIds == null && minYear == null && minRating == null && lang == null
+            ? await _seerrBridge.DiscoverMediaAsync(mediaType, config, ct, page, sortBy).ConfigureAwait(false)
+            : await _seerrBridge.DiscoverMediaAsync(mediaType, config, ct, page, genreIds, minYear, minRating, lang, sortBy).ConfigureAwait(false);
+        return (bonus, items);
+    }
+
+    private async Task EnrichAndRescoreAsync(
+        List<ScoredDiscoveryCandidate> candidates,
+        UserTasteProfile profile,
+        UserTasteSummary tasteSummary,
+        RecommendationProfileConfig profileConfig,
+        PluginConfiguration config,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(config.SeerrUrl) || string.IsNullOrWhiteSpace(config.SeerrApiKey) || candidates.Count == 0)
+        {
+            return;
+        }
+
+        var policy = (config.RecommendationStreamingProviderPolicy ?? "badge_only").Trim().ToLowerInvariant();
+        using var gate = new SemaphoreSlim(EnrichConcurrency, EnrichConcurrency);
+        var tasks = candidates.Select(async c =>
+        {
+            if (!string.Equals(c.Item.Source, "seerr", StringComparison.OrdinalIgnoreCase) || !int.TryParse(c.Item.Id, out var tmdbId) || tmdbId <= 0)
+            {
+                return;
+            }
+
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var details = await _seerrBridge.FetchMediaDetailsAsync(tmdbId, c.Item.MediaType, config, ct).ConfigureAwait(false);
+                if (details == null)
+                {
+                    return;
+                }
+
+                c.RuntimeMinutes = details.RuntimeMinutes;
+                c.EpisodeCount = details.NumberOfEpisodes;
+                c.StreamingProviders = details.StreamingProviders.ToList();
+                if (details.Genres.Count > 0) c.Genres = details.Genres.ToList();
+                c.Item = c.Item with
+                {
+                    Rating = details.Rating ?? c.Item.Rating,
+                    VoteCount = details.VoteCount ?? c.Item.VoteCount,
+                    OriginalLanguage = details.OriginalLanguage ?? c.Item.OriginalLanguage,
+                    PosterUrl = details.PosterUrl ?? c.Item.PosterUrl,
+                    Overview = !string.IsNullOrWhiteSpace(details.Overview) ? details.Overview : c.Item.Overview,
+                    Year = details.Year ?? c.Item.Year
+                };
+
+                c.IsAnime = TasteProfileHelpers.IsLikelyAnime(c.Genres, c.Item.OriginalLanguage, null, c.Item.Source);
+                var ranked = ScoreWithTasteEngine(c.Item, c.Genres, c.IsAnime, tmdbId, c.StreamingProviders, tasteSummary, profileConfig);
+                var seedBoost = c.FromSeedRecommendation ? 14.0 : (c.MatchedSeeds.Count > 0 ? 8.0 : 0.0);
+                var providerAdj = policy == "demote" && HasSubscribedProvider(c.StreamingProviders, profileConfig.SubscribedStreamingProviders)
+                    ? TasteScorer.SubscribedProviderDemotePenalty
+                    : 0.0;
+                c.Score = ranked.Score + seedBoost + providerAdj;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Seerr details enrichment failed for {Title}", c.Item.Title);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        });
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+
+        // Post-enrichment safeguard against canonical title/franchise aliases that match owned or rated titles.
+        candidates.RemoveAll(c =>
+        {
+            int? tmdbId = string.Equals(c.Item.Source, "seerr", StringComparison.OrdinalIgnoreCase) && int.TryParse(c.Item.Id, out var id) ? id : null;
+            return UserTasteProfileService.IsOwnedOrRated(profile, c.Item.Title, tmdbId, c.Item.MediaType);
+        });
+    }
+
+    private static RankedRecommendation ScoreWithTasteEngine(
+        AnimeDiscoverItem item,
+        IReadOnlyList<string> genres,
+        bool isAnime,
+        int? tmdbId,
+        IReadOnlyList<string> streamingProviders,
+        UserTasteSummary summary,
+        RecommendationProfileConfig cfg)
+    {
+        var candidate = new RecommendationCandidate
+        {
+            Title = item.Title,
+            MediaType = string.Equals(item.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "series",
+            Rating = item.Rating,
+            VoteCount = item.VoteCount ?? 0,
+            Genres = genres,
+            OriginalLanguage = item.OriginalLanguage,
+            HasOverview = !string.IsNullOrWhiteSpace(item.Overview),
+            TmdbId = tmdbId,
+            IsLocalLibrary = false,
+            IsAnime = isAnime,
+            Year = item.Year,
+            StreamingProviders = streamingProviders
+        };
+        return TasteScorer.Score(candidate, summary, cfg);
     }
 
     private async Task FetchAnimeCandidatesAsync(
@@ -218,7 +351,7 @@ public sealed class SeerrDiscoveryScorer
         try
         {
             var client = _httpClientFactory.CreateClient();
-            client.Timeout = TimeSpan.FromSeconds(25);
+            client.Timeout = TimeSpan.FromSeconds(20);
             using var resp = await client.GetAsync("https://api.jikan.moe/v4/top/anime?filter=airing&limit=20", cancellationToken).ConfigureAwait(false);
             if (resp.IsSuccessStatusCode)
             {
@@ -231,17 +364,13 @@ public sealed class SeerrDiscoveryScorer
                         var title = el.TryGetProperty("title_english", out var te) && te.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(te.GetString())
                             ? te.GetString()!
                             : (el.TryGetProperty("title", out var t) ? t.GetString() ?? string.Empty : string.Empty);
-                        if (string.IsNullOrWhiteSpace(title))
-                        {
-                            continue;
-                        }
-
+                        if (string.IsNullOrWhiteSpace(title)) continue;
                         var malId = el.TryGetProperty("mal_id", out var idEl) ? idEl.GetInt32().ToString(CultureInfo.InvariantCulture) : title;
                         double? score = el.TryGetProperty("score", out var sc) && sc.ValueKind == JsonValueKind.Number ? sc.GetDouble() : null;
                         int? year = el.TryGetProperty("year", out var yr) && yr.ValueKind == JsonValueKind.Number ? yr.GetInt32() : null;
                         int? scoredBy = el.TryGetProperty("scored_by", out var sb) && sb.ValueKind == JsonValueKind.Number ? sb.GetInt32() : null;
                         string? synopsis = el.TryGetProperty("synopsis", out var syn) && syn.ValueKind == JsonValueKind.String ? syn.GetString() : null;
-                        addCandidate(new AnimeDiscoverItem(malId, title, synopsis, null, score, year, "jikan", SeerrBridgeService.ToSlug(title), MediaType: "tv", VoteCount: scoredBy, OriginalLanguage: "ja"), 8.0, null, false);
+                        addCandidate(new AnimeDiscoverItem(malId, title, synopsis, null, score, year, "jikan", SeerrBridgeService.ToSlug(title), MediaType: "tv", VoteCount: scoredBy, OriginalLanguage: "ja"), 3.0, null, false);
                         jikanAdded = true;
                     }
                 }
@@ -259,7 +388,7 @@ public sealed class SeerrDiscoveryScorer
                 var discovered = await _seerrBridge.DiscoverAnimeAsync(null, config, cancellationToken).ConfigureAwait(false);
                 foreach (var d in discovered.Where(d => !d.AlreadyInSeerr && string.Equals(d.OriginalLanguage, "ja", StringComparison.OrdinalIgnoreCase)))
                 {
-                    addCandidate(d, 8.0, null, false);
+                    addCandidate(d, 3.0, null, false);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -267,171 +396,5 @@ public sealed class SeerrDiscoveryScorer
                 _logger.LogDebug(ex, "Seerr/Jikan trending discovery failed.");
             }
         }
-
-        if (!string.IsNullOrWhiteSpace(config.ConsumetApiUrl) && !config.ConsumetApiUrl.Contains("api.consumet.org", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var baseUrl = config.ConsumetApiUrl.TrimEnd('/') + "/";
-                var provider = string.IsNullOrWhiteSpace(config.ConsumetProvider) ? "gogoanime" : config.ConsumetProvider.ToLowerInvariant();
-                var client = _httpClientFactory.CreateClient();
-                client.Timeout = TimeSpan.FromSeconds(15);
-                var slugs = await ConsumetTrendingHelper.FetchTrendingSlugsAsync(
-                    client,
-                    baseUrl,
-                    provider,
-                    config.ConsumetTrendingFeed,
-                    Math.Clamp(config.ConsumetTrendingLimit, 5, 25),
-                    _logger,
-                    cancellationToken).ConfigureAwait(false);
-
-                foreach (var slug in slugs)
-                {
-                    var cleanSlug = System.Text.RegularExpressions.Regex.Replace(
-                        slug,
-                        @"(?:-(?=[0-9a-f]*\d)[0-9a-f]{5})?(?:-\d+)?$",
-                        string.Empty,
-                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                    var readable = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(cleanSlug.Replace('-', ' ').Trim());
-                    if (!string.IsNullOrWhiteSpace(readable))
-                    {
-                        addCandidate(new AnimeDiscoverItem(slug, readable, null, null, null, null, "consumet", slug), 0.0, null, false);
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            {
-                _logger.LogDebug(ex, "Consumet trending slug fetch failed.");
-            }
-        }
-    }
-
-    public static List<RecommendationItem> SelectFallbackItems(
-        IReadOnlyList<ScoredDiscoveryCandidate> candidates,
-        HashSet<string> excludedSet,
-        HashSet<string>? alreadySelected,
-        RecommendationRequest request,
-        PluginConfiguration config,
-        int targetMovies,
-        int targetSeries,
-        int totalCount,
-        UserTasteProfile? profile = null)
-    {
-        var items = new List<RecommendationItem>();
-        var moviesAdded = 0;
-        var seriesAdded = 0;
-        var hasExplicitQuotas = request.MovieCount.HasValue || request.SeriesCount.HasValue;
-        var useRatioBuckets = !hasExplicitQuotas && profile != null;
-        var minRating = request.MinRating ?? config.RecommendationMinRating;
-        var minVotes = request.MinVoteCount ?? config.RecommendationMinVoteCount;
-
-        foreach (var scored in candidates.OrderByDescending(c => c.Score))
-        {
-            if (!useRatioBuckets && items.Count >= totalCount)
-            {
-                break;
-            }
-
-            var c = scored.Item;
-            if (string.IsNullOrWhiteSpace(c.Title) ||
-                TasteProfileHelpers.IsJunkTitle(c.Title) ||
-                AiRecommendationService.IsTitleExcluded(c.Title, excludedSet) ||
-                (alreadySelected != null && alreadySelected.Contains(AiRecommendationService.NormalizeTitleKey(c.Title))))
-            {
-                continue;
-            }
-
-            // Never let unverified bare Consumet slugs with no rating/votes bypass quality thresholds in fallback mode.
-            if (string.Equals(c.Source, "consumet", StringComparison.OrdinalIgnoreCase) &&
-                ((minRating > 0 && !c.Rating.HasValue) || (minVotes > 0 && !c.VoteCount.HasValue)))
-            {
-                continue;
-            }
-
-            // Unseeded discover items with zero genre affinity should not pollute personalized fallbacks.
-            if (scored.MatchedSeeds.Count == 0 && !scored.IsAnime && scored.GenreAffinity < 0.05 && scored.Score < 30.0)
-            {
-                continue;
-            }
-
-            var itemType = string.Equals(c.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "series";
-            if (hasExplicitQuotas)
-            {
-                if (itemType == "movie" && moviesAdded >= targetMovies)
-                {
-                    continue;
-                }
-
-                if (itemType == "series" && seriesAdded >= targetSeries)
-                {
-                    continue;
-                }
-            }
-            else if (!useRatioBuckets &&
-                     (string.Equals(request.MediaType, "mix_all", StringComparison.OrdinalIgnoreCase) ||
-                      string.Equals(request.MediaType, "anime_mix", StringComparison.OrdinalIgnoreCase)))
-            {
-                var half = Math.Max(1, totalCount / 2);
-                if (itemType == "movie" && moviesAdded >= half && seriesAdded < totalCount - half)
-                {
-                    continue;
-                }
-
-                if (itemType == "series" && seriesAdded >= (totalCount - half) && moviesAdded < half)
-                {
-                    continue;
-                }
-            }
-
-            var genres = TasteProfileHelpers.MapTmdbGenreIds(c.GenreIds);
-            var isAnime = TasteProfileHelpers.IsLikelyAnime(genres, c.OriginalLanguage, null, c.Source);
-
-            var reasonPrefix = scored.MatchedSeeds.Count > 0
-                ? $"Because you liked {string.Join(", ", scored.MatchedSeeds.Take(2))}"
-                : $"Top {c.Source} match";
-            var ratingNote = c.Rating.HasValue
-                ? $" (TMDb ★ {c.Rating.Value:F1}{(c.VoteCount.HasValue ? $", {c.VoteCount.Value} votes" : string.Empty)})"
-                : string.Empty;
-            var overview = string.IsNullOrWhiteSpace(c.Overview)
-                ? string.Empty
-                : $" — {(c.Overview.Length > 140 ? c.Overview[..140] + "..." : c.Overview)}";
-
-            var item = new RecommendationItem
-            {
-                Title = c.Title,
-                Year = c.Year,
-                MediaType = itemType,
-                AudioInfo = isAnime ? "Anime / Stream" : "TMDb / Seerr",
-                Reason = $"{reasonPrefix}{ratingNote}{overview}",
-                PosterUrl = c.PosterUrl,
-                Rating = c.Rating,
-                VoteCount = c.VoteCount,
-                OriginalLanguage = c.OriginalLanguage,
-                Genres = genres,
-                IsAnime = isAnime,
-                MetadataSource = c.Source,
-                TmdbId = string.Equals(c.Source, "seerr", StringComparison.OrdinalIgnoreCase) && int.TryParse(c.Id, out var id) ? id : null,
-                Slug = string.IsNullOrWhiteSpace(c.Slug) ? SeerrBridgeService.ToSlug(c.Title) : c.Slug
-            };
-
-            if (!AiRecommendationService.PassesFilters(item, request, config))
-            {
-                continue;
-            }
-
-            items.Add(item);
-            if (itemType == "movie")
-            {
-                moviesAdded++;
-            }
-            else
-            {
-                seriesAdded++;
-            }
-        }
-
-        return useRatioBuckets
-            ? AiRecommendationService.SelectWithRatios(items, request, profile!, config, totalCount)
-            : items;
     }
 }

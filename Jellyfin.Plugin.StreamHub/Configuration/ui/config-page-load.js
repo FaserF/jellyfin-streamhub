@@ -250,6 +250,8 @@
                     page.querySelector("#txtRecMaxRuntimeMinutes").value = config.RecommendationMaxRuntimeMinutes || 0;
                     page.querySelector("#txtRecExcludedGenres").value = config.RecommendationExcludedGenres || "";
                     page.querySelector("#txtRecExcludedLanguages").value = config.RecommendationExcludedLanguages || "";
+                    if (page.querySelector("#txtRecSubscribedProviders")) page.querySelector("#txtRecSubscribedProviders").value = config.RecommendationSubscribedStreamingProviders || "";
+                    if (page.querySelector("#selectRecProviderPolicy")) page.querySelector("#selectRecProviderPolicy").value = config.RecommendationStreamingProviderPolicy || "badge_only";
                     if (page.querySelector("#txtRecSeriesRatioPct")) page.querySelector("#txtRecSeriesRatioPct").value = config.RecommendationSeriesRatioPct !== undefined ? config.RecommendationSeriesRatioPct : -1;
                     if (page.querySelector("#txtRecAnimeRatioPct")) page.querySelector("#txtRecAnimeRatioPct").value = config.RecommendationAnimeRatioPct !== undefined ? config.RecommendationAnimeRatioPct : -1;
                     if (page.querySelector("#txtRecExcludedTags")) page.querySelector("#txtRecExcludedTags").value = config.RecommendationExcludedTags || "";

@@ -296,6 +296,20 @@
                         </div>
                         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;">
                             <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtRecSubscribedProviders">Subscribed DE Streaming Providers</label>
+                                <input id="txtRecSubscribedProviders" type="text" is="emby-input" placeholder="Disney+,Amazon Prime Video" />
+                            </div>
+                            <div class="selectContainer">
+                                <label class="selectLabel" for="selectRecProviderPolicy">Subscribed Provider Policy</label>
+                                <select id="selectRecProviderPolicy" is="emby-select">
+                                    <option value="badge_only">Badge only</option>
+                                    <option value="demote">Demote (-3.5 score)</option>
+                                    <option value="exclude">Exclude from Seerr picks</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;">
+                            <div class="inputContainer">
                                 <label class="inputLabel inputLabelUnfocused" for="txtRecSeriesRatioPct">Series Ratio % (-1 = Auto, 0-100)</label>
                                 <input id="txtRecSeriesRatioPct" type="number" is="emby-input" min="-1" max="100" value="-1" />
                             </div>
