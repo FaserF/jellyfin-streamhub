@@ -101,25 +101,25 @@ public class LibraryMetadataRepairTask : IScheduledTask
         progress.Report(40);
         {
             var sw = Stopwatch.StartNew();
-            var rCount = await EpisodeNumberRepairHelper.RepairMissingEpisodeNumbersInDbAsync(
-                _libraryManager,
-                _logger,
-                cancellationToken,
-                _providerManager,
-                _directoryService).ConfigureAwait(false);
-            _logger.LogInformation("Phase 2 (EpisodeNumberRepairHelper) finished in {ElapsedMs}ms (repaired={Count}).", sw.ElapsedMilliseconds, rCount);
-        }
-
-        progress.Report(70);
-        {
-            var sw = Stopwatch.StartNew();
             await AnimeInlineSpecialsLinker.SyncAllInlineSpecialsAndMoviesAsync(
                 storageRoot,
                 canonicalTvRoots,
                 _logger,
                 cancellationToken,
                 _libraryManager).ConfigureAwait(false);
-            _logger.LogInformation("Phase 3 (AnimeInlineSpecialsLinker) finished in {ElapsedMs}ms.", sw.ElapsedMilliseconds);
+            _logger.LogInformation("Phase 2 (AnimeInlineSpecialsLinker) finished in {ElapsedMs}ms.", sw.ElapsedMilliseconds);
+        }
+
+        progress.Report(70);
+        {
+            var sw = Stopwatch.StartNew();
+            var rCount = await EpisodeNumberRepairHelper.RepairMissingEpisodeNumbersInDbAsync(
+                _libraryManager,
+                _logger,
+                cancellationToken,
+                _providerManager,
+                _directoryService).ConfigureAwait(false);
+            _logger.LogInformation("Phase 3 (EpisodeNumberRepairHelper) finished in {ElapsedMs}ms (repaired={Count}).", sw.ElapsedMilliseconds, rCount);
         }
 
         progress.Report(100);

@@ -40,7 +40,8 @@ internal static partial class EpisodeNumberRepairHelper
         }
 
         var normalized = path.Replace('\\', '/');
-        return normalized.Contains("/emby/profiles/", StringComparison.OrdinalIgnoreCase) ||
+        return normalized.Contains("/emby/", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Contains("/silo/", StringComparison.OrdinalIgnoreCase) ||
                normalized.Contains("/youtube/", StringComparison.OrdinalIgnoreCase) ||
                normalized.Contains("mediathek", StringComparison.OrdinalIgnoreCase);
     }
@@ -219,14 +220,28 @@ internal static partial class EpisodeNumberRepairHelper
                                AnimeNfoBuilder.IsSceneFilenameTitle(effectiveTitle);
                 var missingPlot = !AnimeNfoBuilder.IsValidPlot(ep.Overview);
 
-                // Skip healthy episodes before touching sidecar NFOs (avoids slow rclone cloud reads).
-                var needsAttention = (missingNumbers && hasParsed) ||
-                                     falselyLocked ||
-                                     badTitle ||
-                                     missingPlot ||
-                                     dbHasPoisonedImdb ||
-                                     dbHasPrefixedTitle;
-                if (!needsAttention || !File.Exists(ep.Path))
+                // Skip healthy episodes and avoid rclone NFO I/O for missingPlot-only episodes.
+                var hasStructuralDefect = (missingNumbers && hasParsed) ||
+                                          falselyLocked ||
+                                          badTitle ||
+                                          dbHasPoisonedImdb ||
+                                          dbHasPrefixedTitle;
+                if (!hasStructuralDefect && !missingPlot)
+                {
+                    continue;
+                }
+
+                if (!hasStructuralDefect)
+                {
+                    if (providerManager != null && directoryService != null && normalRefresh.Count < MaxRefreshesPerRun)
+                    {
+                        normalRefresh.Add((ep, false));
+                    }
+
+                    continue;
+                }
+
+                if (!File.Exists(ep.Path))
                 {
                     continue;
                 }
