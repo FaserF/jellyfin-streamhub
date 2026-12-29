@@ -350,7 +350,7 @@ internal static partial class MkvRemuxHelper
                 var isYtDub = !string.IsNullOrWhiteSpace(ytDubAudioUrl);
                 var finalAltAudio = isYtDub ? ytDubAudioUrl : altAudioUrl;
                 var targetAudioPref = audioTracks.Count > 1 ? cat : effectiveCat;
-                var activeSubs = subs;
+                var activeSubs = FilterBlockedSubtitles(subs);
                 var psi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, activeSubs, bestVideoIdx, audioTracks, partPath, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl);
 
                 using var proc = Process.Start(psi);
@@ -386,9 +386,8 @@ internal static partial class MkvRemuxHelper
                 // External subtitle CDNs frequently return 403/404; retry immediately without subs so MKV caching & prefetch never stall.
                 if (ShouldRetryWithoutSubtitles(exitCode, stderr, activeSubs.Count > 0))
                 {
-                    logger.LogWarning(
-                        "Retrying Consumet MKV remux without external subtitles for {Provider}/{Ep} ({Cat}) after subtitle input error: {Err}",
-                        provider, episodeId, cat, stderr.Trim().Replace('\n', ' ').Replace('\r', ' '));
+                    MarkBlockedSubtitleHosts(activeSubs, stderr);
+                    logger.LogInformation("Retrying Consumet MKV remux without external subtitles for {Provider}/{Ep} ({Cat}) after subtitle input error (host paused 15m): {Err}", provider, episodeId, cat, stderr.Trim().Replace('\n', ' ').Replace('\r', ' '));
                     if (File.Exists(partPath))
                     {
                         try { File.Delete(partPath); } catch (IOException) { /* busy */ }

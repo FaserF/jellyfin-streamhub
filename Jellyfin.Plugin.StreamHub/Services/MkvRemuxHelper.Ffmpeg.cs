@@ -274,4 +274,53 @@ internal static partial class MkvRemuxHelper
             psi.ArgumentList.Add(string.Join("\r\n", lines) + "\r\n");
         }
     }
+
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> BlockedSubtitleHosts = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static IReadOnlyList<ConsumetSubtitle> FilterBlockedSubtitles(IReadOnlyList<ConsumetSubtitle> subs)
+    {
+        if (subs.Count == 0 || BlockedSubtitleHosts.IsEmpty)
+        {
+            return subs;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var filtered = new List<ConsumetSubtitle>(subs.Count);
+        foreach (var sub in subs)
+        {
+            if (Uri.TryCreate(sub.Url, UriKind.Absolute, out var uri) &&
+                BlockedSubtitleHosts.TryGetValue(uri.Host, out var until) &&
+                until > now)
+            {
+                continue;
+            }
+
+            filtered.Add(sub);
+        }
+
+        return filtered;
+    }
+
+    internal static void MarkBlockedSubtitleHosts(IReadOnlyList<ConsumetSubtitle> subs, string stderr)
+    {
+        if (subs.Count == 0 || string.IsNullOrWhiteSpace(stderr))
+        {
+            return;
+        }
+
+        if (!stderr.Contains("403 Forbidden", StringComparison.OrdinalIgnoreCase) &&
+            !stderr.Contains("404 Not Found", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var until = DateTimeOffset.UtcNow.AddMinutes(15);
+        foreach (var sub in subs)
+        {
+            if (Uri.TryCreate(sub.Url, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host))
+            {
+                BlockedSubtitleHosts[uri.Host] = until;
+            }
+        }
+    }
 }

@@ -22,7 +22,6 @@ public sealed partial class SafeHttp : IDisposable
 
     private static readonly HashSet<string> DirectMetadataHosts = new(StringComparer.OrdinalIgnoreCase)
     {
-        "graphql.anilist.co",
         "api.themoviedb.org",
         "api.jikan.moe",
         "api.aniskip.com",

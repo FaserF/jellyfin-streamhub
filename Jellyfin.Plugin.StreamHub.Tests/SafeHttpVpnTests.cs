@@ -33,7 +33,7 @@ public sealed class SafeHttpVpnTests
         Assert.True(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://zokoanime.video/api")));
         Assert.True(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://animegg.org/")));
         Assert.True(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://flixhqz.net/movie")));
-        Assert.False(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://graphql.anilist.co")));
+        Assert.True(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://graphql.anilist.co")));
         Assert.False(SafeHttp.ShouldUseVpnProxy(config, new Uri("https://api.themoviedb.org/3/movie/1")));
     }
 
