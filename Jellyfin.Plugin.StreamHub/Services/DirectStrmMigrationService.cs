@@ -179,7 +179,24 @@ public sealed class DirectStrmMigrationService(
 
         try
         {
-            var search = await aniList.BrowseAsync("search", 1, ct, queryTitle).ConfigureAwait(false);
+            CatalogPage? search = null;
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                await Task.Delay(attempt == 0 ? TimeSpan.FromMilliseconds(1500) : TimeSpan.FromSeconds(2 * attempt), ct).ConfigureAwait(false);
+                try
+                {
+                    search = await aniList.BrowseAsync("search", 1, ct, queryTitle).ConfigureAwait(false);
+                    break;
+                }
+                catch (RateLimitedException ex) when (attempt < 2)
+                {
+                    logger.LogDebug("DirectStrmMigration rate-limited for {Title} (attempt {Attempt}/3); backing off: {Msg}", displayTitle, attempt + 1, ex.Message);
+                }
+            }
+            if (search is null)
+            {
+                return new DirectMigrationEntry(displayTitle, folder, null, null, null, consumetFiles.Count, "KeptConsumet", "Rate-limited after retries.");
+            }
             var candidate = PickBestMatch(queryTitle, search.Items);
             if (candidate is null)
             {
@@ -231,13 +248,23 @@ public sealed class DirectStrmMigrationService(
                         dryRun ? "Eligible" : "Converted",
                         $"Verified live playback via {m.Name}");
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (RateLimitedException ex)
+        {
+            logger.LogDebug("DirectStrmMigration lookup paused (rate-limited) for {Title}: {Msg}", displayTitle, ex.Message);
+            return new DirectMigrationEntry(displayTitle, folder, null, null, null, consumetFiles.Count, "KeptConsumet", ex.Message);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     logger.LogDebug(ex, "Native check failed on {Site} for {Title}", m.Name, displayTitle);
                 }
             }
 
             return new DirectMigrationEntry(displayTitle, folder, candidate.Id, candidate.Title, null, consumetFiles.Count, "KeptConsumet", "Native sources missing full episode match or stream resolution.");
+        }
+        catch (RateLimitedException ex)
+        {
+            logger.LogDebug("DirectStrmMigration lookup paused (rate-limited) for {Title}: {Msg}", displayTitle, ex.Message);
+            return new DirectMigrationEntry(displayTitle, folder, null, null, null, consumetFiles.Count, "KeptConsumet", ex.Message);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

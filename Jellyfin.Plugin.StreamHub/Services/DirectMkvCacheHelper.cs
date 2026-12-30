@@ -164,14 +164,15 @@ internal static partial class DirectMkvCacheHelper
         return args;
     }
 
-    internal static async Task StreamLiveAsync(
+    internal static async Task<bool> StreamLiveAsync(
         Func<bool, List<string>> buildPipeArgs,
         bool hasDubTicket,
         Stream outputStream,
         string label,
         ILogger logger,
         CancellationToken cancellationToken,
-        Action? onLiveStarted = null)
+        Action? onLiveStarted = null,
+        Action? onBeforeWrite = null)
     {
         var ffmpegPath = File.Exists("/usr/lib/jellyfin-ffmpeg/ffmpeg") ? "/usr/lib/jellyfin-ffmpeg/ffmpeg" : "ffmpeg";
         var includeDub = hasDubTicket;
@@ -182,7 +183,7 @@ internal static partial class DirectMkvCacheHelper
             using var proc = StartFfmpeg(ffmpegPath, args);
             if (proc is null)
             {
-                return;
+                return false;
             }
 
             var stderrTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
@@ -232,9 +233,10 @@ internal static partial class DirectMkvCacheHelper
                         continue;
                     }
 
-                    return;
+                    return false;
                 }
 
+                onBeforeWrite?.Invoke();
                 onLiveStarted?.Invoke();
                 await outputStream.WriteAsync(headBuf.AsMemory(0, headRead), cancellationToken).ConfigureAwait(false);
                 await proc.StandardOutput.BaseStream.CopyToAsync(outputStream, 65536, cancellationToken).ConfigureAwait(false);
@@ -249,7 +251,7 @@ internal static partial class DirectMkvCacheHelper
                     }
                 }
 
-                return;
+                return true;
             }
             catch (OperationCanceledException)
             {
@@ -259,9 +261,11 @@ internal static partial class DirectMkvCacheHelper
             catch (IOException)
             {
                 KillProcess(proc);
-                return;
+                return true;
             }
         }
+
+        return false;
     }
 
     private static async Task<string?> EnsureCachedMkvCoreAsync(

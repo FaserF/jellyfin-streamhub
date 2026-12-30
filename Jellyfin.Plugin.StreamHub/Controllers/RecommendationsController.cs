@@ -223,6 +223,10 @@ public partial class RecommendationsController : ControllerBase
             var feed = await _recommendationService.GenerateEveningFeedAsync(req, Config, cancellationToken).ConfigureAwait(false);
             return Ok(feed);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            return StatusCode(499);
+        }
         catch (KeyNotFoundException ex)
         {
             return NotFound(new { error = ex.Message });
@@ -340,6 +344,10 @@ public partial class RecommendationsController : ControllerBase
         {
             var result = await _recommendationService.GenerateAsync(request, Config, cancellationToken).ConfigureAwait(false);
             return Ok(result);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            return StatusCode(499);
         }
         catch (KeyNotFoundException ex)
         {

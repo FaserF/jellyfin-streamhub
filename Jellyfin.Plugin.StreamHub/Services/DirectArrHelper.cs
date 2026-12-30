@@ -12,7 +12,7 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 /// Integrates Direct Anime (AniList + HiAnime/AnimeGG/AnimeHeaven) and Direct Movies/TV (TMDB + 7-source FilmSources)
 /// with StreamHub's Newznab indexer, SABnzbd download emulation, and Seerr request fulfillment.
 /// </summary>
-internal static class DirectArrHelper
+internal static partial class DirectArrHelper
 {
     public static string BuildSignedDirectAnimeUrl(PluginConfiguration config, int aniListId, decimal episodeNumber, string? publicBaseOverride = null)
     {
@@ -50,7 +50,8 @@ internal static class DirectArrHelper
         TmdbCatalog? tmdb,
         Func<string, string, string, string, int, int, string?, string?, string?, XElement> buildRssItem,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        SourceRegistry? animeSources = null)
     {
         var results = new List<XElement>();
         if (!config.Streaming.EnableStreamingChannels)
@@ -84,19 +85,20 @@ internal static class DirectArrHelper
                         continue;
                     }
 
+                    var epNum = episode ?? 1;
+                    var hasDub = await HasVerifiedDubAsync(a, epNum, animeSources, logger, cancellationToken).ConfigureAwait(false);
                     if (!episode.HasValue)
                     {
                         var packToken = NewznabIndexerService.EncodeToken(new NzbPayloadToken(
                             "direct-anime", "anilist", idStr, a.Title, "0", sNum, 0, tmdbId, tvdbId, imdbId, false));
-                        var packTitle = $"[AnimeKai][StreamHub-Direct] {SanitizeTitle(a.Title)} - S{sNum:D2} [1080p][WEB-DL][STRM][Dual-Audio][Multi-Sub]";
+                        var packTitle = BuildDirectAnimeReleaseTitle(a.Title, sNum, 0, hasDub, isPack: true);
                         var packUrl = $"{baseTrimmed}/StreamHub/Newznab?t=get&id={Uri.EscapeDataString(packToken)}&apikey={Uri.EscapeDataString(apiKey)}";
                         results.Add(buildRssItem(packTitle, packUrl, packToken, "5070", sNum, 1, tvdbId, imdbId, tmdbId));
                     }
 
-                    var epNum = episode ?? 1;
                     var token = NewznabIndexerService.EncodeToken(new NzbPayloadToken(
                         "direct-anime", "anilist", idStr, a.Title, epNum.ToString(CultureInfo.InvariantCulture), sNum, epNum, tmdbId, tvdbId, imdbId, false));
-                    var releaseTitle = $"[AnimeKai][StreamHub-Direct] {SanitizeTitle(a.Title)} - S{sNum:D2}E{epNum:D2} [1080p][WEB-DL][STRM][Dual-Audio][Multi-Sub]";
+                    var releaseTitle = BuildDirectAnimeReleaseTitle(a.Title, sNum, epNum, hasDub, isPack: false);
                     var downloadUrl = $"{baseTrimmed}/StreamHub/Newznab?t=get&id={Uri.EscapeDataString(token)}&apikey={Uri.EscapeDataString(apiKey)}";
                     results.Add(buildRssItem(releaseTitle, downloadUrl, token, "5070", sNum, epNum, tvdbId, imdbId, tmdbId));
                     if (results.Count >= 6)

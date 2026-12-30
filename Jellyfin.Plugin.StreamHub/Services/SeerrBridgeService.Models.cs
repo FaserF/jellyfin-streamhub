@@ -223,8 +223,8 @@ public partial class SeerrBridgeService
         }
     }
 
-    internal static readonly TimeSpan RecentlyAddedScanCooldown = TimeSpan.FromMinutes(5);
-    internal static readonly TimeSpan AvailabilitySyncCooldown = TimeSpan.FromMinutes(15);
+    internal static readonly TimeSpan RecentlyAddedScanCooldown = TimeSpan.FromMinutes(15);
+    internal static readonly TimeSpan AvailabilitySyncCooldown = TimeSpan.FromMinutes(30);
     private static readonly object AvailabilityScanLock = new();
     private static DateTimeOffset _lastLibraryRecentSyncUtc = DateTimeOffset.MinValue;
     private static DateTimeOffset _lastLibraryAvailabilitySyncUtc = DateTimeOffset.MinValue;
@@ -282,9 +282,18 @@ public partial class SeerrBridgeService
                 }
 
                 var resp = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
-                if ((int)resp.StatusCode == 401 || (int)resp.StatusCode == 403 || (int)resp.StatusCode >= 500)
+                var status = (int)resp.StatusCode;
+                var uriPath = req.RequestUri?.AbsolutePath ?? string.Empty;
+                var isOptionalDiscovery = status >= 500 &&
+                    (uriPath.EndsWith("/recommendations", StringComparison.OrdinalIgnoreCase) ||
+                     uriPath.EndsWith("/similar", StringComparison.OrdinalIgnoreCase));
+                if (isOptionalDiscovery)
                 {
-                    _logger.LogWarning("Seerr request {Method} {Url} returned HTTP {Status}", req.Method, req.RequestUri, (int)resp.StatusCode);
+                    _logger.LogDebug("Seerr optional discovery request {Method} {Url} returned HTTP {Status}", req.Method, req.RequestUri, status);
+                }
+                else if (status == 401 || status == 403 || status >= 500)
+                {
+                    _logger.LogWarning("Seerr request {Method} {Url} returned HTTP {Status}", req.Method, req.RequestUri, status);
                 }
 
                 return resp;
@@ -434,67 +443,4 @@ public partial class SeerrBridgeService
         }
     }
 
-    /// <summary>
-    /// Triggers throttled Seerr library/availability sync jobs after StreamHub adds or prunes media.
-    /// </summary>
-    public async Task TriggerLibrarySyncAsync(
-        PluginConfiguration config,
-        bool includeFullAndAvailability,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(config.SeerrUrl) || string.IsNullOrWhiteSpace(config.SeerrApiKey))
-        {
-            return;
-        }
-
-        bool runRecent;
-        bool runFullAndAvailability;
-        var now = DateTimeOffset.UtcNow;
-        lock (AvailabilityScanLock)
-        {
-            runRecent = (now - _lastLibraryRecentSyncUtc) >= RecentlyAddedScanCooldown;
-            runFullAndAvailability = includeFullAndAvailability && (now - _lastLibraryAvailabilitySyncUtc) >= AvailabilitySyncCooldown;
-            if (runRecent) _lastLibraryRecentSyncUtc = now;
-            if (runFullAndAvailability) _lastLibraryAvailabilitySyncUtc = now;
-        }
-
-        try
-        {
-            if (runRecent)
-            {
-                using var recentResp = await SendSeerrRequestAsync(
-                    baseUrl => new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/jellyfin-recently-added-scan/run"),
-                    config,
-                    cancellationToken).ConfigureAwait(false);
-                if (recentResp is not null)
-                {
-                    _logger.LogDebug("Triggered Seerr jellyfin-recently-added-scan (HTTP {Status})", (int)recentResp.StatusCode);
-                }
-            }
-
-            if (runFullAndAvailability)
-            {
-                using var fullResp = await SendSeerrRequestAsync(
-                    baseUrl => new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/jellyfin-full-scan/run"),
-                    config,
-                    cancellationToken).ConfigureAwait(false);
-                using var availResp = await SendSeerrRequestAsync(
-                    baseUrl => new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/settings/jobs/availability-sync/run"),
-                    config,
-                    cancellationToken).ConfigureAwait(false);
-                _logger.LogInformation(
-                    "Triggered Seerr full-scan ({FullStatus}) and availability-sync ({AvailStatus}) after StreamHub changes.",
-                    fullResp is null ? 0 : (int)fullResp.StatusCode,
-                    availResp is null ? 0 : (int)availResp.StatusCode);
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Could not trigger Seerr library sync after StreamHub run");
-        }
-    }
 }

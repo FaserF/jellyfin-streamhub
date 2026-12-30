@@ -163,44 +163,68 @@ public sealed partial class DirectStreamController(
             return NotFound("No playable stream found across enabled direct anime sources.");
         }
 
-        var ticket = relay.Create(
-            Guid.Empty,
-            resolved,
-            ct => animeSources.ResolveAsync(resolvedEpKey, ct),
-            () => Config.Streaming.EnableStreamingChannels && SourceRegistry.AnyEnabled);
-
-        Playback? dubTicket = null;
-        try
+        var excludedSiteIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var providerAttempt = 0; providerAttempt < 3 && !cancellationToken.IsCancellationRequested; providerAttempt++)
         {
-            using var dubCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            dubCts.CancelAfter(TimeSpan.FromSeconds(8));
-            var dubPlayback = await animeSources.TryResolveDubAsync(resolvedAnime, resolvedEp, resolvedEpKey, dubCts.Token).ConfigureAwait(false);
-            var dubResolved = dubPlayback?.Videos.FirstOrDefault();
-            if (dubResolved is not null && dubPlayback is not null)
+            if (providerAttempt > 0)
             {
-                var dubKey = dubPlayback.Key;
-                dubTicket = relay.Create(
-                    Guid.Empty,
-                    dubResolved,
-                    ct => animeSources.ResolveDubAsync(dubKey, ct),
-                    () => Config.Streaming.EnableStreamingChannels && SourceRegistry.AnyEnabled);
+                (resolved, resolvedSiteId, resolvedEpKey) = await TryResolveEpisodeAcrossSourcesAsync(resolvedAnime, resolvedEp, cancellationToken, excludedSiteIds).ConfigureAwait(false);
+                if (resolved is null || resolvedSiteId is null || resolvedEpKey is null)
+                {
+                    break;
+                }
             }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogDebug(ex, "Direct anime dub resolution skipped for {AniListId} ep {Ep}", resolvedAnime.Id, resolvedEp);
+
+            var ticket = relay.Create(
+                Guid.Empty,
+                resolved,
+                ct => animeSources.ResolveAsync(resolvedEpKey, ct),
+                () => Config.Streaming.EnableStreamingChannels && SourceRegistry.AnyEnabled);
+
+            Playback? dubTicket = null;
+            try
+            {
+                using var dubCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                dubCts.CancelAfter(TimeSpan.FromSeconds(8));
+                var dubPlayback = await animeSources.TryResolveDubAsync(resolvedAnime, resolvedEp, resolvedEpKey, dubCts.Token).ConfigureAwait(false);
+                var dubResolved = dubPlayback?.Videos.FirstOrDefault();
+                if (dubResolved is not null && dubPlayback is not null)
+                {
+                    var dubKey = dubPlayback.Key;
+                    dubTicket = relay.Create(
+                        Guid.Empty,
+                        dubResolved,
+                        ct => animeSources.ResolveDubAsync(dubKey, ct),
+                        () => Config.Streaming.EnableStreamingChannels && SourceRegistry.AnyEnabled);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogDebug(ex, "Direct anime dub resolution skipped for {AniListId} ep {Ep}", resolvedAnime.Id, resolvedEp);
+            }
+
+            var serveResult = await ServeCachedOrLiveAsync(
+                cacheKey,
+                ticket,
+                resolved,
+                $"anime:{resolvedAnime.Id}:ep{resolvedEp} (req {aniListId}:ep{ep}) via {resolvedSiteId}",
+                cancellationToken,
+                dubTicket,
+                preferEng && dubTicket is not null,
+                audioLang: "jpn",
+                onAfterCached: nextPrefetchCallback,
+                allowFallbackOnEmptyLive: true).ConfigureAwait(false);
+            if (serveResult is not null)
+            {
+                return serveResult;
+            }
+
+            logger.LogInformation("DirectStream source {Site} produced no playable data for anime:{Id}:ep{Ep}; excluding and trying next provider.", resolvedSiteId, resolvedAnime.Id, resolvedEp);
+            excludedSiteIds.Add(resolvedSiteId);
         }
 
-        return await ServeCachedOrLiveAsync(
-            cacheKey,
-            ticket,
-            resolved,
-            $"anime:{resolvedAnime.Id}:ep{resolvedEp} (req {aniListId}:ep{ep}) via {resolvedSiteId}",
-            cancellationToken,
-            dubTicket,
-            preferEng && dubTicket is not null,
-            audioLang: "jpn",
-            onAfterCached: nextPrefetchCallback).ConfigureAwait(false);
+        var liveFallback = await TryConsumetFallbackAsync(resolvedAnime, resolvedEp, preferEng, cancellationToken).ConfigureAwait(false);
+        return liveFallback ?? StatusCode(StatusCodes.Status502BadGateway, "All direct anime providers failed to return playable stream data.");
     }
 
     private async Task PrefetchNextDirectAnimeEpisodeAsync(int aniListId, decimal nextEp, bool preferEng)
@@ -281,9 +305,11 @@ public sealed partial class DirectStreamController(
     private async Task<(ResolvedVideo? Video, string? SiteId, string? EpisodeKey)> TryResolveEpisodeAcrossSourcesAsync(
         Anime anime,
         decimal ep,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlySet<string>? excludedSiteIds = null)
     {
         var siteMatches = (await animeSources.SearchAsync(anime, cancellationToken).ConfigureAwait(false))
+            .Where(m => excludedSiteIds is null || !excludedSiteIds.Contains(m.Id))
             .OrderBy(m => WatermarkPolicyHelper.WatermarkRank(m.Id, Config))
             .ToArray();
         (ResolvedVideo Video, string SiteId, string EpisodeKey)? watermarkedFallback = null;
@@ -439,7 +465,7 @@ public sealed partial class DirectStreamController(
             async ct => (await filmSources.ResolveAllAsync(film, filmKind == FilmKind.Tv ? season : null, filmKind == FilmKind.Tv ? ep : null, ct).ConfigureAwait(false)).SelectMany(v => v.Videos).ToArray(),
             () => Config.Streaming.EnableStreamingChannels && FilmChannel.IsAvailable,
             filmQuality: true);
-        return await ServeCachedOrLiveAsync(cacheKey, ticket, resolved, $"film:{tmdbId}:{epKey}", cancellationToken).ConfigureAwait(false);
+        return (await ServeCachedOrLiveAsync(cacheKey, ticket, resolved, $"film:{tmdbId}:{epKey}", cancellationToken).ConfigureAwait(false)) ?? new EmptyResult();
     }
 
 }

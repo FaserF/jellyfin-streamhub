@@ -239,7 +239,7 @@ public sealed partial class DirectStreamController
                !rangeStr.StartsWith("bytes=0-", StringComparison.OrdinalIgnoreCase);
     }
 
-    private async Task<IActionResult> ServeCachedOrLiveAsync(
+    private async Task<IActionResult?> ServeCachedOrLiveAsync(
         string cacheKey,
         Playback ticket,
         ResolvedVideo resolved,
@@ -248,7 +248,8 @@ public sealed partial class DirectStreamController
         Playback? dubTicket = null,
         bool preferEng = false,
         string? audioLang = null,
-        Func<Task>? onAfterCached = null)
+        Func<Task>? onAfterCached = null,
+        bool allowFallbackOnEmptyLive = false)
     {
         var cachePath = DirectMkvCacheHelper.GetCachePath(cacheKey);
         var partPath = $"{cachePath}.part";
@@ -300,11 +301,7 @@ public sealed partial class DirectStreamController
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
 
-        Response.StatusCode = StatusCodes.Status200OK;
-        Response.ContentType = "video/x-matroska";
-        Response.Headers["Accept-Ranges"] = "none";
-
-        await DirectMkvCacheHelper.StreamLiveAsync(
+        var streamed = await DirectMkvCacheHelper.StreamLiveAsync(
             includeDub => DirectMkvCacheHelper.BuildFfmpegArgs(
                 ticket,
                 resolved,
@@ -320,7 +317,18 @@ public sealed partial class DirectStreamController
             label,
             logger,
             cancellationToken,
-            onLiveStarted: () => TriggerPostCacheCallback(onAfterCached, cacheKey)).ConfigureAwait(false);
+            onLiveStarted: () => TriggerPostCacheCallback(onAfterCached, cacheKey),
+            onBeforeWrite: () =>
+            {
+                Response.StatusCode = StatusCodes.Status200OK;
+                Response.ContentType = "video/x-matroska";
+                Response.Headers["Accept-Ranges"] = "none";
+            }).ConfigureAwait(false);
+
+        if (!streamed && allowFallbackOnEmptyLive && !Response.HasStarted)
+        {
+            return null;
+        }
 
         return new EmptyResult();
     }

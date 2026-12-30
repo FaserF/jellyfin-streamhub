@@ -109,4 +109,20 @@ public class DirectArrIntegrationTests
     {
         DirectArrHelper.IsTitleMatch(query, candidate).Should().Be(expected);
     }
+
+    [Fact]
+    public void DirectArrHelper_BuildDirectAnimeReleaseTitle_TagsDubOnlyWhenVerified()
+    {
+        var subEp = DirectArrHelper.BuildDirectAnimeReleaseTitle("Failure Frame", 1, 2, hasDub: false);
+        subEp.Should().Contain("[STRM][Japanese][Multi-Sub]");
+        subEp.Should().NotContain("[Dual-Audio]");
+        subEp.Should().NotContain("[English]");
+
+        var dubEp = DirectArrHelper.BuildDirectAnimeReleaseTitle("Failure Frame", 1, 2, hasDub: true);
+        dubEp.Should().Contain("[STRM][English][Dual-Audio][Multi-Sub]");
+
+        var subPack = DirectArrHelper.BuildDirectAnimeReleaseTitle("Failure Frame", 1, 0, hasDub: false, isPack: true);
+        subPack.Should().Contain("- S01 [1080p][WEB-DL][STRM][Japanese][Multi-Sub]");
+        subPack.Should().NotContain("[Dual-Audio]");
+    }
 }

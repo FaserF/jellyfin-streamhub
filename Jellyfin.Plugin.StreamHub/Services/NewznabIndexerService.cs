@@ -36,6 +36,7 @@ public partial class NewznabIndexerService
     private readonly StreamRequestService? _requestService;
     private readonly AniListCatalog? _aniListCatalog;
     private readonly TmdbCatalog? _tmdbCatalog;
+    private readonly SourceRegistry? _sourceRegistry;
     private readonly ILogger<NewznabIndexerService> _logger;
 
     /// <summary>
@@ -48,7 +49,8 @@ public partial class NewznabIndexerService
         IMediathekViewApiClient? mediathekClient = null,
         StreamRequestService? requestService = null,
         AniListCatalog? aniListCatalog = null,
-        TmdbCatalog? tmdbCatalog = null)
+        TmdbCatalog? tmdbCatalog = null,
+        SourceRegistry? sourceRegistry = null)
     {
         _httpClient = httpClient;
         _logger = logger;
@@ -57,6 +59,7 @@ public partial class NewznabIndexerService
         _requestService = requestService;
         _aniListCatalog = aniListCatalog;
         _tmdbCatalog = tmdbCatalog;
+        _sourceRegistry = sourceRegistry;
     }
 
     /// <summary>
@@ -154,7 +157,7 @@ public partial class NewznabIndexerService
             // Prefer native zero-proxy Direct Anime (AniList) & Direct Movies/TV (TMDB) providers first.
             var directItems = await DirectArrHelper.SearchDirectNewznabItemsAsync(
                 isMovie, resolvedQuery ?? string.Empty, tvdbId, imdbId, tmdbId, season, episode,
-                requestBaseUrl, apiKey, config, _aniListCatalog, _tmdbCatalog, BuildRssItem, _logger, cancellationToken).ConfigureAwait(false);
+                requestBaseUrl, apiKey, config, _aniListCatalog, _tmdbCatalog, BuildRssItem, _logger, cancellationToken, _sourceRegistry).ConfigureAwait(false);
             items.AddRange(directItems);
 
             if (!config.PreferNativeDirectOverConsumet || directItems.Count == 0)
