@@ -61,4 +61,29 @@ public sealed class GoldenTimeAndSeerrGuardTests
         DirectArrHelper.IsExcludedDirectAnime(oldAnime, "4613", 1, minYear: 2012, new HashSet<string>())
             .Should().BeTrue();
     }
+
+    [Fact]
+    public void RankAndFilterSeasonCandidates_SelectsSeason1OverLaterSeasonsAndSpecials()
+    {
+        static Jellyfin.Plugin.StreamHub.Features.Streaming.Anime Mk(int id, string title, int year) =>
+            new(id, title, [], year, string.Empty, null, 24, false, []);
+
+        var items = new[]
+        {
+            Mk(11665, "Natsume's Book of Friends Season 4", 2012),
+            Mk(21710, "Natsume's Book of Friends Season 5", 2016),
+            Mk(188619, "Natsume Yuujinchou × Kumamoto-ken: Hitoyoshi Kuma de no Yasashii Jikan", 2024),
+            Mk(4081, "Natsume's Book of Friends", 2008)
+        };
+
+        var s1 = DirectArrHelper.RankAndFilterSeasonCandidates(items, "Natsume's Book of Friends", 1);
+        s1.Should().NotBeEmpty();
+        s1[0].Id.Should().Be(4081);
+        s1.Should().NotContain(a => a.Id == 11665 || a.Id == 21710);
+
+        var s4 = DirectArrHelper.RankAndFilterSeasonCandidates(items, "Natsume's Book of Friends", 4);
+        s4.Should().NotBeEmpty();
+        s4[0].Id.Should().Be(11665);
+        s4.Should().NotContain(a => a.Id == 21710);
+    }
 }

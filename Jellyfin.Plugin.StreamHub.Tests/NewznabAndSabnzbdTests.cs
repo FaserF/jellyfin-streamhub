@@ -180,6 +180,58 @@ public class NewznabAndSabnzbdTests
         Assert.Empty(doc.Descendants("item"));
     }
 
+    [Fact]
+    public async Task SearchAsync_BlankQuery_ReturnsEmptyValidRssWithoutProbeItem()
+    {
+        var svc = new NewznabIndexerService(new HttpClient(), NullLogger<NewznabIndexerService>.Instance);
+        var cfg = new PluginConfiguration
+        {
+            EnableConsumet = true,
+            ConsumetApiUrl = "http://consumet-proxy:3000",
+            ConsumetProvider = "hianime"
+        };
+
+        var xml = await svc.SearchAsync("tvsearch", null, null, null, null, null, null, "http://jellyfin:8096", "testkey", cfg, CancellationToken.None);
+        var doc = XDocument.Parse(xml);
+
+        Assert.Equal("rss", doc.Root?.Name.LocalName);
+        Assert.Empty(doc.Descendants("item"));
+        var resp = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "response");
+        Assert.Equal("0", resp?.Attribute("total")?.Value);
+    }
+
+    [Fact]
+    public async Task AnimeDownloadEmulationService_RejectsProbePayloadImmediately()
+    {
+        var syncMock = new Mock<IAnimeSyncService>();
+        var libMock = new Mock<ILibraryManager>();
+        var svc = new AnimeDownloadEmulationService(syncMock.Object, libMock.Object, NullLogger<AnimeDownloadEmulationService>.Instance);
+        var nzbSvc = new NewznabIndexerService(new HttpClient(), NullLogger<NewznabIndexerService>.Instance);
+        var token = NewznabIndexerService.EncodeToken(new NzbPayloadToken(
+            "consumet", "hianime", "probe", "AnimeKai Feed Probe", "probe", 1, 1, null, null, null, false));
+        var nzbXml = nzbSvc.BuildSyntheticNzb(token);
+
+        var nzoId = svc.EnqueueNzb(nzbXml, "animekai", new PluginConfiguration { DedicatedStoragePath = "/tmp/animekai-probe-test" });
+
+        // Wait briefly for background Task.Run to finish marking job Failed
+        string? historyJson = null;
+        for (var i = 0; i < 30; i++)
+        {
+            historyJson = JsonSerializer.Serialize(svc.GetHistory());
+            if (historyJson.Contains(nzoId, System.StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.NotNull(historyJson);
+        Assert.Contains(nzoId, historyJson);
+        Assert.Contains("Failed", historyJson);
+        syncMock.VerifyNoOtherCalls();
+    }
+
     private sealed class StubHandler : HttpMessageHandler
     {
         private readonly System.Func<HttpRequestMessage, string> _responder;

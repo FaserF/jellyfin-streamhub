@@ -68,12 +68,28 @@ internal static partial class DirectArrHelper
             {
                 var page = await aniList.BrowseAsync("search", 1, cancellationToken, resolvedQuery).ConfigureAwait(false);
                 var sNum = season ?? 1;
+                var candidateList = page.Items.ToList();
+                var ranked = RankAndFilterSeasonCandidates(candidateList, resolvedQuery, sNum);
+                if (sNum > 1 && !ranked.Any(a => TryExtractExplicitSeason(a.Title) == sNum))
+                {
+                    var seasonPage = await aniList.BrowseAsync("search", 1, cancellationToken, $"{resolvedQuery} Season {sNum}").ConfigureAwait(false);
+                    var seenIds = candidateList.Select(a => a.Id).ToHashSet();
+                    foreach (var extra in seasonPage.Items)
+                    {
+                        if (seenIds.Add(extra.Id))
+                        {
+                            candidateList.Add(extra);
+                        }
+                    }
+
+                    ranked = RankAndFilterSeasonCandidates(candidateList, resolvedQuery, sNum);
+                }
+
                 var excludedTokens = ParseExcludedTokens(config.ConsumetExcludedShows);
-                foreach (var a in page.Items)
+                foreach (var a in ranked)
                 {
                     var idStr = a.Id.ToString(CultureInfo.InvariantCulture);
-                    var effectiveMinYear = StreamHubPolicyGate.ResolveEffectiveMinYear(config);
-                    if (IsExcludedDirectAnime(a, idStr, sNum, effectiveMinYear, excludedTokens))
+                    if (IsExcludedDirectAnime(a, idStr, sNum, minYear: 0, excludedTokens))
                     {
                         logger.LogDebug("DirectArrHelper: skipping excluded/invalid candidate '{Title}' (AniList {Id}, year={Year}, season={Season})", a.Title, idStr, a.Year, sNum);
                         continue;

@@ -123,34 +123,7 @@ public partial class NewznabIndexerService
         if (string.IsNullOrWhiteSpace(resolvedQuery))
         {
             // Blank RSS / indexer test query from Prowlarr, Sonarr, or Radarr:
-            // return category-matching probe items so validation and RSS checks succeed without false grabs.
-            var probeCategories = isMovie
-                ? new[] { "2040" }
-                : string.Equals(mode, "tvsearch", StringComparison.OrdinalIgnoreCase)
-                    ? new[] { "5070" }
-                    : new[] { "5070", "2040" };
-
-            foreach (var cat in probeCategories)
-            {
-                var probeMovie = cat == "2040";
-                var token = EncodeToken(new NzbPayloadToken(
-                    "consumet",
-                    config.ConsumetProvider,
-                    "probe",
-                    "AnimeKai Feed Probe",
-                    "probe",
-                    1,
-                    1,
-                    tmdbId,
-                    tvdbId,
-                    imdbId,
-                    probeMovie));
-                var releaseTitle = probeMovie
-                    ? "[AnimeKai] AnimeKai Newznab Movie Feed Ready (2026) [1080p][WEB-DL][Dual-Audio][Multi-Sub]"
-                    : "[AnimeKai] AnimeKai Newznab Anime Feed Ready - S01E01 [1080p][WEB-DL][Dual-Audio][Multi-Sub]";
-                var downloadUrl = $"{requestBaseUrl.TrimEnd('/')}/AnimeKai/Newznab?t=get&id={Uri.EscapeDataString(token)}&apikey={Uri.EscapeDataString(apiKey)}";
-                items.Add(BuildRssItem(releaseTitle, downloadUrl, token, cat, 1, 1, tvdbId, imdbId, tmdbId));
-            }
+            // return a valid empty RSS feed so Sonarr/Radarr never grab a synthetic placeholder item.
         }
         else
         {

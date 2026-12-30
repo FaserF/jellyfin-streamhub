@@ -193,8 +193,11 @@ public class AnimeDownloadEmulationService
     {
         try
         {
-            if (payload == null)
+            if (payload == null ||
+                string.Equals(payload.ShowSlug, "probe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(payload.EpisodeId, "probe", StringComparison.OrdinalIgnoreCase))
             {
+                _logger.LogDebug("Rejected synthetic or empty NZB job '{Name}' (slug={Slug}).", job.Name, payload?.ShowSlug);
                 job.Status = "Failed";
                 job.CompletedUtc = DateTime.UtcNow;
                 return;
