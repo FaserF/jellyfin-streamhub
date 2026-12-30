@@ -23,6 +23,7 @@
   2. **AniSkip v2 API** (`op`, `ed`, `mixed-op`, `mixed-ed`, `recap`) using `Series.ProviderIds` (`Mal`/`MyAnimeList`) or scored AniList lookup, with built-in `429` rate-limit backoff.
   3. **Consumet / MegaPlay Fallback** on `.strm` files whenever either `Intro` or `Outro` is still missing.
 - **Automatic Timeline Chapters:** Generates `Prologue`, `Opening / Intro`, `Episode`, `Recap`, and `Ending / Outro` chapters for `.strm` files and for `.mkv`/`.mp4` files that lack embedded chapters (never overwriting existing MKV chapters).
+- **Opt-In Short Trailing Regions as Outro:** When `TreatShortTrailingRegionsAsOutro` is enabled (default `false`), trailing episode regions or brief post-outro previews of `ShortTrailingOutroMaxSeconds` (default `5`s, range `1–30`) or less at EOF are absorbed into or converted to `Outro` segments across all TV & Anime episodes (including Intro Skipper / TheIntroDB responses on `GET /MediaSegments/{itemId}`), so auto-skip advances cleanly.
 
 ---
 

@@ -15,6 +15,8 @@ public class DirectNativeAndSegmentsTests
         cfg.WriteMediaSegmentChapters.Should().BeTrue();
         cfg.ExtendAnimeOutroToEof.Should().BeTrue();
         cfg.AnimeOutroTailExtensionSeconds.Should().Be(90);
+        cfg.TreatShortTrailingRegionsAsOutro.Should().BeFalse();
+        cfg.ShortTrailingOutroMaxSeconds.Should().Be(5);
         cfg.Streaming.EnableDexterTrending.Should().BeFalse();
     }
 

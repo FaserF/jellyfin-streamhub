@@ -245,7 +245,9 @@ public class AnimeSyncService : IAnimeSyncService
                     {
                         var libOpts = _libraryManager.GetLibraryOptions(ep);
                         var existingSegs = (await _mediaSegmentManager.GetSegmentsAsync(ep, null, libOpts, false).ConfigureAwait(false)).ToList();
-                        var needsSegRefresh = AnimeSegmentNormalizationHelper.NeedsRefresh(existingSegs, ep.RunTimeTicks, extendOutro, maxTailSeconds);
+                        var needsSegRefresh = AnimeSegmentNormalizationHelper.NeedsRefresh(
+                            existingSegs, ep.RunTimeTicks, extendOutro, maxTailSeconds,
+                            config.TreatShortTrailingRegionsAsOutro, config.ShortTrailingOutroMaxSeconds);
                         if (!needsSegRefresh)
                         {
                             if (config.WriteMediaSegmentChapters && animeSegProvider.HasDummyOrMissingChapters(ep.Id))

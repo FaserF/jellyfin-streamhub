@@ -67,6 +67,8 @@ public sealed class AnimeMediaSegmentBackfillTask : IScheduledTask
         var cfg = Plugin.Instance?.Configuration;
         var extendOutro = cfg?.ExtendAnimeOutroToEof ?? true;
         var maxTailSeconds = cfg?.AnimeOutroTailExtensionSeconds ?? 90;
+        var treatShortTrailing = cfg?.TreatShortTrailingRegionsAsOutro ?? false;
+        var shortTrailingMaxSeconds = cfg?.ShortTrailingOutroMaxSeconds ?? 5;
         var writeChapters = cfg?.WriteMediaSegmentChapters ?? true;
 
         // Prefetch all Series once to avoid 40k+ N+1 Postgres queries during candidate discovery.
@@ -130,7 +132,7 @@ public sealed class AnimeMediaSegmentBackfillTask : IScheduledTask
             {
                 var libOpts = _libraryManager.GetLibraryOptions(ep);
                 var existing = (await _mediaSegmentManager.GetSegmentsAsync(ep, null, libOpts, false).ConfigureAwait(false)).ToList();
-                var needsSegs = AnimeSegmentNormalizationHelper.NeedsRefresh(existing, ep.RunTimeTicks, extendOutro, maxTailSeconds);
+                var needsSegs = AnimeSegmentNormalizationHelper.NeedsRefresh(existing, ep.RunTimeTicks, extendOutro, maxTailSeconds, treatShortTrailing, shortTrailingMaxSeconds);
                 var needsChapters = writeChapters && animeSegProvider.HasDummyOrMissingChapters(ep.Id);
 
                 if (!needsSegs)

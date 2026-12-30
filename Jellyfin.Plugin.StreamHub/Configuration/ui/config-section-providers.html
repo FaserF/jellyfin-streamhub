@@ -313,6 +313,17 @@
                             </div>
                             <div class="checkboxContainer">
                                 <label class="emby-checkbox-label">
+                                    <input is="emby-checkbox" type="checkbox" id="chkTreatShortTrailingRegionsAsOutro" name="TreatShortTrailingRegionsAsOutro" />
+                                    <span>Treat Short Trailing Episode Regions as Outro (Opt-In, all TV &amp; Anime)</span>
+                                </label>
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtShortTrailingOutroMaxSeconds">Max Short Trailing Region / Preview Duration (Seconds, 1–30)</label>
+                                <input is="emby-input" type="number" id="txtShortTrailingOutroMaxSeconds" name="ShortTrailingOutroMaxSeconds" min="1" max="30" class="emby-input" />
+                                <div class="fieldDescription">When enabled above, trailing regions or brief post-outro previews of this duration or less at episode end are absorbed into or treated as Outro so auto-skip advances cleanly (default: 5).</div>
+                            </div>
+                            <div class="checkboxContainer">
+                                <label class="emby-checkbox-label">
                                     <input is="emby-checkbox" type="checkbox" id="chkConsumetDynamicDirectEnabled" name="ConsumetDynamicDirectEnabled" />
                                     <span>Prefer Native Direct API over Consumet at Playback (Dynamic Resolution)</span>
                                 </label>

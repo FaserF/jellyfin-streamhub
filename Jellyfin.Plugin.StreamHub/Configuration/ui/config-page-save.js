@@ -59,6 +59,11 @@
                             var tailExtVal = parseInt(page.querySelector("#txtAnimeOutroTailExtensionSeconds").value, 10);
                             config.AnimeOutroTailExtensionSeconds = isNaN(tailExtVal) ? 90 : Math.max(0, Math.min(300, tailExtVal));
                         }
+                        if (page.querySelector("#chkTreatShortTrailingRegionsAsOutro")) config.TreatShortTrailingRegionsAsOutro = page.querySelector("#chkTreatShortTrailingRegionsAsOutro").checked;
+                        if (page.querySelector("#txtShortTrailingOutroMaxSeconds")) {
+                            var shortTailVal = parseInt(page.querySelector("#txtShortTrailingOutroMaxSeconds").value, 10);
+                            config.ShortTrailingOutroMaxSeconds = isNaN(shortTailVal) ? 5 : Math.max(1, Math.min(30, shortTailVal));
+                        }
                         config.ConsumetDynamicDirectEnabled = page.querySelector("#chkConsumetDynamicDirectEnabled").checked;
                         config.ConsumetDynamicDirectProviderMap = page.querySelector("#txtConsumetDynamicDirectProviderMap").value.trim();
                         config.ConsumetDynamicDirectFallbackToConsumet = page.querySelector("#chkConsumetDynamicDirectFallbackToConsumet").checked;

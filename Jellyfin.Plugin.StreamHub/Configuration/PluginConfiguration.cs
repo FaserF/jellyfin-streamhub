@@ -359,6 +359,18 @@ public partial class PluginConfiguration : BasePluginConfiguration
     /// Gets or sets the maximum tail gap in seconds between the detected outro end and EOF that will be absorbed into the outro segment (default: 90, clamped 0..300).
     /// </summary>
     public int AnimeOutroTailExtensionSeconds { get; set; } = 90;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether short trailing episode regions (&lt;= <see cref="ShortTrailingOutroMaxSeconds"/> seconds,
+    /// e.g. brief post-outro previews or trailing gaps at EOF) are absorbed into or treated as Outro segments so auto-skip can advance cleanly (default: false, opt-in).
+    /// </summary>
+    public bool TreatShortTrailingRegionsAsOutro { get; set; } = false;
+
+    /// <summary>
+    /// Gets or sets the maximum duration in seconds for a trailing episode region or preview at EOF to be treated as Outro when
+    /// <see cref="TreatShortTrailingRegionsAsOutro"/> is enabled (default: 5, clamped 1..30).
+    /// </summary>
+    public int ShortTrailingOutroMaxSeconds { get; set; } = 5;
 }
 
 

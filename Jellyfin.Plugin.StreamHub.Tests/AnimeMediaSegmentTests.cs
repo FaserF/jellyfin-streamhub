@@ -284,4 +284,139 @@ public class AnimeMediaSegmentTests
         segs[1].SkipType.Should().Be("ed");
         segs[1].EndTime.Should().Be(1410); // skipped degenerate < 3s ED
     }
+
+    [Fact]
+    public void NormalizeSegments_ShortTrailingOutro_DisabledByDefaultLeavesPreviewIntact()
+    {
+        var id = Guid.NewGuid();
+        var raw = new[]
+        {
+            Seg(id, MediaSegmentType.Outro, 1320, 1416),
+            Seg(id, MediaSegmentType.Preview, 1416, 1420)
+        };
+
+        var result = AnimeSegmentNormalizationHelper.NormalizeSegments(
+            id, raw, TimeSpan.FromSeconds(1420).Ticks, extendOutroToEof: true, maxTailExtensionSeconds: 90);
+
+        result.Should().HaveCount(2);
+        result.Should().ContainSingle(s => s.Type == MediaSegmentType.Preview);
+        TimeSpan.FromTicks(result.Single(s => s.Type == MediaSegmentType.Outro).EndTicks).TotalSeconds.Should().BeApproximately(1416, 0.01);
+    }
+
+    [Fact]
+    public void NormalizeSegments_ShortTrailingOutro_AbsorbsFiveSecondPreviewAfterOutro()
+    {
+        var id = Guid.NewGuid();
+        var raw = new[]
+        {
+            Seg(id, MediaSegmentType.Outro, 1320, 1415),
+            Seg(id, MediaSegmentType.Preview, 1415, 1420)
+        };
+
+        var result = AnimeSegmentNormalizationHelper.NormalizeSegments(
+            id, raw, TimeSpan.FromSeconds(1420).Ticks, extendOutroToEof: false, maxTailExtensionSeconds: 0,
+            treatShortTrailingAsOutro: true, shortTrailingMaxSeconds: 5);
+
+        result.Should().HaveCount(1);
+        result[0].Type.Should().Be(MediaSegmentType.Outro);
+        TimeSpan.FromTicks(result[0].EndTicks).TotalSeconds.Should().BeApproximately(1420, 0.01);
+    }
+
+    [Fact]
+    public void ApplyShortTrailingOutroRule_AbsorbsShortPostOutroPreviewFromOtherProviders()
+    {
+        var id = Guid.NewGuid();
+        var segments = new[]
+        {
+            Seg(id, MediaSegmentType.Outro, 1320, 1414.7),
+            Seg(id, MediaSegmentType.Preview, 1414.7, 1416.1)
+        };
+
+        var result = AnimeSegmentNormalizationHelper.ApplyShortTrailingOutroRule(
+            id, segments, TimeSpan.FromSeconds(1416.1).Ticks, maxSeconds: 5);
+
+        result.Should().HaveCount(1);
+        result[0].Type.Should().Be(MediaSegmentType.Outro);
+        TimeSpan.FromTicks(result[0].EndTicks).TotalSeconds.Should().BeApproximately(1416.1, 0.01);
+    }
+
+    [Fact]
+    public void NormalizeSegments_ShortTrailingOutro_ExtendsUnlabeledShortTailWhenEofExtensionDisabled()
+    {
+        var id = Guid.NewGuid();
+        var raw = new[] { Seg(id, MediaSegmentType.Outro, 1320, 1415.8) };
+
+        var result = AnimeSegmentNormalizationHelper.NormalizeSegments(
+            id, raw, TimeSpan.FromSeconds(1420).Ticks, extendOutroToEof: false, maxTailExtensionSeconds: 90,
+            treatShortTrailingAsOutro: true, shortTrailingMaxSeconds: 5);
+
+        result.Should().HaveCount(1);
+        TimeSpan.FromTicks(result[0].EndTicks).TotalSeconds.Should().BeApproximately(1420, 0.01);
+    }
+
+    [Fact]
+    public void ApplyShortTrailingOutroRule_ConvertsStandaloneShortTrailingPreviewToOutro()
+    {
+        var id = Guid.NewGuid();
+        var segments = new[] { Seg(id, MediaSegmentType.Preview, 1415, 1420) };
+
+        var result = AnimeSegmentNormalizationHelper.ApplyShortTrailingOutroRule(
+            id, segments, TimeSpan.FromSeconds(1420).Ticks, maxSeconds: 5);
+
+        result.Should().HaveCount(1);
+        result[0].Type.Should().Be(MediaSegmentType.Outro);
+        TimeSpan.FromTicks(result[0].StartTicks).TotalSeconds.Should().BeApproximately(1415, 0.01);
+        TimeSpan.FromTicks(result[0].EndTicks).TotalSeconds.Should().BeApproximately(1420, 0.01);
+    }
+
+    [Fact]
+    public void ApplyShortTrailingOutroRule_AppendsOutroForShortTailAfterLongPreview()
+    {
+        var id = Guid.NewGuid();
+        var segments = new[] { Seg(id, MediaSegmentType.Preview, 1401, 1416) };
+
+        var result = AnimeSegmentNormalizationHelper.ApplyShortTrailingOutroRule(
+            id, segments, TimeSpan.FromSeconds(1420).Ticks, maxSeconds: 5);
+
+        result.Should().HaveCount(2);
+        result[0].Type.Should().Be(MediaSegmentType.Preview);
+        result[1].Type.Should().Be(MediaSegmentType.Outro);
+        TimeSpan.FromTicks(result[1].StartTicks).TotalSeconds.Should().BeApproximately(1416, 0.01);
+        TimeSpan.FromTicks(result[1].EndTicks).TotalSeconds.Should().BeApproximately(1420, 0.01);
+    }
+
+    [Fact]
+    public void ApplyShortTrailingOutroRule_LeavesIntroOnlyEpisodeUnchanged()
+    {
+        var id = Guid.NewGuid();
+        var segments = new[] { Seg(id, MediaSegmentType.Intro, 20, 110) };
+
+        var result = AnimeSegmentNormalizationHelper.ApplyShortTrailingOutroRule(
+            id, segments, TimeSpan.FromSeconds(1420).Ticks, maxSeconds: 5);
+
+        result.Should().HaveCount(1);
+        result[0].Type.Should().Be(MediaSegmentType.Intro);
+        TimeSpan.FromTicks(result[0].EndTicks).TotalSeconds.Should().BeApproximately(110, 0.01);
+    }
+
+    [Fact]
+    public void NeedsRefresh_FlagsUnabsorbedShortTrailingPreviewWhenOptInEnabled()
+    {
+        var id = Guid.NewGuid();
+        var dur = TimeSpan.FromSeconds(1420).Ticks;
+        var existing = new[]
+        {
+            Seg(id, MediaSegmentType.Intro, 20, 110),
+            Seg(id, MediaSegmentType.Outro, 1320, 1416),
+            Seg(id, MediaSegmentType.Preview, 1416, 1420)
+        };
+
+        AnimeSegmentNormalizationHelper.NeedsRefresh(
+            existing, dur, extendOutroToEof: true, maxTailExtensionSeconds: 90,
+            treatShortTrailingAsOutro: false, shortTrailingMaxSeconds: 5).Should().BeFalse();
+
+        AnimeSegmentNormalizationHelper.NeedsRefresh(
+            existing, dur, extendOutroToEof: true, maxTailExtensionSeconds: 90,
+            treatShortTrailingAsOutro: true, shortTrailingMaxSeconds: 5).Should().BeTrue();
+    }
 }

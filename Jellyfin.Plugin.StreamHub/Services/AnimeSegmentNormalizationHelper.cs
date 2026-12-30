@@ -34,7 +34,9 @@ public static partial class AnimeSegmentNormalizationHelper
         IReadOnlyList<MediaSegmentDto> raw,
         long? effectiveDurationTicks,
         bool extendOutroToEof = true,
-        int maxTailExtensionSeconds = 90)
+        int maxTailExtensionSeconds = 90,
+        bool treatShortTrailingAsOutro = false,
+        int shortTrailingMaxSeconds = 5)
     {
         if (raw == null || raw.Count == 0)
         {
@@ -160,7 +162,115 @@ public static partial class AnimeSegmentNormalizationHelper
             }
         }
 
-        return merged.OrderBy(s => s.StartTicks).ThenBy(s => s.Type).ToList();
+        var result = merged.OrderBy(s => s.StartTicks).ThenBy(s => s.Type).ToList();
+        return treatShortTrailingAsOutro && hasDuration
+            ? ApplyShortTrailingOutroRule(itemId, result, effectiveDurationTicks, shortTrailingMaxSeconds)
+            : result;
+    }
+
+    /// <summary>
+    /// Absorbs or converts short trailing episode regions (&lt;= <paramref name="maxSeconds"/>s at EOF,
+    /// such as brief post-outro previews or trailing gaps) into Outro segments so auto-skip advances cleanly.
+    /// Episodes with no Outro and no Preview are left untouched.
+    /// </summary>
+    public static List<MediaSegmentDto> ApplyShortTrailingOutroRule(
+        Guid itemId,
+        IReadOnlyList<MediaSegmentDto> segments,
+        long? effectiveDurationTicks,
+        int maxSeconds = 5)
+    {
+        if (segments == null || segments.Count == 0)
+        {
+            return new List<MediaSegmentDto>();
+        }
+
+        if (effectiveDurationTicks is not > 0)
+        {
+            return segments.Where(s => s != null).Select(s => new MediaSegmentDto
+            { Id = s.Id, ItemId = s.ItemId, Type = s.Type, StartTicks = s.StartTicks, EndTicks = s.EndTicks }).ToList();
+        }
+
+        var thresholdTicks = TimeSpan.FromSeconds(Math.Clamp(maxSeconds, 1, 30)).Ticks;
+        var duration = effectiveDurationTicks.Value;
+
+        var result = new List<MediaSegmentDto>(segments.Count);
+        foreach (var seg in segments)
+        {
+            if (seg == null) continue;
+            var start = Math.Max(0, seg.StartTicks);
+            var end = Math.Min(seg.EndTicks, duration);
+            if (end <= start) continue;
+            result.Add(new MediaSegmentDto
+            {
+                Id = seg.Id == Guid.Empty ? Guid.NewGuid() : seg.Id,
+                ItemId = itemId != Guid.Empty ? itemId : seg.ItemId,
+                Type = seg.Type,
+                StartTicks = start,
+                EndTicks = end
+            });
+        }
+
+        if (result.Count == 0) return result;
+
+        var lastOutro = result.Where(s => s.Type == MediaSegmentType.Outro).OrderByDescending(s => s.EndTicks).FirstOrDefault();
+        if (lastOutro != null)
+        {
+            var following = result.Where(s => s != lastOutro && s.StartTicks >= lastOutro.EndTicks - PostOutroToleranceTicks).OrderBy(s => s.StartTicks).ToList();
+            if (following.Count == 0)
+            {
+                var tailGap = duration - lastOutro.EndTicks;
+                if (tailGap > 0 && tailGap <= thresholdTicks) lastOutro.EndTicks = duration;
+            }
+            else if (following.All(s => s.Type == MediaSegmentType.Preview))
+            {
+                if (duration - lastOutro.EndTicks <= thresholdTicks)
+                {
+                    foreach (var p in following) result.Remove(p);
+                    lastOutro.EndTicks = duration;
+                }
+                else
+                {
+                    var lastPreview = following[^1];
+                    var tailAfterPreview = duration - lastPreview.EndTicks;
+                    if (tailAfterPreview > TailAlreadyAtEofTicks && tailAfterPreview <= thresholdTicks)
+                    {
+                        result.Add(new MediaSegmentDto
+                        {
+                            Id = Guid.NewGuid(),
+                            ItemId = itemId != Guid.Empty ? itemId : lastPreview.ItemId,
+                            Type = MediaSegmentType.Outro,
+                            StartTicks = lastPreview.EndTicks,
+                            EndTicks = duration
+                        });
+                    }
+                }
+            }
+        }
+        else
+        {
+            var lastSeg = result.OrderByDescending(s => s.EndTicks).First();
+            if (lastSeg.Type == MediaSegmentType.Preview)
+            {
+                if (duration - lastSeg.StartTicks > 0 && duration - lastSeg.StartTicks <= thresholdTicks)
+                {
+                    lastSeg.Type = MediaSegmentType.Outro;
+                    lastSeg.EndTicks = duration;
+                }
+                else if (duration - lastSeg.EndTicks > TailAlreadyAtEofTicks && duration - lastSeg.EndTicks <= thresholdTicks)
+                {
+                    result.Add(new MediaSegmentDto
+                    {
+                        Id = Guid.NewGuid(),
+                        ItemId = itemId != Guid.Empty ? itemId : lastSeg.ItemId,
+                        Type = MediaSegmentType.Outro,
+                        StartTicks = lastSeg.EndTicks,
+                        EndTicks = duration
+                    });
+                }
+            }
+        }
+
+        return result.OrderBy(s => s.StartTicks).ThenBy(s => s.Type).ToList();
     }
 
     /// <summary>
@@ -298,7 +408,9 @@ public static partial class AnimeSegmentNormalizationHelper
         IReadOnlyList<MediaSegmentDto>? existing,
         long? runTimeTicks,
         bool extendOutroToEof = true,
-        int maxTailExtensionSeconds = 90)
+        int maxTailExtensionSeconds = 90,
+        bool treatShortTrailingAsOutro = false,
+        int shortTrailingMaxSeconds = 5)
     {
         if (existing == null || existing.Count == 0)
         {
@@ -329,6 +441,25 @@ public static partial class AnimeSegmentNormalizationHelper
                     s.StartTicks >= lastOutro.EndTicks - PostOutroToleranceTicks);
 
                 if (!hasFollowingPreview && tailGap > TailAlreadyAtEofTicks && tailGap <= maxTailTicks)
+                {
+                    return true;
+                }
+            }
+        }
+
+        if (treatShortTrailingAsOutro && runTimeTicks is > 0)
+        {
+            var orig = existing.OrderBy(s => s.StartTicks).ThenBy(s => s.Type).ToList();
+            var adjusted = ApplyShortTrailingOutroRule(Guid.Empty, existing, runTimeTicks, shortTrailingMaxSeconds);
+            if (adjusted.Count != orig.Count)
+            {
+                return true;
+            }
+
+            for (var i = 0; i < adjusted.Count; i++)
+            {
+                if (adjusted[i].Type != orig[i].Type ||
+                    Math.Abs(adjusted[i].EndTicks - orig[i].EndTicks) > TailAlreadyAtEofTicks)
                 {
                     return true;
                 }

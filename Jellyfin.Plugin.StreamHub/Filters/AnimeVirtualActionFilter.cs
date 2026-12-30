@@ -297,11 +297,8 @@ public sealed class AnimeVirtualActionFilter : IAsyncActionFilter
             }).ToList();
             var cfg = Config;
             return AnimeSegmentNormalizationHelper.NormalizeSegments(
-                entry.VirtualId,
-                raw,
-                null,
-                cfg.ExtendAnimeOutroToEof,
-                cfg.AnimeOutroTailExtensionSeconds).ToArray();
+                entry.VirtualId, raw, null, cfg.ExtendAnimeOutroToEof, cfg.AnimeOutroTailExtensionSeconds,
+                cfg.TreatShortTrailingRegionsAsOutro, cfg.ShortTrailingOutroMaxSeconds).ToArray();
         }
         catch (Exception ex)
         {
@@ -311,98 +308,62 @@ public sealed class AnimeVirtualActionFilter : IAsyncActionFilter
     }
 
     private async Task TryBackfillRealEpisodeSegmentsAsync(
-        ActionExecutingContext context,
-        ActionExecutedContext executed,
-        Guid targetId,
-        PluginConfiguration config,
-        CancellationToken ct)
+        ActionExecutingContext context, ActionExecutedContext executed, Guid targetId, PluginConfiguration config, CancellationToken ct)
     {
         try
         {
-            if (executed.Result is not OkObjectResult ok || ok.Value is not QueryResult<MediaSegmentDto> qr)
-            {
-                return;
-            }
-
-            if (_libraryManager.GetItemById(targetId) is not Episode episode)
-            {
-                return;
-            }
-
+            if (executed.Result is not OkObjectResult ok || ok.Value is not QueryResult<MediaSegmentDto> qr || _libraryManager.GetItemById(targetId) is not Episode episode) return;
             var services = context.HttpContext.RequestServices;
             var segProvider = services.GetServices<IMediaSegmentProvider>().OfType<AnimeMediaSegmentProvider>().FirstOrDefault();
             var segManager = services.GetService<IMediaSegmentManager>();
-            if (segProvider == null || segManager == null || !await segProvider.Supports(episode).ConfigureAwait(false))
+            if (segProvider != null && segManager != null && await segProvider.Supports(episode).ConfigureAwait(false))
             {
-                return;
-            }
-
-            var existing = qr.Items?.ToList() ?? new List<MediaSegmentDto>();
-            var needsSegs = AnimeSegmentNormalizationHelper.NeedsRefresh(
-                existing,
-                episode.RunTimeTicks,
-                config.ExtendAnimeOutroToEof,
-                config.AnimeOutroTailExtensionSeconds);
-            if (!needsSegs)
-            {
-                if (config.WriteMediaSegmentChapters && existing.Count > 0 && segProvider.HasDummyOrMissingChapters(episode.Id))
+                var existing = qr.Items?.ToList() ?? new List<MediaSegmentDto>();
+                var needsSegs = AnimeSegmentNormalizationHelper.NeedsRefresh(
+                    existing, episode.RunTimeTicks, config.ExtendAnimeOutroToEof, config.AnimeOutroTailExtensionSeconds,
+                    config.TreatShortTrailingRegionsAsOutro, config.ShortTrailingOutroMaxSeconds);
+                if (!needsSegs)
                 {
-                    segProvider.EnsureChaptersForExistingSegments(episode, existing);
+                    if (config.WriteMediaSegmentChapters && existing.Count > 0 && segProvider.HasDummyOrMissingChapters(episode.Id))
+                        segProvider.EnsureChaptersForExistingSegments(episode, existing);
                 }
-
-                return;
-            }
-
-            var cooldownKey = (episode.Id, episode.RunTimeTicks ?? 0L);
-            var nowUtc = DateTime.UtcNow;
-            if (SegmentCooldown.TryGetValue(cooldownKey, out var retryAfter) && nowUtc < retryAfter)
-            {
-                return;
-            }
-
-            PruneSegmentCooldown(nowUtc);
-            SegmentCooldown[cooldownKey] = nowUtc.AddMinutes(15);
-
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(4));
-            var fresh = await segProvider.GetMediaSegments(
-                new MediaSegmentGenerationRequest
+                else
                 {
-                    ItemId = episode.Id,
-                    ExistingSegments = Array.Empty<MediaSegmentDto>()
-                },
-                cts.Token).ConfigureAwait(false);
-
-            if (fresh.Count == 0)
-            {
-                return;
-            }
-
-            var providerId = AnimeMediaSegmentBackfillTask.ResolveProviderId(segManager, episode, segProvider.Name);
-            if (!string.IsNullOrWhiteSpace(providerId))
-            {
-                await segManager.DeleteSegmentsAsync(episode.Id, cts.Token).ConfigureAwait(false);
-                foreach (var seg in fresh)
-                {
-                    if (seg.Id == Guid.Empty)
+                    var cooldownKey = (episode.Id, episode.RunTimeTicks ?? 0L);
+                    var nowUtc = DateTime.UtcNow;
+                    if (!SegmentCooldown.TryGetValue(cooldownKey, out var retryAfter) || nowUtc >= retryAfter)
                     {
-                        seg.Id = Guid.NewGuid();
+                        PruneSegmentCooldown(nowUtc);
+                        SegmentCooldown[cooldownKey] = nowUtc.AddMinutes(15);
+                        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        cts.CancelAfter(TimeSpan.FromSeconds(4));
+                        var fresh = await segProvider.GetMediaSegments(
+                            new MediaSegmentGenerationRequest { ItemId = episode.Id, ExistingSegments = Array.Empty<MediaSegmentDto>() }, cts.Token).ConfigureAwait(false);
+                        if (fresh.Count > 0)
+                        {
+                            var providerId = AnimeMediaSegmentBackfillTask.ResolveProviderId(segManager, episode, segProvider.Name);
+                            if (!string.IsNullOrWhiteSpace(providerId))
+                            {
+                                await segManager.DeleteSegmentsAsync(episode.Id, cts.Token).ConfigureAwait(false);
+                                foreach (var seg in fresh)
+                                {
+                                    if (seg.Id == Guid.Empty) seg.Id = Guid.NewGuid();
+                                    await segManager.CreateSegmentAsync(seg, providerId).ConfigureAwait(false);
+                                }
+                            }
+                            ok.Value = new QueryResult<MediaSegmentDto>(fresh.ToArray());
+                        }
                     }
-
-                    await segManager.CreateSegmentAsync(seg, providerId).ConfigureAwait(false);
                 }
             }
-
-            ok.Value = new QueryResult<MediaSegmentDto>(fresh.ToArray());
+            if (config.TreatShortTrailingRegionsAsOutro && ok.Value is QueryResult<MediaSegmentDto> finalQr && finalQr.Items.Count > 0 && episode.RunTimeTicks is > 0)
+            {
+                var adjusted = AnimeSegmentNormalizationHelper.ApplyShortTrailingOutroRule(episode.Id, finalQr.Items, episode.RunTimeTicks, config.ShortTrailingOutroMaxSeconds);
+                ok.Value = new QueryResult<MediaSegmentDto>(adjusted.ToArray());
+            }
         }
-        catch (OperationCanceledException)
-        {
-            // Never block playback on slow external segment APIs
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "On-demand anime segment backfill failed for {ItemId}", targetId);
-        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { _logger.LogDebug(ex, "On-demand anime segment backfill failed for {ItemId}", targetId); }
     }
 
     private async Task<List<CloudStreamMediaItem>> SearchWithTimeoutAsync(string searchTerm, PluginConfiguration config, CancellationToken ct)

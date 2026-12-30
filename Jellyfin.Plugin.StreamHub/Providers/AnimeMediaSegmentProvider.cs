@@ -249,11 +249,8 @@ public class AnimeMediaSegmentProvider : IMediaSegmentProvider
         }
 
         var normalized = AnimeSegmentNormalizationHelper.NormalizeSegments(
-            item.Id,
-            rawSegments,
-            effectiveDurationTicks,
-            extendOutroToEof: extendOutro,
-            maxTailExtensionSeconds: maxTailSeconds);
+            item.Id, rawSegments, effectiveDurationTicks, extendOutro, maxTailSeconds,
+            cfg?.TreatShortTrailingRegionsAsOutro ?? false, cfg?.ShortTrailingOutroMaxSeconds ?? 5);
 
         if (normalized.Count > 0 && writeChapters)
         {
