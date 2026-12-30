@@ -13,7 +13,7 @@ internal static partial class DirectArrHelper
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex PromoOrCrossoverRegex = new(
-        @"[×]|(?::\s*(?:Hitoyoshi|Kumamoto|Collaboration|Collab|Preview|Promo|PV|Recap|Special)\b)",
+        @"[×]|\b(?:the\s+Movie|Movie|Film|Tokubetsu-?hen|Ichiban\s+Kuji|OVA|OAD|Preview|Promo|PV|Recap|Special|Collaboration|Collab)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     internal static int? TryExtractExplicitSeason(string? title)
@@ -62,9 +62,9 @@ internal static partial class DirectArrHelper
 
             var cNorm = NormalizeForMatch(item.Title);
             var score = 0;
-            if (targetSeason > 1 && explicitSeason == targetSeason)
+            if (explicitSeason == targetSeason)
             {
-                score += 100;
+                score += 110;
             }
             else if (targetSeason == 1 && !explicitSeason.HasValue)
             {
@@ -80,7 +80,11 @@ internal static partial class DirectArrHelper
 
             if (!string.IsNullOrWhiteSpace(item.Title) && PromoOrCrossoverRegex.IsMatch(item.Title))
             {
-                score -= 30;
+                score -= 60;
+            }
+            else if (targetSeason == 1 && !explicitSeason.HasValue && item.Title != null && item.Title.Contains(':'))
+            {
+                score -= 25;
             }
 
             var yearKey = targetSeason == 1 ? (item.Year ?? int.MaxValue) : 0;

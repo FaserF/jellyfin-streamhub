@@ -85,5 +85,16 @@ public sealed class GoldenTimeAndSeerrGuardTests
         s4.Should().NotBeEmpty();
         s4[0].Id.Should().Be(11665);
         s4.Should().NotContain(a => a.Id == 21710);
+
+        // Live AniList variant: explicit "Season 1" must beat movie / side-story subtitles
+        var liveItems = new[]
+        {
+            Mk(12345, "Natsume's Book of Friends: Nyanko-sensei & The First Errand", 2013),
+            Mk(99999, "Natsume's Book of Friends the Movie: Ephemeral Bond", 2018),
+            Mk(88888, "Natsume Yuujinchou Go Tokubetsu-hen", 2017),
+            Mk(4081, "Natsume's Book of Friends Season 1", 2008)
+        };
+        var liveS1 = DirectArrHelper.RankAndFilterSeasonCandidates(liveItems, "Natsume's Book of Friends", 1);
+        liveS1[0].Id.Should().Be(4081);
     }
 }
