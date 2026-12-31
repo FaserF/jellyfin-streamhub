@@ -99,6 +99,47 @@ public class CanonicalRootAndHygieneTests : IDisposable
     }
 
     [Fact]
+    public void CollapseDuplicateSpecialStrms_RemovesMovieDuplicateAgainstBdMkv()
+    {
+        var specDir = Path.Combine(_tempRoot, "Slime", "Season 00");
+        Directory.CreateDirectory(specDir);
+        var mkv = Path.Combine(specDir, "[Metal] That Time I Got Reincarnated as a Slime the Movie Scarlet Bond - S00E09 (BD 1920x1080 HEVC OPUS) [301FDCF2].mkv");
+        var dupStrm = Path.Combine(specDir, "That Time I Got Reincarnated as a Slime - S00E21 - That Time I Got Reincarnated as a Slime the Movie: Scarlet Bond.strm");
+        var dupNfo = Path.ChangeExtension(dupStrm, ".nfo");
+        File.WriteAllText(mkv, "mkv");
+        File.WriteAllText(dupStrm, "https://stream.example/StreamHub/DirectStream/anime?aniListId=139498&ep=1");
+        File.WriteAllText(dupNfo, "<episodedetails />");
+
+        var removed = ConsumetLibraryHygieneHelper.CollapseDuplicateSpecialStrms(specDir, "That Time I Got Reincarnated as a Slime", NullLogger.Instance);
+
+        Assert.Equal(1, removed);
+        Assert.True(File.Exists(mkv));
+        Assert.False(File.Exists(dupStrm));
+        Assert.False(File.Exists(dupNfo));
+    }
+
+    [Fact]
+    public void RemoveStaleAnimeKaiStubTvShowNfos_DeletesOnlyEmptyPlotAnimeKaiStubs()
+    {
+        var localTv = Path.Combine(_tempRoot, "local", "tv");
+        var stubDir = Path.Combine(localTv, "The Apothecary Diaries");
+        var goodDir = Path.Combine(localTv, "Frieren");
+        Directory.CreateDirectory(stubDir);
+        Directory.CreateDirectory(goodDir);
+
+        var stubNfo = Path.Combine(stubDir, "tvshow.nfo");
+        var goodNfo = Path.Combine(goodDir, "tvshow.nfo");
+        File.WriteAllText(stubNfo, "<tvshow><title>Kusuriya no hitorigoto</title><plot></plot><studio>Anime Kai &amp; Fan-Edits</studio></tvshow>");
+        File.WriteAllText(goodNfo, "<tvshow><title>Frieren</title><plot>A rich overview.</plot><studio>Madhouse</studio></tvshow>");
+
+        var removed = Jellyfin.Plugin.StreamHub.ScheduledTasks.LibraryMetadataRepairTask.RemoveStaleAnimeKaiStubTvShowNfos(new[] { localTv }, NullLogger.Instance);
+
+        Assert.Equal(1, removed);
+        Assert.False(File.Exists(stubNfo));
+        Assert.True(File.Exists(goodNfo));
+    }
+
+    [Fact]
     public void IsBrokenEpisodeNfo_DetectsMissingSeasonEpisodeAndLockedIncomplete()
     {
         var broken = Path.Combine(_tempRoot, "broken.nfo");

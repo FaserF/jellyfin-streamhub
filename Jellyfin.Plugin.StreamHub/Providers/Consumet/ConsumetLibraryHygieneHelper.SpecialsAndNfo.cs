@@ -23,15 +23,23 @@ internal static partial class ConsumetLibraryHygieneHelper
     private static string NormalizeSpecialTitle(string fileName, string? showName)
     {
         var stem = Path.GetFileNameWithoutExtension(fileName);
-        stem = SpecialPrefixRx.Replace(stem, string.Empty);
+        var afterPrefix = SpecialPrefixRx.Replace(stem, string.Empty);
+        var afterPrefixClean = Regex.Replace(ReleaseBracketRx.Replace(afterPrefix, " ").ToLowerInvariant(), @"[^a-z0-9]+", string.Empty);
+        stem = afterPrefixClean.Length >= 4
+            ? afterPrefix
+            : Regex.Replace(stem, @"\s*[-_.]*\s*[sS]\d{1,2}[eE]\d{1,4}\b.*$", string.Empty);
         stem = ReleaseBracketRx.Replace(stem, " ");
         if (!string.IsNullOrWhiteSpace(showName))
         {
             var esc = Regex.Escape(showName.Trim());
             stem = Regex.Replace(stem, $@"^{esc}\s*[-:–—]*\s*", string.Empty, RegexOptions.IgnoreCase);
+            stem = Regex.Replace(stem, $@"\b{esc}\b", " ", RegexOptions.IgnoreCase);
         }
 
-        return Regex.Replace(stem.ToLowerInvariant(), @"[^a-z0-9]+", string.Empty);
+        // Strip trailing episode tags and generic movie markers so BD MKVs match STRM titles.
+        stem = Regex.Replace(stem, @"\s*[-_.]*\s*[sS]\d{1,2}[eE]\d{1,4}\b.*$", string.Empty);
+        var norm = Regex.Replace(stem.ToLowerInvariant(), @"[^a-z0-9]+", string.Empty);
+        return norm.Replace("themovie", string.Empty, StringComparison.Ordinal);
     }
 
     internal static string? ExtractStreamIdentity(string strmPath)
@@ -77,7 +85,8 @@ internal static partial class ConsumetLibraryHygieneHelper
         {
             var nt = NormalizeSpecialTitle(Path.GetFileName(strm), showName);
             var sid = ExtractStreamIdentity(strm);
-            var isDupLocal = nt.Length >= 4 && localTitles.Contains(nt);
+            var isDupLocal = nt.Length >= 4 && (localTitles.Contains(nt) ||
+                (nt.Length >= 8 && localTitles.Any(lt => lt.Length >= 8 && (lt.Contains(nt, StringComparison.Ordinal) || nt.Contains(lt, StringComparison.Ordinal)))));
             var isDupId = !string.IsNullOrWhiteSpace(sid) && !seenIds.Add(sid);
             var isDupTitle = nt.Length >= 4 && !seenTitles.Add(nt);
             if (isDupLocal || isDupId || isDupTitle)

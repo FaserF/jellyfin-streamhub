@@ -91,7 +91,8 @@ public class LibraryMetadataRepairTask : IScheduledTask
             ConsumetLibraryHygieneHelper.UnlockLockedEpisodeNfos(localHygieneRoots, _logger);
             ConsumetLibraryHygieneHelper.RepairStubEpisodeNfos(localHygieneRoots, _logger);
             ConsumetLibraryHygieneHelper.RemoveOrphanEpisodeSidecars(localHygieneRoots, _logger);
-            _logger.LogInformation("Local SSD NFO hygiene completed in {ElapsedMs}ms.", localSw.ElapsedMilliseconds);
+            var removedStubs = RemoveStaleAnimeKaiStubTvShowNfos(localHygieneRoots, _logger);
+            _logger.LogInformation("Local SSD NFO hygiene completed in {ElapsedMs}ms (staleShowNfos={Stubs}).", localSw.ElapsedMilliseconds, removedStubs);
         }
 
         // Phase 0.5: Consolidate cross-root duplicate series (/data/animekai/tv -> /data/tv) using DB ProviderIds
@@ -425,6 +426,38 @@ public class LibraryMetadataRepairTask : IScheduledTask
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Could not prune missing AnimeKai series DB item {Path}", s.Path);
+            }
+        }
+
+        return removed;
+    }
+
+    internal static int RemoveStaleAnimeKaiStubTvShowNfos(IEnumerable<string> tvRoots, ILogger? logger = null)
+    {
+        var removed = 0;
+        foreach (var root in tvRoots.Where(r => !string.IsNullOrWhiteSpace(r) && r.Replace('\\', '/').Contains("/local/tv", StringComparison.OrdinalIgnoreCase) && Directory.Exists(r)))
+        {
+            foreach (var showDir in Directory.EnumerateDirectories(root))
+            {
+                var nfoPath = Path.Combine(showDir, "tvshow.nfo");
+                if (!File.Exists(nfoPath)) continue;
+                try
+                {
+                    var xml = File.ReadAllText(nfoPath);
+                    var isAnimeKaiStub = xml.Contains("<studio>Anime Kai &amp; Fan-Edits</studio>", StringComparison.OrdinalIgnoreCase)
+                        || xml.Contains("<studio>Anime Kai & Fan-Edits</studio>", StringComparison.OrdinalIgnoreCase);
+                    var hasEmptyPlot = xml.Contains("<plot></plot>", StringComparison.OrdinalIgnoreCase)
+                        || xml.Contains("<plot />", StringComparison.OrdinalIgnoreCase)
+                        || xml.Contains("<plot/>", StringComparison.OrdinalIgnoreCase);
+                    if (!isAnimeKaiStub || !hasEmptyPlot) continue;
+                    File.Delete(nfoPath);
+                    removed++;
+                    logger?.LogInformation("Removed stale empty-plot Anime Kai tvshow.nfo stub: {Path}", nfoPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    logger?.LogDebug(ex, "Could not inspect/remove stale tvshow.nfo {Path}", nfoPath);
+                }
             }
         }
 

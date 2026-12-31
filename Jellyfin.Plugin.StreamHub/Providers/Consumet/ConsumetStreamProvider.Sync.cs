@@ -390,15 +390,31 @@ public partial class ConsumetStreamProvider
                         ConsumetTrendingHelper.UpdateTrendingMarker(targetShowDir, showSlug, subscribedSet.Contains(showSlug), existedBefore);
                         var nfoPath = Path.Combine(targetShowDir, isMovie ? "movie.nfo" : "tvshow.nfo");
                         var existingMainNfoExists = File.Exists(nfoPath);
+                        var isLocalTvShadow = !isMovie &&
+                            targetShowDir.Replace('\\', '/').Contains("/local/tv/", StringComparison.OrdinalIgnoreCase);
                         var canOverwriteMainNfo = !existingMainNfoExists ||
                             (needsEnrich && seasonNumber == 1 && episodeOffset == 0 && enriched != null &&
                              (!string.IsNullOrWhiteSpace(enriched.Plot) ||
                               !string.IsNullOrWhiteSpace(enriched.TvdbId) ||
                               !string.IsNullOrWhiteSpace(enriched.ImdbId) ||
                               !string.IsNullOrWhiteSpace(enriched.TmdbId)));
-                        if (canOverwriteMainNfo)
+                        // Never write an empty-plot romaji AnimeKai stub over a canonical /data/local/tv or /data/tv series dir.
+                        var isCanonicalTvTarget = !isMovie &&
+                            (isLocalTvShadow || targetShowDir.Replace('\\', '/').StartsWith("/data/tv/", StringComparison.OrdinalIgnoreCase));
+                        var folderEnglishTitle = System.Text.RegularExpressions.Regex.Replace(Path.GetFileName(targetShowDir) ?? string.Empty, @"\s*\((?:19|20)\d{2}\)\s*$", string.Empty).Trim();
+                        var skipEmptyCanonicalStub = isCanonicalTvTarget && string.IsNullOrWhiteSpace(showPlot) && !string.IsNullOrWhiteSpace(folderEnglishTitle);
+                        if (canOverwriteMainNfo && !skipEmptyCanonicalStub)
                         {
-                            var nfoShowTitle = System.Text.RegularExpressions.Regex.Replace(displayShowTitle, @"\s*\((?:19|20)\d{2}\)\s*$", string.Empty).Trim();
+                            var nfoShowTitle = isCanonicalTvTarget && !string.IsNullOrWhiteSpace(folderEnglishTitle)
+                                ? ConsumetTitleResolver.SelectPreferredTitle(
+                                    canonicalFolderTitle: folderEnglishTitle,
+                                    localizedTmdbTitle: null,
+                                    anilistEnglish: enriched?.Title,
+                                    jikanEnglish: null,
+                                    parentEnglish: enriched?.ParentSeriesTitle,
+                                    romaji: enriched?.OriginalTitle ?? showTitle,
+                                    fallback: displayShowTitle)
+                                : System.Text.RegularExpressions.Regex.Replace(displayShowTitle, @"\s*\((?:19|20)\d{2}\)\s*$", string.Empty).Trim();
                             var nfoOriginalTitle = System.Text.RegularExpressions.Regex.Replace(enriched?.OriginalTitle ?? showTitle, @"\s*\((?:19|20)\d{2}\)\s*$", string.Empty).Trim();
                             var content = isMovie
                                 ? AnimeStorageLinker.BuildMovieNfo(nfoShowTitle, showPlot, nfoOriginalTitle, showGenres, enriched?.Studio, showPoster, enriched?.ImdbId, enriched?.Rating, enriched?.TmdbId, enriched?.Year, enriched?.RuntimeMinutes)
