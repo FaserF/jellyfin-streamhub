@@ -33,9 +33,13 @@ internal static partial class DirectArrHelper
         return int.TryParse(numStr, out var parsed) && parsed > 0 ? parsed : null;
     }
 
+    internal static bool IsSpecialOrOvaTitle(string? title) =>
+        !string.IsNullOrWhiteSpace(title) && PromoOrCrossoverRegex.IsMatch(title);
+
     /// <summary>
     /// Filters out candidates whose explicit season suffix conflicts with <paramref name="requestedSeason"/>
     /// and ranks remaining candidates so exact base titles / matching seasons appear first.
+    /// When <paramref name="requestedSeason"/> is <c>0</c>, only explicit OVA/OAD/Special/Movie titles match.
     /// </summary>
     internal static List<Anime> RankAndFilterSeasonCandidates(
         IReadOnlyList<Anime> items,
@@ -48,6 +52,17 @@ internal static partial class DirectArrHelper
         }
 
         var qNorm = NormalizeForMatch(query);
+        if (requestedSeason == 0)
+        {
+            return items
+                .Select((item, idx) => (Item: item, Index: idx, CNorm: NormalizeForMatch(item.Title)))
+                .Where(x => IsSpecialOrOvaTitle(x.Item.Title) && !TryExtractExplicitSeason(x.Item.Title).HasValue)
+                .OrderByDescending(x => !string.IsNullOrEmpty(qNorm) && x.CNorm.StartsWith(qNorm, StringComparison.Ordinal))
+                .ThenBy(x => x.Index)
+                .Select(x => x.Item)
+                .ToList();
+        }
+
         var targetSeason = Math.Max(1, requestedSeason);
         var scored = new List<(Anime Item, int Score, int YearKey, int OriginalIndex)>(items.Count);
 

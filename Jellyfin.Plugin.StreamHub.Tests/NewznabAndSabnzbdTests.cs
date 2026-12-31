@@ -280,6 +280,54 @@ public class NewznabAndSabnzbdTests
         Assert.Contains(movieId, wildcardHistory);
     }
 
+    [Fact]
+    public async Task SearchAsync_ConsumetFallback_RejectsUnrelatedTitleMatches()
+    {
+        var handler = new StubHandler(url =>
+        {
+            if (url.Contains("/search/"))
+            {
+                return "{\"results\":[{\"id\":\"they-were-11\",\"title\":\"They Were 11\"},{\"id\":\"jmaf23th\",\"title\":\"JMAF23th\"}]}";
+            }
+
+            if (url.Contains("/info/"))
+            {
+                return "{\"id\":\"they-were-11\",\"title\":\"They Were 11\",\"episodes\":[{\"id\":\"1\",\"number\":1,\"title\":\"Ep 1\"}]}";
+            }
+
+            return "{}";
+        });
+
+        var svc = new NewznabIndexerService(new HttpClient(handler), NullLogger<NewznabIndexerService>.Instance);
+        var cfg = new PluginConfiguration
+        {
+            EnableConsumet = true,
+            ConsumetApiUrl = "http://consumet-proxy:3000",
+            ConsumetProvider = "hianime"
+        };
+
+        var xml = await svc.SearchAsync("tvsearch", "KonoSuba", null, null, null, 0, 3, "http://jellyfin:8096", "testkey", cfg, CancellationToken.None);
+        var doc = XDocument.Parse(xml);
+
+        Assert.Empty(doc.Descendants("item"));
+    }
+
+    [Fact]
+    public void RankAndFilterSeasonCandidates_SeasonZero_OnlyMatchesSpecialsOrOvas()
+    {
+        var items = new[]
+        {
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(1, "KonoSuba: God's Blessing on This Wonderful World!", [], 2016, "FINISHED", null, 10, false, []),
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(2, "KonoSuba: God's Blessing on This Wonderful World! Season 3", [], 2024, "FINISHED", null, 11, false, []),
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(3, "KonoSuba: God's Blessing on This Wonderful World! OVA", [], 2016, "FINISHED", null, 1, false, []),
+        };
+
+        var result = DirectArrHelper.RankAndFilterSeasonCandidates(items, "KonoSuba", 0);
+
+        Assert.Single(result);
+        Assert.Equal(3, result[0].Id);
+    }
+
     private sealed class StubHandler : HttpMessageHandler
     {
         private readonly System.Func<HttpRequestMessage, string> _responder;

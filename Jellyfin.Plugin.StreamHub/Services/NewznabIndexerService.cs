@@ -148,6 +148,8 @@ public partial class NewznabIndexerService
                     var rawResults = await SearchConsumetAsync(resolvedQuery, config, animeCts.Token).ConfigureAwait(false);
                     var filteredRaw = rawResults
                         .Where(r => !StreamHubPolicyGate.IsExcluded(config, r.Title, r.Id, resolvedQuery))
+                        .Where(r => DirectArrHelper.IsTitleMatch(resolvedQuery, r.Title))
+                        .Where(r => season != 0 || DirectArrHelper.IsSpecialOrOvaTitle(r.Title))
                         .ToList();
                     var results = RankAndFilterConsumetResults(filteredRaw, resolvedQuery, season);
                     var infos = await Task.WhenAll(
