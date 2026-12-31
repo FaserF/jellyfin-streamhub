@@ -100,12 +100,13 @@ public class AnimeDownloadEmulationService
     }
 
     /// <summary>
-    /// Returns SABnzbd-compatible queue JSON.
+    /// Returns SABnzbd-compatible queue JSON, optionally filtered by category.
     /// </summary>
-    public object GetQueue()
+    public object GetQueue(string? category = null)
     {
         var slots = _jobs.Values
             .Where(j => j.Status is "Queued" or "Downloading")
+            .Where(j => MatchesCategory(j.Category, category))
             .Select(j => new
             {
                 nzo_id = j.NzoId,
@@ -130,12 +131,13 @@ public class AnimeDownloadEmulationService
     }
 
     /// <summary>
-    /// Returns SABnzbd-compatible history JSON.
+    /// Returns SABnzbd-compatible history JSON, optionally filtered by category.
     /// </summary>
-    public object GetHistory()
+    public object GetHistory(string? category = null)
     {
         var slots = _jobs.Values
             .Where(j => j.Status is "Completed" or "Failed")
+            .Where(j => MatchesCategory(j.Category, category))
             .OrderByDescending(j => j.CompletedUtc ?? j.CreatedUtc)
             .Take(50)
             .Select(j => new
@@ -161,6 +163,11 @@ public class AnimeDownloadEmulationService
         };
     }
 
+    private static bool MatchesCategory(string jobCategory, string? requestedCategory) =>
+        string.IsNullOrWhiteSpace(requestedCategory) ||
+        string.Equals(requestedCategory.Trim(), "*", StringComparison.Ordinal) ||
+        string.Equals(jobCategory, requestedCategory.Trim(), StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Returns SABnzbd-compatible config JSON for Sonarr/Radarr validation.
     /// </summary>
@@ -180,6 +187,10 @@ public class AnimeDownloadEmulationService
                 },
                 categories = new[]
                 {
+                    new { name = "streamhub-tv", dir = completeDir },
+                    new { name = "streamhub-movies", dir = completeDir },
+                    new { name = "animekai-tv", dir = completeDir },
+                    new { name = "animekai-movies", dir = completeDir },
                     new { name = "animekai", dir = completeDir },
                     new { name = "anime", dir = completeDir },
                     new { name = "tv", dir = completeDir },

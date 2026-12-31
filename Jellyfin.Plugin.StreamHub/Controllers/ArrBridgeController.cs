@@ -195,6 +195,7 @@ public class ArrBridgeController : ControllerBase
         [FromQuery] string? apikey = null,
         [FromQuery] string? name = null,
         [FromQuery] string? cat = null,
+        [FromQuery] string? category = null,
         CancellationToken cancellationToken = default)
     {
         var cfg = EnsureConfig();
@@ -220,9 +221,19 @@ public class ArrBridgeController : ControllerBase
             case "get_config":
                 return Ok(_downloadService.GetSabConfig(cfg));
             case "queue":
-                return Ok(_downloadService.GetQueue());
+            {
+                var qCat = category ?? cat ?? (Request.HasFormContentType
+                    ? (Request.Form["category"].ToString() is { Length: > 0 } fc ? fc : Request.Form["cat"].ToString())
+                    : null);
+                return Ok(_downloadService.GetQueue(qCat));
+            }
             case "history":
-                return Ok(_downloadService.GetHistory());
+            {
+                var hCat = category ?? cat ?? (Request.HasFormContentType
+                    ? (Request.Form["category"].ToString() is { Length: > 0 } fc ? fc : Request.Form["cat"].ToString())
+                    : null);
+                return Ok(_downloadService.GetHistory(hCat));
+            }
             case "addurl":
             {
                 var url = name ?? (Request.HasFormContentType ? Request.Form["name"].ToString() : null);

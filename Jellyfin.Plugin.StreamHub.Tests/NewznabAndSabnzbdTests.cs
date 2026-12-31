@@ -232,6 +232,54 @@ public class NewznabAndSabnzbdTests
         syncMock.VerifyNoOtherCalls();
     }
 
+    [Fact]
+    public async Task AnimeDownloadEmulationService_FiltersHistoryAndConfigByCategory()
+    {
+        var syncMock = new Mock<IAnimeSyncService>();
+        var libMock = new Mock<ILibraryManager>();
+        var svc = new AnimeDownloadEmulationService(syncMock.Object, libMock.Object, NullLogger<AnimeDownloadEmulationService>.Instance);
+        var nzbSvc = new NewznabIndexerService(new HttpClient(), NullLogger<NewznabIndexerService>.Instance);
+        var cfg = new PluginConfiguration { DedicatedStoragePath = "/tmp/streamhub-cat-test" };
+
+        var sabCfgJson = JsonSerializer.Serialize(svc.GetSabConfig(cfg));
+        Assert.Contains("streamhub-tv", sabCfgJson);
+        Assert.Contains("streamhub-movies", sabCfgJson);
+        Assert.Contains("animekai-tv", sabCfgJson);
+        Assert.Contains("animekai-movies", sabCfgJson);
+
+        var tvToken = NewznabIndexerService.EncodeToken(new NzbPayloadToken(
+            "consumet", "hianime", "probe", "StreamHub TV Probe", "probe", 1, 1, null, null, null, false));
+        var movieToken = NewznabIndexerService.EncodeToken(new NzbPayloadToken(
+            "consumet", "hianime", "probe", "StreamHub Movie Probe", "probe", 1, 1, null, null, null, false));
+
+        var tvId = svc.EnqueueNzb(nzbSvc.BuildSyntheticNzb(tvToken), "streamhub-tv", cfg);
+        var movieId = svc.EnqueueNzb(nzbSvc.BuildSyntheticNzb(movieToken), "streamhub-movies", cfg);
+
+        for (var i = 0; i < 30; i++)
+        {
+            var allHistory = JsonSerializer.Serialize(svc.GetHistory("*"));
+            if (allHistory.Contains(tvId, System.StringComparison.Ordinal) &&
+                allHistory.Contains(movieId, System.StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            await Task.Delay(50);
+        }
+
+        var tvHistory = JsonSerializer.Serialize(svc.GetHistory("streamhub-tv"));
+        Assert.Contains(tvId, tvHistory);
+        Assert.DoesNotContain(movieId, tvHistory);
+
+        var movieHistory = JsonSerializer.Serialize(svc.GetHistory("streamhub-movies"));
+        Assert.Contains(movieId, movieHistory);
+        Assert.DoesNotContain(tvId, movieHistory);
+
+        var wildcardHistory = JsonSerializer.Serialize(svc.GetHistory(null));
+        Assert.Contains(tvId, wildcardHistory);
+        Assert.Contains(movieId, wildcardHistory);
+    }
+
     private sealed class StubHandler : HttpMessageHandler
     {
         private readonly System.Func<HttpRequestMessage, string> _responder;
