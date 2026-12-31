@@ -76,20 +76,23 @@ public class AnimeDownloadEmulationService
 
     /// <summary>
     /// Enqueues a synthetic NZB XML payload sent by Sonarr/Radarr and fulfills it in the background.
+    /// Returns null for non-StreamHub NZBs so real Usenet releases are never swallowed as fake jobs.
     /// </summary>
-    public string EnqueueNzb(string nzbXml, string? category, PluginConfiguration config)
+    public string? TryEnqueueNzb(string nzbXml, string? category, PluginConfiguration config)
     {
-        var nzoId = $"SABnzbd_nzo_{Guid.NewGuid():N}".Substring(0, 26);
         var tokenStr = ExtractTokenFromNzb(nzbXml);
         var payload = NewznabIndexerService.DecodeToken(tokenStr);
-        var jobName = payload != null
-            ? $"{payload.ShowTitle} - S{payload.Season:D2}E{payload.Episode:D2}"
-            : "AnimeKai Release";
+        if (payload == null)
+        {
+            _logger.LogWarning("Rejected non-StreamHub NZB payload (category={Category}); real Usenet NZBs must go to SABnzbd.", category ?? "none");
+            return null;
+        }
 
+        var nzoId = $"SABnzbd_nzo_{Guid.NewGuid():N}".Substring(0, 26);
         var job = new EmulatedNzbJob
         {
             NzoId = nzoId,
-            Name = jobName,
+            Name = $"{payload.ShowTitle} - S{payload.Season:D2}E{payload.Episode:D2}",
             Category = string.IsNullOrWhiteSpace(category) ? "animekai" : category,
             Status = "Downloading"
         };
@@ -98,6 +101,13 @@ public class AnimeDownloadEmulationService
         _ = Task.Run(() => ProcessJobAsync(job, payload, config.Clone()));
         return nzoId;
     }
+
+    /// <summary>
+    /// Enqueues a synthetic NZB XML payload sent by Sonarr/Radarr and fulfills it in the background.
+    /// </summary>
+    public string EnqueueNzb(string nzbXml, string? category, PluginConfiguration config)
+        => TryEnqueueNzb(nzbXml, category, config)
+           ?? throw new InvalidOperationException("Only StreamHub synthetic NZBs are supported.");
 
     /// <summary>
     /// Returns SABnzbd-compatible queue JSON, optionally filtered by category.

@@ -263,7 +263,12 @@ public class ArrBridgeController : ControllerBase
                 }
 
                 var nzbXml = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                var nzoId = _downloadService.EnqueueNzb(nzbXml, cat, cfg);
+                var nzoId = _downloadService.TryEnqueueNzb(nzbXml, cat, cfg);
+                if (nzoId == null)
+                {
+                    return BadRequest(new { status = false, error = "Only StreamHub synthetic NZBs are supported" });
+                }
+
                 return Ok(new { status = true, nzo_ids = new[] { nzoId } });
             }
             case "addfile":
@@ -276,7 +281,12 @@ public class ArrBridgeController : ControllerBase
                 using var reader = new StreamReader(Request.Form.Files[0].OpenReadStream(), Encoding.UTF8);
                 var nzbXml = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
                 var formCat = cat ?? Request.Form["cat"].ToString();
-                var nzoId = _downloadService.EnqueueNzb(nzbXml, formCat, cfg);
+                var nzoId = _downloadService.TryEnqueueNzb(nzbXml, formCat, cfg);
+                if (nzoId == null)
+                {
+                    return BadRequest(new { status = false, error = "Only StreamHub synthetic NZBs are supported" });
+                }
+
                 return Ok(new { status = true, nzo_ids = new[] { nzoId } });
             }
             default:

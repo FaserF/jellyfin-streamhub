@@ -71,14 +71,14 @@ public class DirectArrIntegrationTests
     }
 
     [Fact]
-    public async Task NewznabIndexerService_BlankQuery_ReturnsProbeRssForMoviesAndAnime()
+    public async Task NewznabIndexerService_BlankQuery_ReturnsEmptyRssFeed()
     {
         var indexer = new NewznabIndexerService(new HttpClient(), NullLogger<NewznabIndexerService>.Instance);
         var config = new PluginConfiguration { EnableArrIndexer = true };
 
         var xml = await indexer.SearchAsync("search", null, null, null, null, null, null, "http://127.0.0.1:8096", "key123", config, CancellationToken.None);
         var doc = XDocument.Parse(xml);
-        doc.Descendants("item").Should().HaveCount(2);
+        doc.Descendants("item").Should().BeEmpty();
     }
 
     [Fact]

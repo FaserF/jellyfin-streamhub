@@ -66,10 +66,12 @@ public sealed class ProgressiveAndHandoffTests
             await File.WriteAllBytesAsync(partPath, chunk1, TestContext.Current.CancellationToken);
 
             var tcs = new TaskCompletionSource<string?>();
+            var startedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var writer = Task.Run(
                 async () =>
                 {
-                    await Task.Delay(120, TestContext.Current.CancellationToken);
+                    await startedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+                    await Task.Delay(50, TestContext.Current.CancellationToken);
                     await using (var fs = new FileStream(partPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
                     {
                         await fs.WriteAsync(chunk2, TestContext.Current.CancellationToken);
@@ -94,7 +96,8 @@ public sealed class ProgressiveAndHandoffTests
                 endOffset: null,
                 label: "test-ep",
                 logger: NullLogger.Instance,
-                cancellationToken: CancellationToken.None);
+                cancellationToken: CancellationToken.None,
+                onStreamStarted: () => startedTcs.TrySetResult());
 
             await writer;
             ok.Should().BeTrue();

@@ -344,4 +344,12 @@ public class NewznabAndSabnzbdTests
             });
         }
     }
+
+    [Fact]
+    public void TryEnqueueNzb_RejectsPlainNonStreamHubNzb()
+    {
+        var svc = new AnimeDownloadEmulationService(new Mock<IAnimeSyncService>().Object, new Mock<ILibraryManager>().Object, NullLogger<AnimeDownloadEmulationService>.Instance);
+        const string plainNzb = "<nzb><file subject=\"Real.Usenet.Release.S01E01\"><segments><segment bytes=\"1\" number=\"1\">abc</segment></segments></file></nzb>";
+        Assert.Null(svc.TryEnqueueNzb(plainNzb, "tv", new PluginConfiguration()));
+    }
 }
