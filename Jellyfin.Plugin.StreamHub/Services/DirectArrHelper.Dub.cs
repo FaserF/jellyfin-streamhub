@@ -8,6 +8,15 @@ internal static partial class DirectArrHelper
 {
     private static readonly ConcurrentDictionary<int, (bool HasDub, DateTime ExpiresUtc)> DubAvailabilityCache = new();
     private static readonly TimeSpan DubCacheTtl = TimeSpan.FromHours(6);
+    private static readonly TimeSpan DubFailureCacheTtl = TimeSpan.FromMinutes(10);
+
+    internal static void CacheDubFailure(int animeId)
+    {
+        if (animeId > 0)
+        {
+            DubAvailabilityCache[animeId] = (false, DateTime.UtcNow.Add(DubFailureCacheTtl));
+        }
+    }
 
     private static readonly System.Text.RegularExpressions.Regex TrailingSeasonSuffixRegex = new(
         @"[\s\-_]+(?:\bSeason\s*\d+\b|\b\d+(?:st|nd|rd|th)\s+Season\b)\s*$",
@@ -74,7 +83,8 @@ internal static partial class DirectArrHelper
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            logger.LogDebug(ex, "DirectArrHelper dub check skipped for AniList {Id}; defaulting to sub tags.", anime.Id);
+            CacheDubFailure(anime.Id);
+            logger.LogDebug(ex, "DirectArrHelper dub check skipped for AniList {Id}; defaulting to sub tags for {TtlMinutes}m.", anime.Id, (int)DubFailureCacheTtl.TotalMinutes);
             return false;
         }
 

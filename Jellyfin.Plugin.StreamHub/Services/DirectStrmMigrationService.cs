@@ -27,16 +27,11 @@ public sealed record DirectMigrationReport(
 /// Audits existing Consumet .strm files and selectively migrates only titles verified to resolve natively
 /// via AniList + direct anime sources (HiAnime, AnimeGG, AnimeHeaven). Everything else stays on Consumet.
 /// </summary>
-public sealed class DirectStrmMigrationService(
+public sealed partial class DirectStrmMigrationService(
     AniListCatalog aniList,
     SourceRegistry sourceRegistry,
     ILogger<DirectStrmMigrationService> logger)
 {
-    private static readonly Regex SeasonEpisodeRx = new(@"S(?<season>\d{1,3})E(?<ep>\d{1,4}(?:\.\d+)?)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex EpisodeOnlyRx = new(@"\bE(?<ep>\d{1,4}(?:\.\d+)?)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex YearSuffixRx = new(@"\s*\((?<year>\d{4})\)\s*$", RegexOptions.Compiled);
-    private static readonly Regex SeasonDirRx = new(@"^Season\s+(?<num>\d{1,3})$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
     public async Task<DirectMigrationReport> MigrateConsumetToDirectAsync(
         PluginConfiguration config,
         bool dryRun,
@@ -208,18 +203,22 @@ public sealed class DirectStrmMigrationService(
             {
                 try
                 {
-                    var key = SourceRegistry.Key(m.Id, m.Titles[0].Id);
-                    var eps = await sourceRegistry.EpisodesAsync(key, candidate, ct).ConfigureAwait(false);
+                    var exactTitle = m.Titles.FirstOrDefault(t => SourceRegistry.IsExact(t, candidate)) ?? m.Titles[0];
+                    var key = SourceRegistry.Key(m.Id, exactTitle.Id);
+                    using var verifyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    verifyCts.CancelAfter(TimeSpan.FromSeconds(15));
+                    var eps = await sourceRegistry.EpisodesAsync(key, candidate, verifyCts.Token).ConfigureAwait(false);
                     var available = eps.Select(e => e.Number).ToHashSet();
-                    if (!parsedFiles.All(p => available.Contains(p.Ep)))
+                    var matchingFiles = parsedFiles.Where(p => available.Contains(p.Ep)).ToList();
+                    if (matchingFiles.Count == 0)
                     {
                         continue;
                     }
 
-                    // Live verify first episode resolves to at least one playable video URL
-                    var firstEp = eps.First(e => e.Number == parsedFiles[0].Ep);
+                    // Live verify first matching episode resolves to at least one playable video URL
+                    var firstEp = eps.First(e => e.Number == matchingFiles[0].Ep);
                     var firstKey = SourceRegistry.Key(m.Id, firstEp.Id);
-                    var playback = await sourceRegistry.ResolveWithFallbackAsync(candidate, firstEp.Number, firstKey, ct).ConfigureAwait(false);
+                    var playback = await sourceRegistry.ResolveWithFallbackAsync(candidate, firstEp.Number, firstKey, verifyCts.Token).ConfigureAwait(false);
                     if (playback.Videos.Count == 0)
                     {
                         continue;
@@ -227,7 +226,7 @@ public sealed class DirectStrmMigrationService(
 
                     if (!dryRun)
                     {
-                        foreach (var pf in parsedFiles)
+                        foreach (var pf in matchingFiles)
                         {
                             var pubOverride = ExtractBaseOrigin(pf.Url, config.PublicServerUrl);
                             var directUrl = DirectArrHelper.BuildSignedDirectAnimeUrl(config, candidate.Id, pf.Ep, pubOverride);
@@ -235,8 +234,11 @@ public sealed class DirectStrmMigrationService(
                         }
                     }
 
-                    logger.LogInformation("DirectStrmMigration ({DryRun}): {Title} -> AniList {Id} ({Matched}) via {Source}, {Count} files",
-                        dryRun ? "DryRun" : "Converted", displayTitle, candidate.Id, candidate.Title, m.Name, parsedFiles.Count);
+                    var partialNote = matchingFiles.Count < parsedFiles.Count
+                        ? $" (partial: {matchingFiles.Count}/{parsedFiles.Count}; remaining kept on Consumet)"
+                        : string.Empty;
+                    logger.LogInformation("DirectStrmMigration ({DryRun}): {Title} -> AniList {Id} ({Matched}) via {Source}, {Count}/{Total} files",
+                        dryRun ? "DryRun" : "Converted", displayTitle, candidate.Id, candidate.Title, m.Name, matchingFiles.Count, parsedFiles.Count);
 
                     return new DirectMigrationEntry(
                         displayTitle,
@@ -244,16 +246,16 @@ public sealed class DirectStrmMigrationService(
                         candidate.Id,
                         candidate.Title,
                         m.Name,
-                        parsedFiles.Count,
+                        matchingFiles.Count,
                         dryRun ? "Eligible" : "Converted",
-                        $"Verified live playback via {m.Name}");
+                        $"Verified live playback via {m.Name}{partialNote}");
                 }
                 catch (RateLimitedException ex)
-        {
-            logger.LogDebug("DirectStrmMigration lookup paused (rate-limited) for {Title}: {Msg}", displayTitle, ex.Message);
-            return new DirectMigrationEntry(displayTitle, folder, null, null, null, consumetFiles.Count, "KeptConsumet", ex.Message);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogDebug("DirectStrmMigration lookup paused (rate-limited) for {Title}: {Msg}", displayTitle, ex.Message);
+                    return new DirectMigrationEntry(displayTitle, folder, null, null, null, consumetFiles.Count, "KeptConsumet", ex.Message);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     logger.LogDebug(ex, "Native check failed on {Site} for {Title}", m.Name, displayTitle);
                 }
@@ -272,29 +274,6 @@ public sealed class DirectStrmMigrationService(
             return new DirectMigrationEntry(displayTitle, folder, null, null, null, consumetFiles.Count, "KeptConsumet", ex.Message);
         }
     }
-
-    internal static bool IsConsumetStrmUrl(string url) =>
-        url.Contains("/AnimeKai/Stream/consumet/", StringComparison.OrdinalIgnoreCase)
-        || url.Contains("/StreamHub/Stream/consumet/", StringComparison.OrdinalIgnoreCase)
-        || url.Contains("consumet-proxy", StringComparison.OrdinalIgnoreCase)
-        || url.Contains("/anime/hianime/watch", StringComparison.OrdinalIgnoreCase)
-        || url.Contains("/anime/hianime/stream/", StringComparison.OrdinalIgnoreCase);
-
-    internal static decimal? ExtractEpisodeNumber(string filename)
-    {
-        var m = SeasonEpisodeRx.Match(filename);
-        if (m.Success && decimal.TryParse(m.Groups["ep"].Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var sEp))
-        {
-            return sEp;
-        }
-
-        var m2 = EpisodeOnlyRx.Match(filename);
-        return m2.Success && decimal.TryParse(m2.Groups["ep"].Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var ep)
-            ? ep
-            : null;
-    }
-
-    internal static string StripYear(string name) => YearSuffixRx.Replace(name, string.Empty).Trim();
 
     public async Task<DirectMigrationReport> AuditAndRepairDirectStrmsAsync(
         PluginConfiguration config,
@@ -325,7 +304,12 @@ public sealed class DirectStrmMigrationService(
                     ? parsedAniId
                     : null;
 
-                foreach (var seasonDir in Directory.EnumerateDirectories(showDir).Where(d => SeasonDirRx.IsMatch(Path.GetFileName(d))).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+                var seasonDirs = Directory.EnumerateDirectories(showDir)
+                    .Where(d => SeasonDirRx.IsMatch(Path.GetFileName(d)))
+                    .OrderBy(d => d, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                var targetDirs = seasonDirs.Count > 0 ? seasonDirs : [showDir];
+                foreach (var seasonDir in targetDirs)
                 {
                     var seasonMatch = SeasonDirRx.Match(Path.GetFileName(seasonDir));
                     var seasonNum = seasonMatch.Success ? int.Parse(seasonMatch.Groups["num"].Value, CultureInfo.InvariantCulture) : 1;
@@ -418,76 +402,5 @@ public sealed class DirectStrmMigrationService(
         }
 
         return new DirectMigrationReport(dryRun, scanned, repaired, okCount, entries);
-    }
-
-    internal static (int? AniListId, decimal? Ep) ParseDirectAnimeParams(string url)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
-        {
-            return (null, null);
-        }
-
-        int? id = null;
-        decimal? ep = null;
-        foreach (var part in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var kv = part.Split('=', 2);
-            if (kv.Length != 2) continue;
-            var val = Uri.UnescapeDataString(kv[1]);
-            if (string.Equals(kv[0], "aniListId", StringComparison.OrdinalIgnoreCase) && int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedId))
-            {
-                id = parsedId;
-            }
-            else if (string.Equals(kv[0], "ep", StringComparison.OrdinalIgnoreCase) && decimal.TryParse(val, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedEp))
-            {
-                ep = parsedEp;
-            }
-        }
-
-        return (id, ep);
-    }
-
-    private async Task PurgeSkewedCacheAsync(string cacheDir, CancellationToken cancellationToken)
-    {
-        if (!Directory.Exists(cacheDir))
-        {
-            return;
-        }
-
-        foreach (var file in Directory.EnumerateFiles(cacheDir, "*.mkv"))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(file, null, logger, cancellationToken).ConfigureAwait(false))
-            {
-                try { File.Delete(file); } catch (IOException) { /* busy */ }
-            }
-        }
-    }
-
-    private static string? ExtractBaseOrigin(string existingUrl, string? configuredPublicUrl)
-    {
-        if (!string.IsNullOrWhiteSpace(configuredPublicUrl))
-        {
-            return configuredPublicUrl.TrimEnd('/');
-        }
-
-        return Uri.TryCreate(existingUrl, UriKind.Absolute, out var uri)
-            ? uri.GetLeftPart(UriPartial.Authority)
-            : null;
-    }
-
-    private static Anime? PickBestMatch(string query, IReadOnlyList<Anime> items)
-    {
-        static string Norm(string s) => Regex.Replace(s.ToLowerInvariant(), @"[^a-z0-9]+", string.Empty);
-        var q = Norm(query);
-        foreach (var item in items)
-        {
-            if (Norm(item.Title) == q || item.Aliases.Any(a => Norm(a) == q))
-            {
-                return item;
-            }
-        }
-
-        return items.FirstOrDefault(item => Norm(item.Title).Contains(q, StringComparison.Ordinal) || q.Contains(Norm(item.Title), StringComparison.Ordinal));
     }
 }

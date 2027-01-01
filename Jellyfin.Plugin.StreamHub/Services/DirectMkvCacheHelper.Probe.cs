@@ -160,9 +160,12 @@ internal static partial class DirectMkvCacheHelper
         string userAgent,
         ILogger? logger,
         CancellationToken cancellationToken,
-        IReadOnlyDictionary<string, string>? headers = null)
+        IReadOnlyDictionary<string, string>? headers = null,
+        TimeSpan? timeout = null)
     {
         if (string.IsNullOrWhiteSpace(url)) return null;
+        var effectiveTimeout = timeout is { TotalSeconds: > 0 } ? timeout.Value : TimeSpan.FromSeconds(12);
+        var rwTimeoutMicros = Math.Max(1_000_000L, (long)(effectiveTimeout.TotalMilliseconds * 1000.0));
         var ffprobePath = File.Exists("/usr/lib/jellyfin-ffmpeg/ffprobe") ? "/usr/lib/jellyfin-ffmpeg/ffprobe" : "ffprobe";
         var psi = new ProcessStartInfo
         {
@@ -189,7 +192,7 @@ internal static partial class DirectMkvCacheHelper
             }
         }
         psi.ArgumentList.Add("-rw_timeout");
-        psi.ArgumentList.Add("12000000");
+        psi.ArgumentList.Add(rwTimeoutMicros.ToString(System.Globalization.CultureInfo.InvariantCulture));
         psi.ArgumentList.Add("-show_entries");
         psi.ArgumentList.Add("format=duration:stream=codec_type,duration");
         psi.ArgumentList.Add("-of");
@@ -206,7 +209,7 @@ internal static partial class DirectMkvCacheHelper
             }
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(TimeSpan.FromSeconds(12));
+            cts.CancelAfter(effectiveTimeout);
             var outputTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
             var stderrTask = proc.StandardError.ReadToEndAsync(cts.Token);
             await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false);

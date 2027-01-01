@@ -256,10 +256,18 @@ public sealed partial class DirectStreamController
         }
 
         var minDurSec = DirectMkvCacheHelper.ResolveMinimumValidDurationSeconds(expectedDurationSeconds);
+        var probes = 0;
         foreach (var candidate in videos)
         {
+            if (probes >= 2)
+            {
+                return (candidate, null);
+            }
+
+            probes++;
             var userAgent = candidate.Headers.TryGetValue("User-Agent", out var ua) ? ua : string.Empty;
-            var probed = await DirectMkvCacheHelper.ProbeDurationSecondsAsync(candidate.Url.AbsoluteUri, userAgent, logger, cancellationToken, candidate.Headers).ConfigureAwait(false);
+            var probed = await DirectMkvCacheHelper.ProbeDurationSecondsAsync(
+                candidate.Url.AbsoluteUri, userAgent, logger, cancellationToken, candidate.Headers, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             if (!DirectMkvCacheHelper.IsDurationValidForContent(probed, expectedDurationSeconds))
             {
                 logger.LogWarning(

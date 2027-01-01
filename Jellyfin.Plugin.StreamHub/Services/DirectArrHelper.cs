@@ -115,6 +115,7 @@ internal static partial class DirectArrHelper
                         }
                         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                         {
+                            CacheDubFailure(a.Id);
                             logger.LogDebug("DirectArrHelper dub budget expired for AniList {Id}; defaulting to sub tags.", a.Id);
                             hasDub = false;
                         }

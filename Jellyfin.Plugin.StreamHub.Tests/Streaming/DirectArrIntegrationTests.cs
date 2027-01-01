@@ -93,6 +93,21 @@ public class DirectArrIntegrationTests
         DirectStrmMigrationService.StripYear("Made in Abyss Dawn of the Deep Soul (2020)").Should().Be("Made in Abyss Dawn of the Deep Soul");
     }
 
+    [Fact]
+    public void DirectStrmMigrationService_PickBestMatch_HandlesArticlesAndUnicodeFractions()
+    {
+        var items = new[]
+        {
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(196974, "The Classroom of the Black Cat and a Witch", ["Kuroneko to Majo no Kyoushitsu"], 2026, "", null, null, false, [], AvailableEpisodes: 24),
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(178533, "Ranma ½ (2024)", ["Ranma 1/2 (2024)"], 2024, "", null, null, false, [], AvailableEpisodes: 12),
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(999, "Unrelated Slice of Life", [], 2024, "", null, null, false, [], AvailableEpisodes: 12),
+        };
+
+        DirectStrmMigrationService.PickBestMatch("The Classroom of a Black Cat and a Witch", items)?.Id.Should().Be(196974);
+        DirectStrmMigrationService.PickBestMatch("Ranma1_2 (2024)", items)?.Id.Should().Be(178533);
+        DirectStrmMigrationService.PickBestMatch("Totally Different Anime", items).Should().BeNull();
+    }
+
     [Theory]
     [InlineData("Komi Can't Communicate", "Komi Can't Communicate", true)]
     [InlineData("Komi Can't Communicate", "Komi-san wa, Komyushou desu.", false)]
@@ -170,5 +185,69 @@ public class DirectArrIntegrationTests
                 Directory.Delete(tempRoot, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public async Task DirectArrHelper_CacheDubFailure_ShortCircuitsRepeatedLookups()
+    {
+        const int animeId = 999888777;
+        DirectArrHelper.CacheDubFailure(animeId);
+        var anime = new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(
+            animeId, "Test Cached Failure", [], 2026, "", null, null, false, [], AvailableEpisodes: 12);
+
+        var hasDub = await DirectArrHelper.HasVerifiedDubAsync(
+            anime,
+            episodeNumber: 1,
+            animeSources: null,
+            NullLogger.Instance,
+            CancellationToken.None);
+
+        hasDub.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task DirectArrHelper_HasVerifiedDubAsync_ReturnsFalseAndCachesOnFailure()
+    {
+        var anime = new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(
+            999888778, "Test Timeout Show", [], 2026, "", null, null, false, [], AvailableEpisodes: 12);
+        var source = new FailingAnimeSource();
+        using var registry = new Jellyfin.Plugin.StreamHub.Features.Streaming.SourceRegistry([source]);
+
+        var first = await DirectArrHelper.HasVerifiedDubAsync(
+            anime,
+            episodeNumber: 1,
+            registry,
+            NullLogger.Instance,
+            CancellationToken.None);
+        var second = await DirectArrHelper.HasVerifiedDubAsync(
+            anime,
+            episodeNumber: 1,
+            registry,
+            NullLogger.Instance,
+            CancellationToken.None);
+
+        first.Should().BeFalse();
+        second.Should().BeFalse();
+        source.Calls.Should().BeLessThanOrEqualTo(1);
+    }
+
+    private sealed class FailingAnimeSource : Jellyfin.Plugin.StreamHub.Features.Streaming.IAnimeSource
+    {
+        public int Calls;
+        public string Id => "hianime";
+        public string Name => "Failing Test Source";
+        public Task<IReadOnlyList<Jellyfin.Plugin.StreamHub.Features.Streaming.SourceTitle>> SearchAsync(
+            string title, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Calls);
+            return Task.FromException<IReadOnlyList<Jellyfin.Plugin.StreamHub.Features.Streaming.SourceTitle>>(new TimeoutException("upstream slow"));
+        }
+        public Task<IReadOnlyList<Jellyfin.Plugin.StreamHub.Features.Streaming.SourceEpisode>> EpisodesAsync(
+            string seriesId, Jellyfin.Plugin.StreamHub.Features.Streaming.Anime anime, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<Jellyfin.Plugin.StreamHub.Features.Streaming.SourceEpisode>>([]);
+        public Task<IReadOnlyList<Jellyfin.Plugin.StreamHub.Features.Streaming.ResolvedVideo>> ResolveAsync(string episodeId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<Jellyfin.Plugin.StreamHub.Features.Streaming.ResolvedVideo>>([]);
+        public Task<IReadOnlyList<Jellyfin.Plugin.StreamHub.Features.Streaming.ResolvedVideo>> ResolveDubAsync(string episodeId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<Jellyfin.Plugin.StreamHub.Features.Streaming.ResolvedVideo>>([]);
     }
 }

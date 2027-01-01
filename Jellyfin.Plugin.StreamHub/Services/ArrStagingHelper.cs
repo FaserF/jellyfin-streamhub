@@ -171,7 +171,8 @@ internal static class ArrStagingHelper
 
                 try
                 {
-                    var sourceKey = SourceRegistry.Key(m.Id, m.Titles[0].Id);
+                    var exactTitle = m.Titles.FirstOrDefault(t => SourceRegistry.IsExact(t, anime)) ?? m.Titles[0];
+                    var sourceKey = SourceRegistry.Key(m.Id, exactTitle.Id);
                     var eps = await sourceRegistry.EpisodesAsync(sourceKey, anime, cancellationToken).ConfigureAwait(false);
                     if (eps.Count > 0)
                     {
