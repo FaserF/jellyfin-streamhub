@@ -48,11 +48,60 @@ public class EpisodeNumberRepairTests
 
     [Theory]
     [InlineData("Shangri-La.Frontier.S01E01.What.Do.You.Play.Games.For", true)]
+    [InlineData("KonoSuba.Gods.Blessing.On.This.Wonderful.World.S01E05.v2.1080p.BluRay.Dual-Audio.Opus.2.0.x265-YURASUKA", true)]
+    [InlineData("[LostYears] Show Title - S02E09 (BDRip 1080p x265 FLAC)", true)]
+    [InlineData("Show - S03E08 (BD Remux 1080p) [Dual Audio] [PMR]", true)]
+    [InlineData("Student council staff members - S01E01 - Episode 1 [WEBDL-1080p][STRM]", true)]
     [InlineData("What Do You Play Games For?", false)]
+    [InlineData("A Price for This Cursed Sword!", false)]
     [InlineData("Shangri-La Frontier", false)]
     public void IsSceneFilenameTitle_ShouldDetectDotSeparatedSceneTitles(string input, bool expected)
     {
         AnimeNfoBuilder.IsSceneFilenameTitle(input).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("KonoSuba.Gods.Blessing.On.This.Wonderful.World.S01E05.v2.1080p.BluRay.Dual-Audio.Opus.2.0.x265-YURASUKA")]
+    [InlineData("KonoSuba – Gods blessing on this wonderful world!!")]
+    public void CleanEpisodeNfo_ShouldStripPoisonedTitleAndEnsureUnlocked(string poisonedTitle)
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"streamhub-epnfo-poison-{Path.GetRandomFileName()}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var nfoPath = Path.Combine(tmpDir, "S01E05.nfo");
+            File.WriteAllText(nfoPath, $"""
+                <?xml version="1.0" encoding="utf-8" standalone="yes"?>
+                <episodedetails>
+                  <title>{poisonedTitle}</title>
+                  <originaltitle>{poisonedTitle}</originaltitle>
+                  <season>1</season>
+                  <episode>5</episode>
+                </episodedetails>
+                """);
+
+            EpisodeNumberRepairHelper.CleanEpisodeNfo(
+                nfoPath,
+                1,
+                5,
+                missingNumbers: false,
+                seriesImdbId: null,
+                out _,
+                out var strippedPrefix,
+                out var modified,
+                showTitle: "KonoSuba – Gods blessing on this wonderful world!!");
+
+            modified.Should().BeTrue();
+            strippedPrefix.Should().BeTrue();
+            var content = File.ReadAllText(nfoPath);
+            content.Should().NotContain("<title>");
+            content.Should().NotContain("<originaltitle>");
+            content.Should().Contain("<lockdata>false</lockdata>");
+        }
+        finally
+        {
+            Directory.Delete(tmpDir, true);
+        }
     }
 
     [Fact]

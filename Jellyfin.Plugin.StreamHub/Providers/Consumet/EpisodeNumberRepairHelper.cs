@@ -26,7 +26,7 @@ namespace Jellyfin.Plugin.StreamHub.Providers.Consumet;
 /// </summary>
 internal static partial class EpisodeNumberRepairHelper
 {
-    private const int MaxRefreshesPerRun = 150;
+    private const int MaxRefreshesPerRun = 250;
     private const int MaxRefreshConcurrency = 2;
 
     [GeneratedRegex(@"(?:^|[\s._\-\[\(])S(?<season>\d{1,2})[\s._\-]*E(?<ep>\d{1,3})(?:$|[\s._\-\]\)])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -79,7 +79,8 @@ internal static partial class EpisodeNumberRepairHelper
         string? seriesImdbId,
         out bool removedSeriesImdb,
         out bool strippedTitlePrefix,
-        out bool modified)
+        out bool modified,
+        string? showTitle = null)
     {
         removedSeriesImdb = false;
         strippedTitlePrefix = false;
@@ -120,6 +121,7 @@ internal static partial class EpisodeNumberRepairHelper
             }
         }
 
+        var removedPoisonedTitle = false;
         foreach (var tagName in new[] { "title", "originaltitle" })
         {
             var titleEl = root.Element(tagName);
@@ -132,8 +134,32 @@ internal static partial class EpisodeNumberRepairHelper
             var stripped = AnimeNfoBuilder.StripEpisodeCodePrefix(rawTitle);
             if (!string.IsNullOrWhiteSpace(stripped) && !string.Equals(stripped, rawTitle, StringComparison.Ordinal))
             {
+                rawTitle = stripped;
                 titleEl.Value = stripped;
                 strippedTitlePrefix = true;
+                modified = true;
+            }
+
+            if (AnimeNfoBuilder.IsSceneFilenameTitle(rawTitle) ||
+                AnimeNfoBuilder.IsGenericOrBrokenEpisodeTitle(rawTitle, showTitle))
+            {
+                titleEl.Remove();
+                strippedTitlePrefix = true;
+                removedPoisonedTitle = true;
+                modified = true;
+            }
+        }
+
+        if (removedPoisonedTitle)
+        {
+            if (lockEl == null)
+            {
+                root.Add(new XElement("lockdata", "false"));
+                modified = true;
+            }
+            else if (!string.Equals(lockEl.Value.Trim(), "false", StringComparison.OrdinalIgnoreCase))
+            {
+                lockEl.Value = "false";
                 modified = true;
             }
         }
@@ -177,6 +203,7 @@ internal static partial class EpisodeNumberRepairHelper
         IDirectoryService? directoryService = null)
     {
         var repaired = 0;
+        var urgentRefresh = new List<(Episode Episode, bool ReplaceAllMetadata)>();
         var highPriorityRefresh = new List<(Episode Episode, bool ReplaceAllMetadata)>();
         var normalRefresh = new List<(Episode Episode, bool ReplaceAllMetadata)>();
         var seriesImdbCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
@@ -262,7 +289,8 @@ internal static partial class EpisodeNumberRepairHelper
                             seriesImdbId,
                             out nfoRemovedImdb,
                             out nfoStrippedPrefix,
-                            out nfoModified);
+                            out nfoModified,
+                            showTitle);
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
@@ -314,10 +342,13 @@ internal static partial class EpisodeNumberRepairHelper
 
                 if (needsRefresh && providerManager != null && directoryService != null)
                 {
-                    var isHighPriority = (missingNumbers && hasParsed) || badTitle || hadPoisonedSeriesImdb || dbHasPrefixedTitle || nfoStrippedPrefix;
-                    if (isHighPriority)
+                    if ((missingNumbers && hasParsed) || badTitle)
                     {
-                        highPriorityRefresh.Add((ep, (missingNumbers && hasParsed) || badTitle || hadPoisonedSeriesImdb));
+                        urgentRefresh.Add((ep, true));
+                    }
+                    else if (hadPoisonedSeriesImdb || dbHasPrefixedTitle || nfoStrippedPrefix)
+                    {
+                        highPriorityRefresh.Add((ep, hadPoisonedSeriesImdb));
                     }
                     else
                     {
@@ -326,7 +357,8 @@ internal static partial class EpisodeNumberRepairHelper
                 }
             }
 
-            var refreshQueue = highPriorityRefresh
+            var refreshQueue = urgentRefresh
+                .Concat(highPriorityRefresh)
                 .Concat(normalRefresh)
                 .Take(MaxRefreshesPerRun)
                 .ToList();

@@ -232,6 +232,10 @@ internal static class AnimeNfoBuilder
         return string.IsNullOrWhiteSpace(stripped) ? null : stripped;
     }
 
+    private static readonly System.Text.RegularExpressions.Regex ReleaseTokenRx = new(
+        @"(?:\b(?:2160p|1080p|720p|480p|Blu-?Ray|BDRip|BD\s+Remux|WEB-?DL|WEBRip|HDTV|REMUX|x264|x265|HEVC|H\.?26[45]|FLAC|Opus|AAC|DDP\d*(?:\.\d)?|AC3|Dual[- ]Audio|Multi[- ]Audio|MSubs|VOSTFR|UNCENSORED)\b|\[STRM\]|\[[0-9A-F]{8}\])",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
     internal static bool IsSceneFilenameTitle(string? title)
     {
         if (string.IsNullOrWhiteSpace(title))
@@ -240,10 +244,30 @@ internal static class AnimeNfoBuilder
         }
 
         var t = title.Trim();
-        return System.Text.RegularExpressions.Regex.IsMatch(
+        if (System.Text.RegularExpressions.Regex.IsMatch(
+                t,
+                @"^[^\s]+\.S\d{1,2}E\d{1,3}\.[^\s]+",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        {
+            return true;
+        }
+
+        var hasEpisodeCode = System.Text.RegularExpressions.Regex.IsMatch(
             t,
-            @"^[^\s]+\.S\d{1,2}E\d{1,3}\.[^\s]+",
+            @"\bS\d{1,2}E\d{1,3}\b",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var hasFansubPrefix = System.Text.RegularExpressions.Regex.IsMatch(
+            t,
+            @"^\[[^\]]{2,25}\]\s+.+\s-\s*(?:S?\d{1,2}E\d{1,3}|\d{1,3})\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var releaseTokenCount = ReleaseTokenRx.Matches(t).Count;
+
+        if ((hasEpisodeCode || hasFansubPrefix) && releaseTokenCount >= 1)
+        {
+            return true;
+        }
+
+        return releaseTokenCount >= 2;
     }
 
     internal static string BuildEpisodeNfo(
