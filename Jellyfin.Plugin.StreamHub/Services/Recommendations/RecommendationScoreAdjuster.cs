@@ -19,7 +19,11 @@ public static class RecommendationScoreAdjuster
     public const double UnwatchedSequelPenalty = -12.0;
 
     private static readonly Regex SequelMovieRegex = new(
-        @"\b(?:Part\s*(?:[2-9]|II|III|IV|V)|Chapter\s*(?:[2-9]|II|III|IV)|Movie\s*(?:[2-9]|II|III))\b",
+        @"\b(?:Part\s*(?:[2-9]|Two|Three|Four|Five|II|III|IV|V)|Chapter\s*(?:[2-9]|Two|Three|Four|II|III|IV)|Movie\s*(?:[2-9]|II|III)|Vol\.?\s*(?:[2-9]|II|III|IV))\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex TrailingSequelNumberRegex = new(
+        @"^(?<base>\S.{2,}?)\s+(?:[2-5]|II|III|IV)(?:\s*[:\-–—].*|\s*)$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
@@ -88,7 +92,8 @@ public static class RecommendationScoreAdjuster
     }
 
     /// <summary>
-    /// Penalizes Part 2+/Chapter 2+/Movie 2+ sequel movies when the parent franchise is not in the user's owned library.
+    /// Penalizes sequel movies (Part/Chapter/Movie/Vol 2+ or bare trailing 2-5/II-IV)
+    /// when the parent franchise is not in the user's owned library.
     /// </summary>
     public static double ComputeUnwatchedSequelPenalty(
         string title,
@@ -100,7 +105,9 @@ public static class RecommendationScoreAdjuster
             return 0.0;
         }
 
-        if (!SequelMovieRegex.IsMatch(title))
+        var seqMatch = SequelMovieRegex.Match(title);
+        var trailingMatch = TrailingSequelNumberRegex.Match(title);
+        if (!seqMatch.Success && !trailingMatch.Success)
         {
             return 0.0;
         }
@@ -111,7 +118,59 @@ public static class RecommendationScoreAdjuster
             return 0.0;
         }
 
+        if (trailingMatch.Success)
+        {
+            var baseKey = RecommendationGenreHelpers.NormalizeFranchiseKey(trailingMatch.Groups["base"].Value);
+            if (!string.IsNullOrEmpty(baseKey) && profile.OwnedFranchiseKeys.Contains(baseKey))
+            {
+                return 0.0;
+            }
+        }
+
         return UnwatchedSequelPenalty;
+    }
+
+    /// <summary>
+    /// Applies a soft rating quality adjustment for movies: penalizes sub-7.2 titles
+    /// and rewards well-voted 7.5+ movies so single-seed mediocre movies don't crowd out top picks.
+    /// </summary>
+    public static double ComputeMovieRatingQualityAdjustment(
+        string mediaType,
+        double? rating,
+        int voteCount)
+    {
+        if (!string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase) || !rating.HasValue)
+        {
+            return 0.0;
+        }
+
+        if (rating.Value < 7.2)
+        {
+            return -Math.Min(8.0, (7.2 - rating.Value) * 10.0);
+        }
+
+        if (rating.Value >= 7.5 && voteCount >= 200)
+        {
+            return Math.Min(6.0, (rating.Value - 7.3) * 6.0);
+        }
+
+        return 0.0;
+    }
+
+    /// <summary>
+    /// Computes the balanced Seerr seed boost scaling with the number of distinct matched seeds.
+    /// </summary>
+    public static double ComputeSeedBoost(bool fromSeedRecommendation, int matchedSeedCount)
+    {
+        if (matchedSeedCount <= 0 && !fromSeedRecommendation)
+        {
+            return 0.0;
+        }
+
+        var extraSeeds = Math.Max(0, matchedSeedCount - 1);
+        return fromSeedRecommendation
+            ? 8.0 + Math.Min(6.0, extraSeeds * 3.0)
+            : 5.0 + Math.Min(4.0, extraSeeds * 2.0);
     }
 
     /// <summary>
@@ -125,10 +184,12 @@ public static class RecommendationScoreAdjuster
         int voteCount,
         UserTasteProfile profile,
         UserRecommendationPreferences? prefs,
-        int? currentYearUtc = null)
+        int? currentYearUtc = null,
+        double? rating = null)
         => ComputeLongSeriesPreferenceBoost(mediaType, episodeCount, prefs)
            + ComputeEraDistancePenalty(year, voteCount, profile, currentYearUtc)
-           + ComputeUnwatchedSequelPenalty(title, mediaType, profile);
+           + ComputeUnwatchedSequelPenalty(title, mediaType, profile)
+           + ComputeMovieRatingQualityAdjustment(mediaType, rating, voteCount);
 
     /// <summary>
     /// Proportionally interleaves anime and live-action picks using relative order within each bucket

@@ -35,27 +35,11 @@ public partial class UserTasteProfileService
         }
     }
 
-    private static string? TryInferItemLanguage(BaseItem item)
+    internal static string? TryInferItemLanguage(BaseItem item)
     {
         if (!string.IsNullOrWhiteSpace(item.PreferredMetadataLanguage))
         {
-            return item.PreferredMetadataLanguage.Trim().ToLowerInvariant();
-        }
-
-        try
-        {
-            var streams = item.GetMediaStreams();
-            var audio = streams?.FirstOrDefault(s =>
-                s.Type == MediaBrowser.Model.Entities.MediaStreamType.Audio &&
-                !string.IsNullOrWhiteSpace(s.Language));
-            if (!string.IsNullOrWhiteSpace(audio?.Language))
-            {
-                return NormalizeIsoLanguage(audio.Language);
-            }
-        }
-        catch
-        {
-            // Media streams may be unavailable for stubs/tests.
+            return NormalizeIsoLanguage(item.PreferredMetadataLanguage);
         }
 
         if (item.Tags != null)

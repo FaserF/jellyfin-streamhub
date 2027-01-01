@@ -124,7 +124,7 @@ public sealed partial class SeerrDiscoveryScorer
             {
                 var ranked = ScoreWithTasteEngine(item, genres, isAnime, tmdbId, Array.Empty<string>(), tasteSummary, profileConfig, null);
                 var adjust = RecommendationScoreAdjuster.ComputeTotalAdjustment(
-                    item.Title, normType == "movie" ? "movie" : "series", item.Year, null, item.VoteCount ?? 0, profile, userPrefs);
+                    item.Title, normType == "movie" ? "movie" : "series", item.Year, null, item.VoteCount ?? 0, profile, userPrefs, rating: item.Rating);
                 var isUnverifiedConsumet = string.Equals(item.Source, "consumet", StringComparison.OrdinalIgnoreCase) && !item.Rating.HasValue && genres.Count == 0;
                 var zeroMatchPenalty = string.IsNullOrWhiteSpace(seedTitle) && !isAnime && profile.GenreWeights.Count >= 3 && ranked.NormalizedGenres.Count > 0 &&
                                        TasteProfileHelpers.ComputeGenreAffinity(genres, profile.GenreWeights) < 0.05 ? -10.0 : 0.0;
@@ -141,7 +141,7 @@ public sealed partial class SeerrDiscoveryScorer
             }
             else
             {
-                entry.Score += Math.Max(4.0, baseBonus * 0.35);
+                entry.Score += Math.Max(2.0, baseBonus * 0.35);
                 if (isRec) entry.FromSeedRecommendation = true;
             }
 
@@ -202,8 +202,8 @@ public sealed partial class SeerrDiscoveryScorer
 
             foreach (var res in await Task.WhenAll(seedTasks).ConfigureAwait(false))
             {
-                foreach (var r in res.recs) AddCandidate(r, 14.0, res.Title, isRec: true);
-                foreach (var s in res.sim) AddCandidate(s, 8.0, res.Title, isRec: false);
+                foreach (var r in res.recs) AddCandidate(r, 8.0, res.Title, isRec: true);
+                foreach (var s in res.sim) AddCandidate(s, 5.0, res.Title, isRec: false);
             }
         }
 
@@ -223,7 +223,7 @@ public sealed partial class SeerrDiscoveryScorer
             var mGenre = topGenreNames.Select(g => CanonicalGenreToTmdbMovieId.TryGetValue(g, out var id) ? (int?)id : null).FirstOrDefault(id => id.HasValue);
             if (mGenre.HasValue)
             {
-                discoverTasks.Add(FetchDiscoverAsync("movie", config, cancellationToken, 1, mGenre.Value.ToString(CultureInfo.InvariantCulture), minEraYear, 7.0, null, "vote_average.desc", 4.0));
+                discoverTasks.Add(FetchDiscoverAsync("movie", config, cancellationToken, 1, mGenre.Value.ToString(CultureInfo.InvariantCulture), minEraYear, 7.3, null, "vote_average.desc", 4.0));
             }
         }
 
@@ -336,8 +336,8 @@ public sealed partial class SeerrDiscoveryScorer
                 var ranked = ScoreWithTasteEngine(c.Item, c.Genres, c.IsAnime, tmdbId, c.StreamingProviders, tasteSummary, profileConfig, c.EpisodeCount);
                 var normMediaType = string.Equals(c.Item.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "series";
                 var adjust = RecommendationScoreAdjuster.ComputeTotalAdjustment(
-                    c.Item.Title, normMediaType, c.Item.Year, c.EpisodeCount, c.Item.VoteCount ?? 0, profile, userPrefs);
-                var seedBoost = c.FromSeedRecommendation ? 14.0 : (c.MatchedSeeds.Count > 0 ? 8.0 : 0.0);
+                    c.Item.Title, normMediaType, c.Item.Year, c.EpisodeCount, c.Item.VoteCount ?? 0, profile, userPrefs, rating: c.Item.Rating);
+                var seedBoost = RecommendationScoreAdjuster.ComputeSeedBoost(c.FromSeedRecommendation, c.MatchedSeeds.Count);
                 var providerAdj = policy == "demote" && HasSubscribedProvider(c.StreamingProviders, profileConfig.SubscribedStreamingProviders)
                     ? TasteScorer.SubscribedProviderDemotePenalty
                     : 0.0;

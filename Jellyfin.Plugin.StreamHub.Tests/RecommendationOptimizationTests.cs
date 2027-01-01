@@ -146,11 +146,63 @@ public class RecommendationOptimizationTests
     {
         var profile = new UserTasteProfile();
         profile.OwnedFranchiseKeys.Add(FaserF.Jellyfin.Common.Recommendations.RecommendationGenreHelpers.NormalizeFranchiseKey("Harry Potter and the Deathly Hallows: Part 1"));
+        profile.OwnedFranchiseKeys.Add(FaserF.Jellyfin.Common.Recommendations.RecommendationGenreHelpers.NormalizeFranchiseKey("Iron Man"));
 
         Assert.Equal(-12.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("Pretty Guardian Sailor Moon Eternal Part 2", "movie", profile));
         Assert.Equal(-12.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("Dune Chapter 2", "movie", profile));
+        Assert.Equal(-12.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("Dune: Part Two", "movie", profile));
+        Assert.Equal(-12.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("Terminator 2: Judgment Day", "movie", profile));
+        Assert.Equal(-12.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("John Wick 3 - Parabellum", "movie", profile));
+        Assert.Equal(-12.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("Rocky III", "movie", profile));
+        Assert.Equal(-12.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("Kill Bill: Vol. 2", "movie", profile));
+        Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("Iron Man 2", "movie", profile));
         Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("Harry Potter and the Deathly Hallows: Part 2", "movie", profile));
         Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("Attack on Titan Part 2", "series", profile));
+        Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("Big Hero 6", "movie", profile));
+        Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("District 9", "movie", profile));
+        Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("Blade Runner 2049", "movie", profile));
+        Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("12 Angry Men", "movie", profile));
+        Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("Upgrade", "movie", profile));
+    }
+
+    [Fact]
+    public void UnwatchedSequelPenalty_PenalizesUnownedIronMan2()
+    {
+        var profile = new UserTasteProfile();
+        Assert.Equal(-12.0, RecommendationScoreAdjuster.ComputeUnwatchedSequelPenalty("Iron Man 2", "movie", profile));
+    }
+
+    [Fact]
+    public void MovieRatingAndSeedBoost_BalancesQualityAgainstSingleSeed()
+    {
+        var darkestAdj = RecommendationScoreAdjuster.ComputeMovieRatingQualityAdjustment("movie", 7.01, 2800);
+        var upgradeAdj = RecommendationScoreAdjuster.ComputeMovieRatingQualityAdjustment("movie", 7.51, 4500);
+        Assert.True(darkestAdj < -1.5 && darkestAdj > -2.5, $"Expected ~-1.9, got {darkestAdj}");
+        Assert.True(upgradeAdj > 1.0 && upgradeAdj < 1.5, $"Expected ~+1.26, got {upgradeAdj}");
+        Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeMovieRatingQualityAdjustment("series", 6.5, 1000));
+        Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeMovieRatingQualityAdjustment("movie", 7.35, 500));
+        Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeMovieRatingQualityAdjustment("movie", 8.0, 50));
+
+        Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeSeedBoost(false, 0));
+        Assert.Equal(8.0, RecommendationScoreAdjuster.ComputeSeedBoost(true, 1));
+        Assert.Equal(11.0, RecommendationScoreAdjuster.ComputeSeedBoost(true, 2));
+        Assert.Equal(14.0, RecommendationScoreAdjuster.ComputeSeedBoost(true, 3));
+        Assert.Equal(14.0, RecommendationScoreAdjuster.ComputeSeedBoost(true, 5));
+        Assert.Equal(5.0, RecommendationScoreAdjuster.ComputeSeedBoost(false, 1));
+        Assert.Equal(7.0, RecommendationScoreAdjuster.ComputeSeedBoost(false, 2));
+        Assert.Equal(9.0, RecommendationScoreAdjuster.ComputeSeedBoost(false, 3));
+    }
+
+    [Fact]
+    public void TryInferItemLanguage_NormalizesMetadataAndTagsWithoutDb()
+    {
+        var jpnItem = new Series { Id = Guid.NewGuid(), Name = "Show A", PreferredMetadataLanguage = "jpn" };
+        var tagItem = new Series { Id = Guid.NewGuid(), Name = "Show B", Tags = new[] { "drama", "lang:ger" } };
+        var noneItem = new Series { Id = Guid.NewGuid(), Name = "Show C" };
+
+        Assert.Equal("ja", UserTasteProfileService.TryInferItemLanguage(jpnItem));
+        Assert.Equal("de", UserTasteProfileService.TryInferItemLanguage(tagItem));
+        Assert.Null(UserTasteProfileService.TryInferItemLanguage(noneItem));
     }
 
     [Fact]

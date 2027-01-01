@@ -39,7 +39,7 @@ public partial class UserTasteProfileService
 
     internal static bool IsLikelyAnimeItem(BaseItem item, IReadOnlyList<string> genres, IReadOnlyList<string> tags)
     {
-        var itemLang = TryInferLanguageNoDb(item);
+        var itemLang = TryInferItemLanguage(item);
         if (TasteProfileHelpers.IsLikelyAnime(genres, itemLang, item.Path, null))
         {
             return true;
@@ -61,27 +61,6 @@ public partial class UserTasteProfileService
         }
 
         return tags.Any(t => AnimeTags.Contains(t));
-    }
-
-    private static string? TryInferLanguageNoDb(BaseItem item)
-    {
-        if (!string.IsNullOrWhiteSpace(item.PreferredMetadataLanguage))
-        {
-            return NormalizeIsoLanguage(item.PreferredMetadataLanguage);
-        }
-
-        if (item.Tags != null)
-        {
-            foreach (var tag in item.Tags)
-            {
-                if (tag.StartsWith("lang:", StringComparison.OrdinalIgnoreCase))
-                {
-                    return NormalizeIsoLanguage(tag[5..]);
-                }
-            }
-        }
-
-        return null;
     }
 
     private static DateTimeOffset? ToUtcOffset(DateTime? dt)
