@@ -103,15 +103,23 @@ public class LibraryMetadataRepairTask : IScheduledTask
             !string.Equals(canonicalTvRoots[0], animekaiTvRoot, StringComparison.OrdinalIgnoreCase))
         {
             var dupSw = Stopwatch.StartNew();
-            var preloadedIds = BuildSeriesIdLookup();
-            var consolidateRoots = new[] { canonicalTvRoots[0], animekaiTvRoot };
+            var preloadedSeries = LibraryQueryHelper.GetItemsPaged(
+                _libraryManager,
+                new MediaBrowser.Controller.Entities.InternalItemsQuery
+                {
+                    IncludeItemTypes = new[] { BaseItemKind.Series },
+                    IsVirtualItem = false,
+                    Recursive = true
+                }).OfType<Series>().ToList();
+            var preloadedIds = BuildSeriesIdLookup(preloadedSeries);
+            var consolidateRoots = CanonicalTvRootHelper.DeduplicateCanonicalPaths(new[] { canonicalTvRoots[0], animekaiTvRoot });
             var (mergedFiles, removedCrossDups, removedDirs) = CanonicalTvRootHelper.ConsolidateDuplicateSeriesFolders(
                 consolidateRoots,
                 _logger,
                 dryRun: config.HygieneDryRun,
                 preloadedIds: preloadedIds);
-            var prunedEmbyOverlap = config.HygieneDryRun ? 0 : RemoveAnimeKaiDuplicatesOfSameLibraryEmbySeries(animekaiTvRoot);
-            var prunedDb = config.HygieneDryRun ? 0 : PruneMissingAnimeKaiDbItems(animekaiTvRoot);
+            var prunedEmbyOverlap = config.HygieneDryRun ? 0 : RemoveAnimeKaiDuplicatesOfSameLibraryEmbySeries(animekaiTvRoot, preloadedSeries);
+            var prunedDb = config.HygieneDryRun ? 0 : PruneMissingAnimeKaiDbItems(animekaiTvRoot, preloadedSeries);
             _logger.LogInformation(
                 "Phase 0.5 (DuplicateSeriesConsolidation) finished in {ElapsedMs}ms (merged={Merged}, removedDups={Dups}, removedDirs={Dirs}, embyOverlap={EmbyOverlap}, prunedDb={Pruned}).",
                 dupSw.ElapsedMilliseconds,
@@ -248,15 +256,9 @@ public class LibraryMetadataRepairTask : IScheduledTask
         return updated;
     }
 
-    private Dictionary<string, CanonicalTvRootHelper.SeriesIds> BuildSeriesIdLookup()
+    private Dictionary<string, CanonicalTvRootHelper.SeriesIds> BuildSeriesIdLookup(IReadOnlyList<Series> seriesList)
     {
         var map = new Dictionary<string, CanonicalTvRootHelper.SeriesIds>(StringComparer.OrdinalIgnoreCase);
-        var seriesList = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
-        {
-            IncludeItemTypes = new[] { BaseItemKind.Series },
-            IsVirtualItem = false,
-            Recursive = true
-        }).OfType<Series>();
 
         foreach (var s in seriesList)
         {
@@ -280,7 +282,7 @@ public class LibraryMetadataRepairTask : IScheduledTask
         return map;
     }
 
-    private int RemoveAnimeKaiDuplicatesOfSameLibraryEmbySeries(string animekaiTvRoot)
+    private int RemoveAnimeKaiDuplicatesOfSameLibraryEmbySeries(string animekaiTvRoot, IReadOnlyList<Series> seriesList)
     {
         var akPrefix = Path.TrimEndingDirectorySeparator(animekaiTvRoot).Replace('\\', '/') + "/";
         var sharedEmbyPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -314,13 +316,6 @@ public class LibraryMetadataRepairTask : IScheduledTask
         {
             return 0;
         }
-
-        var seriesList = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
-        {
-            IncludeItemTypes = new[] { BaseItemKind.Series },
-            IsVirtualItem = false,
-            Recursive = true
-        }).OfType<Series>().ToList();
 
         var embyIdKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var s in seriesList)
@@ -375,16 +370,18 @@ public class LibraryMetadataRepairTask : IScheduledTask
         return removed;
     }
 
-    private int PruneMissingAnimeKaiDbItems(string animekaiTvRoot)
+    private int PruneMissingAnimeKaiDbItems(string animekaiTvRoot, IReadOnlyList<Series> seriesList)
     {
         var prefix = Path.TrimEndingDirectorySeparator(animekaiTvRoot).Replace('\\', '/') + "/";
         var removed = 0;
-        var episodes = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
-        {
-            IncludeItemTypes = new[] { BaseItemKind.Episode },
-            IsVirtualItem = false,
-            Recursive = true
-        }).OfType<Episode>().ToList();
+        var episodes = LibraryQueryHelper.GetItemsPaged(
+            _libraryManager,
+            new MediaBrowser.Controller.Entities.InternalItemsQuery
+            {
+                IncludeItemTypes = new[] { BaseItemKind.Episode },
+                IsVirtualItem = false,
+                Recursive = true
+            }).OfType<Episode>().ToList();
 
         foreach (var ep in episodes)
         {
@@ -403,13 +400,6 @@ public class LibraryMetadataRepairTask : IScheduledTask
                 _logger.LogDebug(ex, "Could not prune missing AnimeKai episode DB item {Path}", ep.Path);
             }
         }
-
-        var seriesList = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
-        {
-            IncludeItemTypes = new[] { BaseItemKind.Series },
-            IsVirtualItem = false,
-            Recursive = true
-        }).OfType<Series>().ToList();
 
         foreach (var s in seriesList)
         {

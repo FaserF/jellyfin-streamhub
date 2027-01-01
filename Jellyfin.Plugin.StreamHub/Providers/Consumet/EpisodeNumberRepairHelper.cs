@@ -210,12 +210,14 @@ internal static partial class EpisodeNumberRepairHelper
 
         try
         {
-            var episodes = libraryManager.GetItemList(new InternalItemsQuery
-            {
-                IncludeItemTypes = new[] { BaseItemKind.Episode },
-                IsVirtualItem = false,
-                Recursive = true
-            }).OfType<Episode>().ToList();
+            var episodes = Jellyfin.Plugin.StreamHub.Services.LibraryQueryHelper.GetItemsPaged(
+                libraryManager,
+                new InternalItemsQuery
+                {
+                    IncludeItemTypes = new[] { BaseItemKind.Episode },
+                    IsVirtualItem = false,
+                    Recursive = true
+                }).OfType<Episode>().ToList();
 
             foreach (var ep in episodes)
             {

@@ -96,12 +96,14 @@ internal static partial class AnimeInlineSpecialsLinker
         Dictionary<string, SeriesDbIndex>? dbIndex = null;
         if (libraryManager != null)
         {
-            allDbEpisodes = libraryManager.GetItemList(new InternalItemsQuery
-            {
-                IncludeItemTypes = new[] { BaseItemKind.Episode },
-                IsVirtualItem = false,
-                Recursive = true
-            }).OfType<Episode>().ToList();
+            allDbEpisodes = LibraryQueryHelper.GetItemsPaged(
+                libraryManager,
+                new InternalItemsQuery
+                {
+                    IncludeItemTypes = new[] { BaseItemKind.Episode },
+                    IsVirtualItem = false,
+                    Recursive = true
+                }).OfType<Episode>().ToList();
             dbIndex = BuildLibrarySeriesIndex(libraryManager, allDbEpisodes);
         }
 

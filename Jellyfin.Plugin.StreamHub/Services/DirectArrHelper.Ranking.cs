@@ -113,4 +113,73 @@ internal static partial class DirectArrHelper
             .Select(x => x.Item)
             .ToList();
     }
+
+    private static string NormalizeForMatch(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return string.Empty;
+        }
+
+        var chars = input.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray();
+        return new string(chars);
+    }
+
+    private static readonly HashSet<string> TitleStopWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "the", "and", "for", "with", "from", "into", "that", "this", "season", "part"
+    };
+
+    /// <summary>
+    /// Validates that an external anime search candidate meaningfully matches the requested title
+    /// (preventing false grabs such as matching an unrelated series via AniList search fallbacks).
+    /// </summary>
+    internal static bool IsTitleMatch(string? query, string? candidateTitle)
+    {
+        var qNorm = NormalizeForMatch(query);
+        var cNorm = NormalizeForMatch(candidateTitle);
+        if (string.IsNullOrEmpty(qNorm) || string.IsNullOrEmpty(cNorm))
+        {
+            return false;
+        }
+
+        if (cNorm == qNorm)
+        {
+            return true;
+        }
+
+        // Never treat purely numeric or ultra-short queries (e.g. Sonarr absolute episode q=02)
+        // as substring matches against unrelated titles like "Orguss 02".
+        var isNumericQuery = qNorm.All(char.IsDigit);
+        if (isNumericQuery || qNorm.Length < 3)
+        {
+            return false;
+        }
+
+        if (cNorm.Contains(qNorm, StringComparison.Ordinal) || qNorm.Contains(cNorm, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        static string[] Tokenize(string s) =>
+            Regex.Split(s.ToLowerInvariant(), @"[^a-z0-9]+")
+                .Where(t => t.Length >= 2 && !TitleStopWords.Contains(t))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+        var qTokens = Tokenize(query!);
+        var cTokens = Tokenize(candidateTitle!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (qTokens.Length == 0 || cTokens.Count == 0)
+        {
+            return false;
+        }
+
+        var matched = qTokens.Count(t => cTokens.Contains(t));
+        if (qTokens.Length == 1)
+        {
+            return matched == 1;
+        }
+
+        return matched >= (qTokens.Length + 1) / 2;
+    }
 }

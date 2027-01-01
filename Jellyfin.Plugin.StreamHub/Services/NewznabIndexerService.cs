@@ -106,9 +106,12 @@ public partial class NewznabIndexerService
         CancellationToken cancellationToken)
     {
         var resolvedQuery = string.IsNullOrWhiteSpace(query) ? query : CleanExternalTitle(query);
-        if (string.IsNullOrWhiteSpace(resolvedQuery))
+        var isJunkNumericQuery = !string.IsNullOrWhiteSpace(resolvedQuery) &&
+            (resolvedQuery.All(c => char.IsDigit(c) || char.IsWhiteSpace(c)) || resolvedQuery.Length < 2);
+        if (string.IsNullOrWhiteSpace(resolvedQuery) || isJunkNumericQuery)
         {
-            resolvedQuery = await ResolveTitleFromExternalIdAsync(tvdbId, imdbId, tmdbId, mode, config, cancellationToken).ConfigureAwait(false);
+            var fromIds = await ResolveTitleFromExternalIdAsync(tvdbId, imdbId, tmdbId, mode, config, cancellationToken).ConfigureAwait(false);
+            resolvedQuery = !string.IsNullOrWhiteSpace(fromIds) ? fromIds : (isJunkNumericQuery ? null : resolvedQuery);
         }
         else if ((!string.IsNullOrWhiteSpace(tvdbId) || !string.IsNullOrWhiteSpace(imdbId) || !string.IsNullOrWhiteSpace(tmdbId))
                  && string.IsNullOrWhiteSpace(GetCachedExternalYear(tvdbId, imdbId, tmdbId)))

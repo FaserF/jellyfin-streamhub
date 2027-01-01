@@ -385,11 +385,13 @@ internal static class AnimeKaiNfoReader
     {
         try
         {
-            var items = libraryManager.GetItemList(new InternalItemsQuery
-            {
-                IncludeItemTypes = new[] { BaseItemKind.Series, BaseItemKind.Season, BaseItemKind.Episode, BaseItemKind.Movie },
-                Recursive = true
-            });
+            var items = Jellyfin.Plugin.StreamHub.Services.LibraryQueryHelper.GetItemsPaged(
+                libraryManager,
+                new InternalItemsQuery
+                {
+                    IncludeItemTypes = new[] { BaseItemKind.Series, BaseItemKind.Season, BaseItemKind.Episode, BaseItemKind.Movie },
+                    Recursive = true
+                });
 
             if (items == null || items.Count == 0)
             {

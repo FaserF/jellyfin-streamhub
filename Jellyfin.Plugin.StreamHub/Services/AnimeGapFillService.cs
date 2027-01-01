@@ -61,12 +61,14 @@ public sealed partial class AnimeGapFillService
 
     public async Task<GapFillSummary> RunAsync(PluginConfiguration config, CancellationToken cancellationToken = default)
     {
-        var seriesList = _libraryManager.GetItemList(new InternalItemsQuery
-        {
-            IncludeItemTypes = new[] { BaseItemKind.Series },
-            Recursive = true,
-            IsVirtualItem = false
-        }).OfType<Series>().Where(s => !string.IsNullOrWhiteSpace(s.Path) && Directory.Exists(s.Path)).ToList();
+        var seriesList = LibraryQueryHelper.GetItemsPaged(
+            _libraryManager,
+            new InternalItemsQuery
+            {
+                IncludeItemTypes = new[] { BaseItemKind.Series },
+                Recursive = true,
+                IsVirtualItem = false
+            }).OfType<Series>().Where(s => !string.IsNullOrWhiteSpace(s.Path) && Directory.Exists(s.Path)).ToList();
 
         var removedFills = 0;
         var removedDubs = 0;

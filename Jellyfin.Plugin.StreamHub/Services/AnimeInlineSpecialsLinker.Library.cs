@@ -237,12 +237,14 @@ internal static partial class AnimeInlineSpecialsLinker
         CancellationToken cancellationToken,
         IReadOnlyList<Episode>? preloadedEpisodes)
     {
-        var allEpisodes = preloadedEpisodes ?? libraryManager.GetItemList(new InternalItemsQuery
-        {
-            IncludeItemTypes = new[] { BaseItemKind.Episode },
-            IsVirtualItem = false,
-            Recursive = true
-        }).OfType<Episode>().ToList();
+        var allEpisodes = preloadedEpisodes ?? LibraryQueryHelper.GetItemsPaged(
+            libraryManager,
+            new InternalItemsQuery
+            {
+                IncludeItemTypes = new[] { BaseItemKind.Episode },
+                IsVirtualItem = false,
+                Recursive = true
+            }).OfType<Episode>().ToList();
 
         if (allEpisodes.Count == 0)
         {

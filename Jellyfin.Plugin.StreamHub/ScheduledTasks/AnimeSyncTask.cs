@@ -75,20 +75,20 @@ public class AnimeSyncTask : IScheduledTask
             _logger.LogInformation("StreamHub sync completed: {Count} items synced across active providers.", result.TotalEpisodesSynced);
 
             var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
-            var localTvRoots = new[] { "/data/merged/tv", "/data/tv" };
-            var strmRoots = new[]
+            var localTvRoots = CanonicalTvRootHelper.DeduplicateCanonicalPaths(new[] { "/data/merged/tv", "/data/tv" });
+            var strmRoots = CanonicalTvRootHelper.DeduplicateCanonicalPaths(new[]
             {
                 !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? System.IO.Path.Combine(config.DedicatedStoragePath.Trim(), "tv") : "/data/animekai/tv",
                 !string.IsNullOrWhiteSpace(config.TvStoragePath) ? config.TvStoragePath.Trim() : "/data/streams/tv",
                 "/data/streams/dexter/tv"
-            };
-            var movieStrmRoots = new[]
+            });
+            var movieStrmRoots = CanonicalTvRootHelper.DeduplicateCanonicalPaths(new[]
             {
                 !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? System.IO.Path.Combine(config.DedicatedStoragePath.Trim(), "movies") : "/data/animekai/movies",
                 !string.IsNullOrWhiteSpace(config.MoviesStoragePath) ? config.MoviesStoragePath.Trim() : "/data/streams/movies",
                 "/data/streams/dexter/movies"
-            };
-            var localMovieRoots = new[] { "/data/merged/movies", "/data/movies" };
+            });
+            var localMovieRoots = CanonicalTvRootHelper.DeduplicateCanonicalPaths(new[] { "/data/merged/movies", "/data/movies" });
             PruneDynamicAnimeStrmTask.PruneStrmsCoveredByLocalVideos(strmRoots, localTvRoots, _logger);
             PruneDynamicAnimeStrmTask.PruneStrmsCoveredByLocalVideos(
                 movieStrmRoots,

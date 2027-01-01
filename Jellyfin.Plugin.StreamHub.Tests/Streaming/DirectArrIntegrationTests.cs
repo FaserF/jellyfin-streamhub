@@ -105,6 +105,9 @@ public class DirectArrIntegrationTests
     [InlineData("Restaurant to Another World", "Restaurant to Another World", true)]
     [InlineData("Failure Frame", "Failure Frame: I Became the Strongest and Annihilated Everything with Low-Level Spells", true)]
     [InlineData("Secrets of the Silent Witch", "Secrets of the Silent Witch", true)]
+    [InlineData("02", "Super Dimension Century Orguss 02", false)]
+    [InlineData("02", "Digimon Adventure 02", false)]
+    [InlineData("1", "Show 1", false)]
     public void DirectArrHelper_IsTitleMatch_PreventsFalseMatches(string query, string candidate, bool expected)
     {
         DirectArrHelper.IsTitleMatch(query, candidate).Should().Be(expected);

@@ -74,12 +74,52 @@ internal static partial class CanonicalTvRootHelper
             }
         }
 
-        return candidates
-            .Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r))
-            .Select(r => Path.TrimEndingDirectorySeparator(Path.GetFullPath(r)))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+        return DeduplicateCanonicalPaths(candidates)
             .OrderBy(GetRootPriority)
             .ToList();
+    }
+
+    /// <summary>
+    /// Resolves symlinks (e.g. /data/tv -&gt; /data/merged/tv) and removes duplicate directory entries
+    /// so sequential hygiene/sync passes never walk the same mount or Google Drive FUSE tree twice.
+    /// </summary>
+    internal static List<string> DeduplicateCanonicalPaths(IEnumerable<string> paths)
+    {
+        var result = new List<string>();
+        var seenTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var raw in paths)
+        {
+            if (string.IsNullOrWhiteSpace(raw) || !Directory.Exists(raw))
+            {
+                continue;
+            }
+
+            var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw));
+            var canonical = normalized;
+            try
+            {
+                var target = new DirectoryInfo(normalized).ResolveLinkTarget(returnFinalTarget: true);
+                if (target != null)
+                {
+                    var fullTarget = Path.IsPathRooted(target.FullName)
+                        ? target.FullName
+                        : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(normalized) ?? "/", target.FullName));
+                    canonical = Path.TrimEndingDirectorySeparator(fullTarget);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                // Fall back to full path if symlink resolution fails.
+            }
+
+            if (seenTargets.Add(canonical))
+            {
+                result.Add(normalized);
+            }
+        }
+
+        return result;
     }
 
     /// <summary>

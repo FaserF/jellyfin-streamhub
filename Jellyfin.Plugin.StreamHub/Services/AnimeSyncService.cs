@@ -190,11 +190,13 @@ public class AnimeSyncService : IAnimeSyncService
 
         if (_mediaSourceManager != null)
         {
-            var unprobedMovies = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
-            {
-                IncludeItemTypes = new[] { BaseItemKind.Movie },
-                IsVirtualItem = false
-            }).OfType<Movie>()
+            var unprobedMovies = LibraryQueryHelper.GetItemsPaged(
+                _libraryManager,
+                new MediaBrowser.Controller.Entities.InternalItemsQuery
+                {
+                    IncludeItemTypes = new[] { BaseItemKind.Movie },
+                    IsVirtualItem = false
+                }).OfType<Movie>()
               .Where(m => AnimeKaiNfoReader.IsAnimeKaiPath(m.Path) &&
                           m.GetMediaStreams().All(s => s.Type != MediaBrowser.Model.Entities.MediaStreamType.Video))
               .ToList();
@@ -226,11 +228,13 @@ public class AnimeSyncService : IAnimeSyncService
 
         if (_mediaSegmentManager != null)
         {
-            var animeEpisodes = _libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery
-            {
-                IncludeItemTypes = new[] { BaseItemKind.Episode },
-                IsVirtualItem = false
-            }).OfType<Episode>().Where(e => AnimeKaiNfoReader.IsAnimeKaiPath(e.Path)).ToList();
+            var animeEpisodes = LibraryQueryHelper.GetItemsPaged(
+                _libraryManager,
+                new MediaBrowser.Controller.Entities.InternalItemsQuery
+                {
+                    IncludeItemTypes = new[] { BaseItemKind.Episode },
+                    IsVirtualItem = false
+                }).OfType<Episode>().Where(e => AnimeKaiNfoReader.IsAnimeKaiPath(e.Path)).ToList();
 
             var animeSegProvider = _segmentProviders?.OfType<AnimeMediaSegmentProvider>().FirstOrDefault();
             var extendOutro = config.ExtendAnimeOutroToEof;

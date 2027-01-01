@@ -243,11 +243,13 @@ public partial class AnimeRcloneMigrationService
     private List<CandidateTitle> DiscoverCloudPoolAnime(string sourceRoot, bool includeSeries, bool includeMovies)
     {
         var results = new List<CandidateTitle>();
-        var items = _libraryManager.GetItemList(new InternalItemsQuery
-        {
-            IncludeItemTypes = new[] { BaseItemKind.Series, BaseItemKind.Movie },
-            Recursive = true
-        });
+        var items = LibraryQueryHelper.GetItemsPaged(
+            _libraryManager,
+            new InternalItemsQuery
+            {
+                IncludeItemTypes = new[] { BaseItemKind.Series, BaseItemKind.Movie },
+                Recursive = true
+            });
         if (items is null || items.Count == 0)
         {
             return results;

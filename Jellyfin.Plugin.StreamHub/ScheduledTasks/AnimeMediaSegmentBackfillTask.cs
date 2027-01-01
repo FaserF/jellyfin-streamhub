@@ -71,18 +71,22 @@ public sealed class AnimeMediaSegmentBackfillTask : IScheduledTask
         var shortTrailingMaxSeconds = cfg?.ShortTrailingOutroMaxSeconds ?? 5;
         var writeChapters = cfg?.WriteMediaSegmentChapters ?? true;
 
-        // Prefetch all Series once to avoid 40k+ N+1 Postgres queries during candidate discovery.
-        var seriesById = _libraryManager.GetItemList(new InternalItemsQuery
-        {
-            IncludeItemTypes = new[] { BaseItemKind.Series },
-            IsVirtualItem = false
-        }).OfType<Series>().ToDictionary(s => s.Id);
+        // Prefetch all Series once in bounded pages to avoid 40k+ N+1 Postgres queries and 6-LEFT-JOIN spills.
+        var seriesById = LibraryQueryHelper.GetItemsPaged(
+            _libraryManager,
+            new InternalItemsQuery
+            {
+                IncludeItemTypes = new[] { BaseItemKind.Series },
+                IsVirtualItem = false
+            }).OfType<Series>().ToDictionary(s => s.Id);
 
-        var allEpisodes = _libraryManager.GetItemList(new InternalItemsQuery
-        {
-            IncludeItemTypes = new[] { BaseItemKind.Episode },
-            IsVirtualItem = false
-        }).OfType<Episode>().ToList();
+        var allEpisodes = LibraryQueryHelper.GetItemsPaged(
+            _libraryManager,
+            new InternalItemsQuery
+            {
+                IncludeItemTypes = new[] { BaseItemKind.Episode },
+                IsVirtualItem = false
+            }).OfType<Episode>().ToList();
 
         var candidates = new List<Episode>();
         foreach (var ep in allEpisodes)
