@@ -219,7 +219,7 @@ public sealed partial class DirectStreamController(
                         () => Config.Streaming.EnableStreamingChannels && SourceRegistry.AnyEnabled);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 logger.LogDebug(ex, "Direct anime dub resolution skipped for {AniListId} ep {Ep}", resolvedAnime.Id, resolvedEp);
             }
@@ -311,14 +311,15 @@ public sealed partial class DirectStreamController(
                 return;
             }
 
+            var effectivePrefetchDub = (decision.UseDubVideo || decision.IncludeAltAudio) ? dubTicket : null;
             logger.LogInformation("DirectStream prefetch queued for aniListId={Id} ep={Ep} (key={Key})", aniListId, nextEp, nextKey);
             await DirectMkvCacheHelper.StartOrJoinBackgroundRemux(
                 nextKey,
                 () => DirectMkvCacheHelper.BuildFfmpegArgs(
                     ticket,
                     resolved,
-                    dubTicket,
-                    preferEng && dubTicket is not null,
+                    effectivePrefetchDub,
+                    preferEng && effectivePrefetchDub is not null,
                     "jpn",
                     partPath,
                     isPipe: false,
