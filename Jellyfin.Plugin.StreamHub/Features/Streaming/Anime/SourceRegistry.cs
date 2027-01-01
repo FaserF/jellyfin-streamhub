@@ -67,7 +67,7 @@ public sealed class SourceRegistry(
         var key = $"{Revision}/{source.Id}/{anime.Id}";
         if (!health.Usable(source.Id))
             return Task.FromResult(matches.TryPeek(key, out var known) ? known : new SourceMatches(source.Id, source.Name, [], health.Describe(source.Id)));
-        return matches.GetAsync(key, TimeSpan.FromHours(6), token => MatchAsync(source, anime, token), ct);
+        return matches.GetAsync(key, TimeSpan.FromHours(6), token => MatchAsync(source, anime, token, health), ct);
     }
     public Task<IReadOnlyList<ResolvedVideo>> ResolveAsync(string key, CancellationToken ct, bool allowSeerrScan = false)
         => Get(key, out var id, allowSeerrScan).ResolveAsync(id, ct);
@@ -337,13 +337,13 @@ public sealed class SourceRegistry(
         episodes.Dispose();
     }
 
-    public static async Task<SourceMatches> MatchAsync(IAnimeSource source, Anime anime, CancellationToken ct)
+    public static async Task<SourceMatches> MatchAsync(IAnimeSource source, Anime anime, CancellationToken ct, VideoHealth? health = null)
     {
         if (source is IDirectAnimeSource direct)
             return direct.Direct(anime) is { } title ? new(source.Id, source.Name, [title])
                 : new(source.Id, source.Name, [], "No MyAnimeList entry for this title.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        timeout.CancelAfter(TimeSpan.FromSeconds(8));
         try
         {
             var candidates = new List<SourceTitle>();
@@ -367,6 +367,7 @@ public sealed class SourceRegistry(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is ProviderException or HttpRequestException or System.Text.RegularExpressions.RegexMatchTimeoutException or UriFormatException or System.Text.Json.JsonException or OperationCanceledException)
         {
+            health?.Failed(source.Id, ex, ct);
             return new(source.Id, source.Name, [], "Temporarily unavailable. Try the other provider or refresh the catalog cache.");
         }
     }

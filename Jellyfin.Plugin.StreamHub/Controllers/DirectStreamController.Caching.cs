@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -242,6 +243,30 @@ public sealed partial class DirectStreamController
                !rangeStr.StartsWith("bytes=0-", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> DecoyHosts = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan DecoyHostTtl = TimeSpan.FromMinutes(60);
+
+    internal static void ClearDecoyHosts() => DecoyHosts.Clear();
+
+    internal static void RecordDecoyHost(string siteId, string host)
+    {
+        if (string.IsNullOrWhiteSpace(siteId) || string.IsNullOrWhiteSpace(host)) return;
+        DecoyHosts[$"{siteId}|{host}"] = DateTimeOffset.UtcNow.Add(DecoyHostTtl);
+    }
+
+    internal static bool IsKnownDecoyHost(string siteId, string host)
+    {
+        if (string.IsNullOrWhiteSpace(siteId) || string.IsNullOrWhiteSpace(host)) return false;
+        var key = $"{siteId}|{host}";
+        if (!DecoyHosts.TryGetValue(key, out var expires)) return false;
+        if (expires > DateTimeOffset.UtcNow) return true;
+        DecoyHosts.TryRemove(key, out _);
+        return false;
+    }
+
+    internal static IReadOnlyList<ResolvedVideo> OrderNonDecoyFirst(IReadOnlyList<ResolvedVideo> videos, string siteId)
+        => videos.Count <= 1 ? videos : videos.OrderBy(v => IsKnownDecoyHost(siteId, v.Url.Host) ? 1 : 0).ToArray();
+
     private async Task<(ResolvedVideo Video, double? ProbedDurationSec)?> PickValidDurationVideoAsync(
         IReadOnlyList<ResolvedVideo> videos,
         string siteId,
@@ -256,9 +281,16 @@ public sealed partial class DirectStreamController
         }
 
         var minDurSec = DirectMkvCacheHelper.ResolveMinimumValidDurationSeconds(expectedDurationSeconds);
+        var ordered = OrderNonDecoyFirst(videos, siteId);
+        var hasNonDecoy = ordered.Any(v => !IsKnownDecoyHost(siteId, v.Url.Host));
         var probes = 0;
-        foreach (var candidate in videos)
+        foreach (var candidate in ordered)
         {
+            if (hasNonDecoy && IsKnownDecoyHost(siteId, candidate.Url.Host))
+            {
+                continue;
+            }
+
             if (probes >= 2)
             {
                 return (candidate, null);
@@ -270,6 +302,7 @@ public sealed partial class DirectStreamController
                 candidate.Url.AbsoluteUri, userAgent, logger, cancellationToken, candidate.Headers, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             if (!DirectMkvCacheHelper.IsDurationValidForContent(probed, expectedDurationSeconds))
             {
+                RecordDecoyHost(siteId, candidate.Url.Host);
                 logger.LogWarning(
                     "Rejecting short/decoy stream ({Dur:F1}s < min {Min:F0}s) from {Site} ({Host}) for {Title} ep {Ep}",
                     probed ?? 0,
