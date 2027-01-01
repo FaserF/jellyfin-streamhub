@@ -36,6 +36,7 @@ public partial class RecommendationsController : ControllerBase
     private readonly SeerrBridgeService _seerrBridge;
     private readonly IUserManager _userManager;
     private readonly ILogger<RecommendationsController> _logger;
+    private readonly RecommendationPreferencesStore? _preferencesStore;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="RecommendationsController"/> class.
@@ -48,7 +49,8 @@ public partial class RecommendationsController : ControllerBase
         StreamRequestService requestService,
         SeerrBridgeService seerrBridge,
         IUserManager userManager,
-        ILogger<RecommendationsController> logger)
+        ILogger<RecommendationsController> logger,
+        RecommendationPreferencesStore? preferencesStore = null)
     {
         _recommendationService = recommendationService;
         _tasteService = tasteService;
@@ -58,6 +60,7 @@ public partial class RecommendationsController : ControllerBase
         _seerrBridge = seerrBridge;
         _userManager = userManager;
         _logger = logger;
+        _preferencesStore = preferencesStore;
     }
 
     private static PluginConfiguration Config => Plugin.Instance?.Configuration ?? new PluginConfiguration();
@@ -460,7 +463,9 @@ public partial class RecommendationsController : ControllerBase
             return Forbid();
         }
 
-        return Ok(_dismissalStore.AddDismissal(request.UserId, request.Title, request.Reason));
+        var res = _dismissalStore.AddDismissal(request.UserId, request.Title, request.Reason);
+        _cacheStore.InvalidateUser(request.UserId);
+        return Ok(res);
     }
 
     /// <summary>
@@ -482,6 +487,8 @@ public partial class RecommendationsController : ControllerBase
             return Forbid();
         }
 
-        return Ok(new { removed = _dismissalStore.RemoveDismissal(userId, title) });
+        var removed = _dismissalStore.RemoveDismissal(userId, title);
+        if (removed) _cacheStore.InvalidateUser(userId);
+        return Ok(new { removed });
     }
 }

@@ -67,7 +67,7 @@
                 var page = document.querySelector("#AnimeKaiConfigurationPage");
                 if (!page) return;
                 var base = ApiClient.getUrl("StreamHub/ui");
-                var scripts = ["config-page-load.js", "config-page-save.js", "config-page-actions.js"];
+                var scripts = ["config-page-load.js", "config-page-save.js", "config-page-actions.js", "config-page-rec-prefs.js"];
                 function loadScript(name) {
                     return new Promise(function (resolve, reject) {
                         var s = document.createElement("script");

@@ -26,9 +26,21 @@ public partial class UserTasteProfileService
         }
     }
 
+    private static readonly HashSet<string> JapaneseAnimeGenres = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Action", "Adventure", "Fantasy", "Sci-Fi", "Science Fiction", "Comedy",
+        "Drama", "Romance", "Mystery", "Psychological", "Supernatural", "Animation", "Anime"
+    };
+
+    private static readonly HashSet<string> AnimeTags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "anime", "isekai", "manga", "light novel", "shonen", "shounen", "seinen", "shojo", "shoujo"
+    };
+
     internal static bool IsLikelyAnimeItem(BaseItem item, IReadOnlyList<string> genres, IReadOnlyList<string> tags)
     {
-        if (TasteProfileHelpers.IsLikelyAnime(genres, null, item.Path, null))
+        var itemLang = TryInferItemLanguage(item);
+        if (TasteProfileHelpers.IsLikelyAnime(genres, itemLang, item.Path, null))
         {
             return true;
         }
@@ -42,11 +54,13 @@ public partial class UserTasteProfileService
             return true;
         }
 
-        return tags.Any(t =>
-            string.Equals(t, "anime", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(t, "isekai", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(t, "manga", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(t, "light novel", StringComparison.OrdinalIgnoreCase));
+        if (string.Equals(itemLang, "ja", StringComparison.OrdinalIgnoreCase) &&
+            (genres.Count == 0 || genres.Any(g => JapaneseAnimeGenres.Contains(g))))
+        {
+            return true;
+        }
+
+        return tags.Any(t => AnimeTags.Contains(t));
     }
 
     private static DateTimeOffset? ToUtcOffset(DateTime? dt)

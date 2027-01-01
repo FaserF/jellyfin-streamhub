@@ -33,7 +33,8 @@ public partial class AiRecommendationService
         UserTasteProfile profile,
         IReadOnlyList<DismissedTitleEntry> dismissed,
         PluginConfiguration config,
-        bool excludeInProgress = true)
+        bool excludeInProgress = true,
+        SyncExclusions? syncExclusions = null)
     {
         var excludedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -65,7 +66,12 @@ public partial class AiRecommendationService
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(config.ConsumetExcludedShows))
+        if (config.RecommendationExcludeSyncExclusions && syncExclusions != null)
+        {
+            excludedSet.UnionWith(syncExclusions.TitleKeys);
+        }
+
+        if (config.RecommendationExcludeSyncExclusions && !string.IsNullOrWhiteSpace(config.ConsumetExcludedShows))
         {
             foreach (var excludedToken in Providers.Consumet.ConsumetLibraryHygieneHelper.ParseExcludedTokens(config.ConsumetExcludedShows))
             {
@@ -115,14 +121,17 @@ public partial class AiRecommendationService
         LocalMediaCandidate candidate,
         UserTasteProfile profile,
         int minEpisodes,
-        bool enableEarlyDropPenalty = true)
+        bool enableEarlyDropPenalty = true,
+        UserRecommendationPreferences? userPrefs = null)
     {
         var hasMetadata = candidate.Genres.Count > 0 && !string.IsNullOrWhiteSpace(candidate.Overview);
-        var effectiveVotes = hasMetadata && candidate.TmdbId.HasValue ? 200 : (candidate.Genres.Count > 0 ? 40 : 0);
+        var isUnverifiedHighRating = candidate.VoteCount == 0 && candidate.CommunityRating is >= 9.6;
+        var effectiveVotes = isUnverifiedHighRating ? 15 : (hasMetadata && candidate.TmdbId.HasValue ? 200 : (candidate.Genres.Count > 0 ? 40 : 0));
+        var normType = string.Equals(candidate.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "series";
         var specCandidate = new RecommendationCandidate
         {
             Title = candidate.Title,
-            MediaType = string.Equals(candidate.MediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "series",
+            MediaType = normType,
             Rating = candidate.CommunityRating,
             VoteCount = effectiveVotes,
             Genres = candidate.Genres,
@@ -145,7 +154,9 @@ public partial class AiRecommendationService
             EarlyDropPenalty = enableEarlyDropPenalty
         };
 
-        return TasteScorer.Score(specCandidate, profile.ToTasteSummary(), cfg).Score;
+        var baseScore = TasteScorer.Score(specCandidate, profile.ToTasteSummary(), cfg).Score;
+        return baseScore + RecommendationScoreAdjuster.ComputeTotalAdjustment(
+            candidate.Title, normType, candidate.Year, candidate.EpisodeCount, candidate.VoteCount, profile, userPrefs);
     }
 
     private static List<LocalMediaCandidate> BuildBalancedLocalPool(

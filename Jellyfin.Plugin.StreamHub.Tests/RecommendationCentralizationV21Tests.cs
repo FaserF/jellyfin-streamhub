@@ -250,14 +250,14 @@ public sealed class RecommendationCentralizationV21Tests
             profile,
             cfg);
         Assert.Equal(80, seriesPct);
-        Assert.Equal(75, animePct);
+        Assert.Equal(88, animePct);
 
         var (moviesOnly, moviesAnime) = AiRecommendationService.ResolveEffectiveRatios(
             new RecommendationRequest { MediaType = "movies" },
             profile,
             cfg);
         Assert.Equal(0, moviesOnly);
-        Assert.Equal(75, moviesAnime);
+        Assert.Equal(88, moviesAnime);
 
         var (overrideSeries, overrideAnime) = AiRecommendationService.ResolveEffectiveRatios(
             new RecommendationRequest { MediaType = "mix_all", SeriesRatioPct = 95, AnimeRatioPct = 100 },

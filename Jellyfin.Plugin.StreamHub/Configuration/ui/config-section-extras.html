@@ -6,6 +6,14 @@
                         <select is="emby-select" id="selectRecUser" class="emby-select-withcolor emby-select"></select>
                     </div>
                     <div id="recLibrariesContainer" style="margin: 10px 0 14px 0; display: flex; flex-wrap: wrap; gap: 12px;"></div>
+                    <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 8px 0 12px 0;">
+                        <label class="emby-checkbox-label">
+                            <input is="emby-checkbox" type="checkbox" id="chkUserPreferLongerSeries" />
+                            <span>Prefer series with more than threshold episodes (soft boost, opt-in per user)</span>
+                        </label>
+                        <input id="txtUserPreferredMinEpisodes" type="number" is="emby-input" min="1" max="200" value="13" style="width: 72px;" aria-label="Preferred minimum episodes" />
+                        <button is="emby-button" type="button" id="btnSaveUserRecPrefs" class="raised sh-btn-xs"><span>Save User Preference</span></button>
+                    </div>
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px;">
                         <div class="inputContainer">
                             <label class="inputLabel inputLabelUnfocused" for="txtRecCount">Count (1-20)</label>
@@ -209,5 +217,13 @@
 
                     <details style="margin-top: 18px;">
                         <summary style="cursor: pointer; font-weight: 600;">Dismissed / Already Seen Titles (<span id="recDismissedCount">0</span>)</summary>
+                        <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px;">
+                            <input id="txtRecManualDismissTitle" type="text" is="emby-input" placeholder="e.g. Wistoria: Wand and Sword" style="flex: 2; min-width: 200px;" aria-label="External already-watched or dismissed title" />
+                            <select is="emby-select" id="selRecManualDismissReason" class="emby-select-withcolor emby-select" style="flex: 1; min-width: 170px;" aria-label="Reason">
+                                <option value="already_seen">Already Watched (also guides taste)</option>
+                                <option value="not_interested">Not Interested</option>
+                            </select>
+                            <button is="emby-button" type="button" id="btnRecManualDismissAdd" class="raised sh-btn-xs"><span>Add Title</span></button>
+                        </div>
                         <div id="recDismissedList" style="margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px;"></div>
                     </details>

@@ -258,6 +258,7 @@
                     if (page.querySelector("#txtRecAnimeRatioPct")) page.querySelector("#txtRecAnimeRatioPct").value = config.RecommendationAnimeRatioPct !== undefined ? config.RecommendationAnimeRatioPct : -1;
                     if (page.querySelector("#txtRecExcludedTags")) page.querySelector("#txtRecExcludedTags").value = config.RecommendationExcludedTags || "";
                     if (page.querySelector("#chkRecExcludeInProgress")) page.querySelector("#chkRecExcludeInProgress").checked = config.RecommendationExcludeInProgress !== false;
+                    if (page.querySelector("#chkRecExcludeSyncExclusions")) page.querySelector("#chkRecExcludeSyncExclusions").checked = config.RecommendationExcludeSyncExclusions !== false;
                     if (page.querySelector("#chkRecEnableEarlyDropPenalty")) page.querySelector("#chkRecEnableEarlyDropPenalty").checked = config.RecommendationEnableEarlyDropPenalty !== false;
                     page.querySelector("#chkEnableAutoRecommendProvisioning").checked = config.EnableAutoRecommendProvisioning === true;
                     page.querySelector("#chkAutoRecommendDryRun").checked = config.AutoRecommendDryRun === true;

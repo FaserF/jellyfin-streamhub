@@ -177,6 +177,12 @@ public partial class PluginConfiguration
     public bool RecommendationExcludeInProgress { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether sync exclusions from Emby, StreamHub Consumet, and Newsletter
+    /// are automatically excluded from recommendations (opt-out, enabled by default).
+    /// </summary>
+    public bool RecommendationExcludeSyncExclusions { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets a value indicating whether early-dropped titles apply negative genre and franchise penalties.
     /// </summary>
     public bool RecommendationEnableEarlyDropPenalty { get; set; } = true;

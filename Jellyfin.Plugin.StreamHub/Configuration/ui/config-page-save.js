@@ -222,6 +222,7 @@
                         }
                         if (page.querySelector("#txtRecExcludedTags")) config.RecommendationExcludedTags = page.querySelector("#txtRecExcludedTags").value.trim();
                         if (page.querySelector("#chkRecExcludeInProgress")) config.RecommendationExcludeInProgress = page.querySelector("#chkRecExcludeInProgress").checked;
+                        if (page.querySelector("#chkRecExcludeSyncExclusions")) config.RecommendationExcludeSyncExclusions = page.querySelector("#chkRecExcludeSyncExclusions").checked;
                         if (page.querySelector("#chkRecEnableEarlyDropPenalty")) config.RecommendationEnableEarlyDropPenalty = page.querySelector("#chkRecEnableEarlyDropPenalty").checked;
                         config.EnableAutoRecommendProvisioning = page.querySelector("#chkEnableAutoRecommendProvisioning").checked;
                         config.AutoRecommendDryRun = page.querySelector("#chkAutoRecommendDryRun").checked;

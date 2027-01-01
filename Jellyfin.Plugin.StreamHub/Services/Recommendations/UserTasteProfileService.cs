@@ -431,6 +431,7 @@ public partial class UserTasteProfileService
                     continue;
                 }
 
+                var isSeries = item.GetBaseItemKind() == BaseItemKind.Series;
                 if (excludeInProgress)
                 {
                     if (startedSeriesIds != null && startedSeriesIds.Contains(item.Id))
@@ -438,13 +439,12 @@ public partial class UserTasteProfileService
                         continue;
                     }
 
-                    if (userData != null && userData.PlaybackPositionTicks > 0)
+                    if (!isSeries && userData != null && userData.PlaybackPositionTicks > 0)
                     {
                         continue;
                     }
                 }
 
-                var isSeries = item.GetBaseItemKind() == BaseItemKind.Series;
                 if (!isSeries && !string.IsNullOrWhiteSpace(item.Path) && item.Path.StartsWith("/config/data/data", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;

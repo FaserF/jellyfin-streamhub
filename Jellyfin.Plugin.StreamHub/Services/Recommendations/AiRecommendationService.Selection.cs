@@ -91,9 +91,11 @@ public partial class AiRecommendationService
         {
             animePct = 100;
         }
-        else if (rawAnime < 0 && profile.AnimeAffinityRatio is > 0.02 and < 0.98)
+        else if (rawAnime < 0)
         {
-            animePct = Math.Clamp(animePct, 15, 75);
+            animePct = !double.IsFinite(profile.AnimeAffinityRatio) || profile.AnimeAffinityRatio < 0.02
+                ? 0
+                : Math.Clamp((int)Math.Round(profile.AnimeAffinityRatio * 100.0), 0, 100);
         }
 
         return (Math.Clamp(seriesPct, 0, 100), Math.Clamp(animePct, 0, 100));
@@ -116,6 +118,14 @@ public partial class AiRecommendationService
         }
 
         var (seriesPct, animePct) = ResolveEffectiveRatios(request, profile, config);
+        if (animePct == 0)
+        {
+            candidates = candidates.Where(c => !c.IsAnime).ToList();
+            if (candidates.Count == 0)
+            {
+                return new List<RecommendationItem>();
+            }
+        }
         var byIndex = new List<(RecommendationItem Item, RankedRecommendation Ranked)>(candidates.Count);
         var rankedToItem = new Dictionary<RecommendationCandidate, RecommendationItem>(ReferenceEqualityComparer.Instance);
 
@@ -160,8 +170,9 @@ public partial class AiRecommendationService
             animePct,
             profile.ToTasteSummary());
 
-        return selected
+        var mapped = selected
             .Select(r => rankedToItem[r.Candidate])
             .ToList();
+        return RecommendationScoreAdjuster.InterleaveAnimeAndLiveAction(mapped, animePct);
     }
 }

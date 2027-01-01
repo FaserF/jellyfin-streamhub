@@ -87,6 +87,26 @@ public sealed class RecommendationCacheStore
         }
     }
 
+    /// <summary>Clears cached feeds for a user so updated preferences take effect immediately.</summary>
+    public bool InvalidateUser(Guid userId)
+    {
+        if (userId == Guid.Empty)
+        {
+            return false;
+        }
+
+        lock (_lock)
+        {
+            var removed = _entries.Remove(userId.ToString("N"));
+            if (removed)
+            {
+                SaveToDiskLocked();
+            }
+
+            return removed;
+        }
+    }
+
     /// <summary>Returns all cached entries.</summary>
     public IReadOnlyList<UserRecommendationCacheEntry> GetAllEntries()
     {

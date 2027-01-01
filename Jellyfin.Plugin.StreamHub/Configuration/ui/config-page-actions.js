@@ -245,6 +245,10 @@
 
         function loadRecDismissals(userId) {
             if (!userId) return;
+            ApiClient.getJSON(ApiClient.getUrl("StreamHub/Recommendations/Preferences", { userId: userId })).then(function (p) {
+                if (page.querySelector("#chkUserPreferLongerSeries")) page.querySelector("#chkUserPreferLongerSeries").checked = Boolean(p && (p.PreferLongerSeries || p.preferLongerSeries));
+                if (page.querySelector("#txtUserPreferredMinEpisodes")) page.querySelector("#txtUserPreferredMinEpisodes").value = (p && (p.PreferredMinEpisodes || p.preferredMinEpisodes)) || 13;
+            }).catch(function () { /* ignore unavailable prefs */ });
             ApiClient.getJSON(ApiClient.getUrl("StreamHub/Recommendations/Dismissals", { userId: userId })).then(function (items) {
                 items = items || [];
                 page.querySelector("#recDismissedCount").textContent = items.length;
@@ -280,6 +284,14 @@
         page.querySelector("#selectRecUser").addEventListener("change", function () {
             renderRecLibraries(this.value);
             loadRecDismissals(this.value);
+        });
+        var btnSavePrefs = page.querySelector("#btnSaveUserRecPrefs");
+        if (btnSavePrefs) btnSavePrefs.addEventListener("click", function () {
+            var uid = page.querySelector("#selectRecUser").value; if (!uid) return;
+            var payload = { UserId: uid, PreferLongerSeries: Boolean(page.querySelector("#chkUserPreferLongerSeries").checked), PreferredMinEpisodes: parseInt(page.querySelector("#txtUserPreferredMinEpisodes").value, 10) || 13 };
+            ApiClient.ajax({ type: "PUT", url: ApiClient.getUrl("StreamHub/Recommendations/Preferences"), contentType: "application/json", data: JSON.stringify(payload) })
+                .then(function () { toast("User preference saved.", "ok"); })
+                .catch(function () { toast("Failed to save user preference.", "error"); });
         });
 
         page.querySelector("#btnGenerateRecommendations").addEventListener("click", function () {

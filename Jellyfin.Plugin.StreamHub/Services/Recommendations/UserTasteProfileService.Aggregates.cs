@@ -124,7 +124,7 @@ public partial class UserTasteProfileService
         var seriesFav = userData?.IsFavorite == true;
         var isEmptyShell = totalEp == 0 && playedEp == 0;
 
-        if (playedEp > 0 || seriesPlayed || rollup?.HasPartial == true || userData?.PlaybackPositionTicks > 0)
+        if (playedEp > 1 || seriesPlayed)
         {
             startedSeriesIds.Add(seriesId);
         }
@@ -141,12 +141,12 @@ public partial class UserTasteProfileService
             var displayLabel = totalEp > 0 && playedEp > 0 ? $"{label} [{playedEp}/{totalEp} Ep.]" : label;
             hits.Add(new EngagedEntry(score, displayLabel, tmdbId, itemMediaType, cleanName, isAnime, IsEmptyShell: false, lastEpPlayed, year, genres, totalEp > 0 ? totalEp : null, maxPlay, rewatchEps, playedEp));
 
-            if (playedEp > 0 && totalEp > playedEp && isRecent)
+            if (playedEp > 1 && totalEp > playedEp && isRecent)
             {
                 inProgress.Add((lastEpPlayed, displayLabel));
             }
         }
-        else if (playedEp is >= 3 and < 5 || (playedEp > 0 && isRecent))
+        else if (playedEp is >= 3 and < 5 || (playedEp > 1 && isRecent))
         {
             inProgress.Add((lastEpPlayed, $"{label} [{playedEp}/{totalEp} Ep.]"));
         }

@@ -56,7 +56,7 @@ public sealed partial class SeerrDiscoveryScorer
         => itemProviders.Count > 0 && subscribed.Count > 0 &&
            itemProviders.Any(p => subscribed.Any(s => p.Contains(s, StringComparison.OrdinalIgnoreCase) || s.Contains(p, StringComparison.OrdinalIgnoreCase)));
 
-    internal static List<ScoredDiscoveryCandidate> SelectBalancedForEnrichment(List<ScoredDiscoveryCandidate> pool, int maxTotal)
+    internal static List<ScoredDiscoveryCandidate> SelectBalancedForEnrichment(List<ScoredDiscoveryCandidate> pool, int maxTotal, bool allowAnime = true)
     {
         if (pool.Count <= maxTotal)
         {
@@ -80,9 +80,13 @@ public sealed partial class SeerrDiscoveryScorer
             }
         }
 
-        Take(c => string.Equals(c.Item.MediaType, "movie", StringComparison.OrdinalIgnoreCase) && !c.IsAnime, 18);
-        Take(c => !string.Equals(c.Item.MediaType, "movie", StringComparison.OrdinalIgnoreCase) && !c.IsAnime, 18);
-        Take(c => c.IsAnime, 18);
+        Take(c => string.Equals(c.Item.MediaType, "movie", StringComparison.OrdinalIgnoreCase) && !c.IsAnime, allowAnime ? 18 : 27);
+        Take(c => !string.Equals(c.Item.MediaType, "movie", StringComparison.OrdinalIgnoreCase) && !c.IsAnime, allowAnime ? 18 : 27);
+        if (allowAnime)
+        {
+            Take(c => c.IsAnime, 18);
+        }
+
         Take(_ => true, maxTotal);
         return selected;
     }

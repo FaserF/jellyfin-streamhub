@@ -293,13 +293,17 @@ public partial class AiRecommendationService
         var hasExplicitQuotas = request.MovieCount.HasValue || request.SeriesCount.HasValue;
 
         var resolvedMinEpisodes = request.MinEpisodes > 0 ? request.MinEpisodes : config.RecommendationDefaultMinEpisodes;
+        var userPrefs = _preferencesStore?.GetPreferences(request.UserId);
+        var syncExclusions = _syncExclusionReader?.ReadExclusions(config) ?? SyncExclusions.Empty;
+        var (_, localEffAnimePct) = ResolveEffectiveRatios(request, profile, config);
         var scored = candidates
-            .Where(c => !IsTitleExcluded(c.Title, excludedSet))
+            .Where(c => !IsTitleExcluded(c.Title, excludedSet) && !syncExclusions.IsExcluded(c.Title, c.TmdbId))
+            .Where(c => localEffAnimePct != 0 || !c.IsAnime)
             .Where(c => !TasteProfileHelpers.HasUnrequestedNoiseGenre(c.Genres, request.MoodPrompt))
             .Where(c => minRating <= 0 || !c.CommunityRating.HasValue || c.CommunityRating.Value >= minRating)
             .Where(c => minYear <= 0 || !c.Year.HasValue || c.Year.Value >= minYear)
             .Where(c => maxYear <= 0 || !c.Year.HasValue || c.Year.Value <= maxYear)
-            .Select(c => (Candidate: c, Score: ScoreLocalCandidate(c, profile, resolvedMinEpisodes, enableEarlyDropPenalty)))
+            .Select(c => (Candidate: c, Score: ScoreLocalCandidate(c, profile, resolvedMinEpisodes, enableEarlyDropPenalty, userPrefs)))
             .Where(x => PassesFilters(MapLocalCandidate(x.Candidate, string.Empty, "local"), request, config))
             .OrderByDescending(x => x.Score)
             .ToList();

@@ -182,6 +182,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             client.DefaultRequestHeaders.Add("User-Agent", "Jellyfin.Plugin.StreamHub/1.2 (AiRecommendations)");
         });
         serviceCollection.AddSingleton<RecommendationDismissalStore>();
+        serviceCollection.AddSingleton<RecommendationPreferencesStore>();
+        serviceCollection.AddSingleton<SyncExclusionReader>();
         serviceCollection.AddSingleton<RecommendationCacheStore>();
         serviceCollection.AddSingleton<UnifiedRatingReader>();
         serviceCollection.AddSingleton<UserTasteProfileService>();

@@ -33,6 +33,8 @@ public partial class AiRecommendationService
     private readonly ILogger<AiRecommendationService> _logger;
     private readonly SeerrDiscoveryScorer _discoveryScorer;
     private readonly RecommendationCacheStore? _cacheStore;
+    private readonly RecommendationPreferencesStore? _preferencesStore;
+    private readonly SyncExclusionReader? _syncExclusionReader;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AiRecommendationService"/> class.
@@ -45,7 +47,9 @@ public partial class AiRecommendationService
         StreamRequestService requestService,
         IHttpClientFactory httpClientFactory,
         ILogger<AiRecommendationService> logger,
-        RecommendationCacheStore? cacheStore = null)
+        RecommendationCacheStore? cacheStore = null,
+        RecommendationPreferencesStore? preferencesStore = null,
+        SyncExclusionReader? syncExclusionReader = null)
     {
         _tasteService = tasteService;
         _dismissalStore = dismissalStore;
@@ -55,6 +59,8 @@ public partial class AiRecommendationService
         _httpClientFactory = httpClientFactory;
         _logger = logger;
         _cacheStore = cacheStore;
+        _preferencesStore = preferencesStore;
+        _syncExclusionReader = syncExclusionReader;
         _discoveryScorer = new SeerrDiscoveryScorer(seerrBridge, httpClientFactory, logger);
     }
 
@@ -140,7 +146,11 @@ public partial class AiRecommendationService
             _ => config.EnableAiRecommendations
         };
         var allowDiscoveryFallback = source != "ai";
-        var excludedSet = BuildExclusionSet(profile, dismissed, config, excludeInProgress);
+        var syncExclusions = _syncExclusionReader?.ReadExclusions(config) ?? SyncExclusions.Empty;
+        var excludedSet = BuildExclusionSet(profile, dismissed, config, excludeInProgress, syncExclusions);
+        var (_, effAnimePct) = ResolveEffectiveRatios(request, profile, config);
+        var alreadySeenTitles = dismissed.Where(d => string.Equals(d.Reason, "already_seen", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(d => d.DismissedAtUtc).Select(d => d.Title).Take(6).ToList();
 
         var includeMovies = mediaType is "mix_all" or "movies" or "anime_movies" or "anime_mix" || targetMovies > 0;
         var includeSeries = mediaType is "mix_all" or "series" or "anime_series" or "anime_mix" or "mix" || targetSeries > 0;
@@ -151,8 +161,9 @@ public partial class AiRecommendationService
             AddExclusionKeys(dismissedKeySet, d.Title);
         }
 
+        var userPrefs = _preferencesStore?.GetPreferences(request.UserId);
         var scoredCandidates = !useAi || config.RecommendationIncludeTrendingContext || config.RecommendationIncludeTmdbSimilar
-            ? await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt, enableEarlyDropPenalty, dismissedKeySet).ConfigureAwait(false)
+            ? await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt, enableEarlyDropPenalty, dismissedKeySet, userPrefs, syncExclusions, effAnimePct, alreadySeenTitles).ConfigureAwait(false)
             : new List<ScoredDiscoveryCandidate>();
 
         List<RecommendationItem> items;
@@ -164,33 +175,11 @@ public partial class AiRecommendationService
             {
                 if (scoredCandidates.Count >= 6)
                 {
-                    (items, modelUsed) = await RunGroundedHybridSeerrRerankAsync(
-                        request,
-                        profile,
-                        dismissed,
-                        scoredCandidates,
-                        excludedSet,
-                        count,
-                        mediaType,
-                        config,
-                        cancellationToken).ConfigureAwait(false);
+                    (items, modelUsed) = await RunGroundedHybridSeerrRerankAsync(request, profile, dismissed, scoredCandidates, excludedSet, count, mediaType, config, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
-                    (items, modelUsed) = await RunAiRecommendationsWithRetryAsync(
-                        request,
-                        profile,
-                        dismissed,
-                        scoredCandidates,
-                        excludedSet,
-                        targetMovies,
-                        targetSeries,
-                        count,
-                        mediaType,
-                        minEpisodes,
-                        audioPref,
-                        config,
-                        cancellationToken).ConfigureAwait(false);
+                    (items, modelUsed) = await RunAiRecommendationsWithRetryAsync(request, profile, dismissed, scoredCandidates, excludedSet, targetMovies, targetSeries, count, mediaType, minEpisodes, audioPref, config, cancellationToken).ConfigureAwait(false);
                 }
 
                 if (allowDiscoveryFallback && items.Count < count && scoredCandidates.Count > 0)
@@ -216,7 +205,7 @@ public partial class AiRecommendationService
                 _logger.LogWarning(ex, "OmniRoute AI recommendation failed; falling back to taste-scored TMDb/Seerr discovery.");
                 if (scoredCandidates.Count == 0)
                 {
-                    scoredCandidates = await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt, enableEarlyDropPenalty).ConfigureAwait(false);
+                    scoredCandidates = await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt, enableEarlyDropPenalty, dismissedKeySet, userPrefs, syncExclusions, effAnimePct, alreadySeenTitles).ConfigureAwait(false);
                 }
 
                 items = SeerrDiscoveryScorer.SelectFallbackItems(scoredCandidates, excludedSet, null, request, config, targetMovies, targetSeries, count, profile);
