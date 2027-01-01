@@ -149,4 +149,26 @@ public class DexterSourceTests
             System.IO.Directory.Delete(temp, recursive: true);
         }
     }
+
+    [Fact]
+    public void HasEmbyFederationMatch_DetectsTmdbIdAndNormalizedTitle()
+    {
+        var temp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "emby_match_" + System.Guid.NewGuid().ToString("N"));
+        var movieDir = System.IO.Path.Combine(temp, "silo", "movies", "Proxies (2026) [tmdbid-1623160] [EmbyMovie-movie-tmdb-1623160]");
+        var tvDir = System.IO.Path.Combine(temp, "silo", "tv", "Lupin (2021) [tvdbid-375921] [EmbySeries-series-tvdb-375921]");
+        System.IO.Directory.CreateDirectory(movieDir);
+        System.IO.Directory.CreateDirectory(tvDir);
+        try
+        {
+            Assert.True(DexterSyncService.HasEmbyFederationMatch("movies", 1623160, "Different Title", temp));
+            Assert.True(DexterSyncService.HasEmbyFederationMatch("movies", 999999, "Proxies", temp));
+            Assert.False(DexterSyncService.HasEmbyFederationMatch("movies", 999999, "Unrelated Film", temp));
+            Assert.True(DexterSyncService.HasEmbyFederationMatch("tv", 96677, "Lupin", temp));
+            Assert.False(DexterSyncService.HasEmbyFederationMatch("tv", 12345, "Not Present", temp));
+        }
+        finally
+        {
+            System.IO.Directory.Delete(temp, recursive: true);
+        }
+    }
 }

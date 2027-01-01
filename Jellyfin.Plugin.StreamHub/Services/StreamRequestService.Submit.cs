@@ -134,8 +134,9 @@ public partial class StreamRequestService
                 }
 
                 var status = syncSuccess && totalEpisodes > 0 ? "Available" : "PendingRelease";
+                var unitLabel = string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase) ? "movie entries" : "episodes";
                 var msg = totalEpisodes > 0
-                    ? $"Synced {totalEpisodes} episodes across {resolvedSlugs.Count} entries via {matchedProvider}."
+                    ? $"Synced {totalEpisodes} {unitLabel} across {resolvedSlugs.Count} entries via {matchedProvider}."
                     : $"Remembered {string.Join(", ", resolvedSlugs)} for upcoming release on {matchedProvider} ({syncMsg}).";
 
                 if (status == "Available")

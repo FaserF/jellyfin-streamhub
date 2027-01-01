@@ -152,16 +152,21 @@ public sealed class DexterSyncService(
 
     private async Task<int> ProvisionMovieAsync(PluginConfiguration config, string moviesRoot, Film film, CancellationToken ct)
     {
-        if (HasLocalRealVideo("movies", film.Title))
+        var title = SanitizeFileName(film.Title);
+        var folderName = film.Year.HasValue ? $"{title} ({film.Year.Value}) [tmdbid-{film.Id}]" : $"{title} [tmdbid-{film.Id}]";
+        var movieDir = Path.Combine(moviesRoot, folderName);
+
+        if (HasLocalRealVideo("movies", film.Title) || HasEmbyFederationMatch("movies", film.Id, film.Title))
         {
-            logger.LogDebug("Dexter sync skipped movie '{Title}' (TMDB {Id}): local real video already exists.", film.Title, film.Id);
+            logger.LogDebug("Dexter sync skipped movie '{Title}' (TMDB {Id}): local or Emby Federation copy already exists.", film.Title, film.Id);
+            if (Directory.Exists(movieDir))
+            {
+                try { Directory.Delete(movieDir, recursive: true); } catch (IOException) { /* busy */ }
+            }
             return 0;
         }
 
         var videos = await dexterSource.ResolveAsync(film, null, null, ct).ConfigureAwait(false);
-        var title = SanitizeFileName(film.Title);
-        var folderName = film.Year.HasValue ? $"{title} ({film.Year.Value}) [tmdbid-{film.Id}]" : $"{title} [tmdbid-{film.Id}]";
-        var movieDir = Path.Combine(moviesRoot, folderName);
         if (videos.Count == 0)
         {
             if (config.Streaming.EnableUnavailableMediaCleanup && Directory.Exists(movieDir))
@@ -190,6 +195,19 @@ public sealed class DexterSyncService(
 
     private async Task<int> ProvisionTvShowAsync(PluginConfiguration config, string tvRoot, Film film, CancellationToken ct)
     {
+        var title = SanitizeFileName(film.Title);
+        var folderName = film.Year.HasValue ? $"{title} ({film.Year.Value}) [tmdbid-{film.Id}]" : $"{title} [tmdbid-{film.Id}]";
+        if (HasEmbyFederationMatch("tv", film.Id, film.Title))
+        {
+            logger.LogDebug("Dexter sync skipped TV '{Title}' (TMDB {Id}): Emby Federation copy already exists.", film.Title, film.Id);
+            var existingDexterDir = Path.Combine(tvRoot, folderName);
+            if (Directory.Exists(existingDexterDir))
+            {
+                try { Directory.Delete(existingDexterDir, recursive: true); } catch (IOException) { /* busy */ }
+            }
+            return 0;
+        }
+
         var (localShowDir, coveredLocalEps) = TryGetLocalSeriesCoverage(film.Title);
         var seasons = await tmdbCatalog.SeasonsAsync(film.Id, ct).ConfigureAwait(false);
         if (seasons.Count == 0)
@@ -197,8 +215,6 @@ public sealed class DexterSyncService(
             return 0;
         }
 
-        var title = SanitizeFileName(film.Title);
-        var folderName = film.Year.HasValue ? $"{title} ({film.Year.Value}) [tmdbid-{film.Id}]" : $"{title} [tmdbid-{film.Id}]";
         var showDir = localShowDir ?? Path.Combine(tvRoot, folderName);
         Directory.CreateDirectory(showDir);
 
@@ -255,6 +271,42 @@ public sealed class DexterSyncService(
     {
         ".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts", ".webm"
     };
+
+    internal static bool HasEmbyFederationMatch(string mediaSubdir, int tmdbId, string title, string embyProfilesRoot = "/data/emby/profiles")
+    {
+        if (string.IsNullOrWhiteSpace(embyProfilesRoot) || !Directory.Exists(embyProfilesRoot))
+        {
+            return false;
+        }
+
+        var targetKey = NormalizeLocalTitleKey(title);
+        var tmdbMarker = tmdbId > 0 ? $"[tmdbid-{tmdbId.ToString(CultureInfo.InvariantCulture)}]" : string.Empty;
+
+        foreach (var profileDir in Directory.GetDirectories(embyProfilesRoot))
+        {
+            var mediaDir = Path.Combine(profileDir, mediaSubdir);
+            if (!Directory.Exists(mediaDir))
+            {
+                continue;
+            }
+
+            foreach (var itemDir in Directory.GetDirectories(mediaDir))
+            {
+                var name = Path.GetFileName(itemDir);
+                if (!string.IsNullOrEmpty(tmdbMarker) && name.Contains(tmdbMarker, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (!string.IsNullOrEmpty(targetKey) && string.Equals(NormalizeLocalTitleKey(name), targetKey, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 
     internal static bool HasLocalRealVideo(string mediaSubdir, string title, IEnumerable<string>? extraRoots = null)
     {
