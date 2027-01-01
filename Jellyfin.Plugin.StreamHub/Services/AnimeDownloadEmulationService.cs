@@ -350,7 +350,6 @@ public class AnimeDownloadEmulationService
             var preStagedDir = ArrStagingHelper.StageConsumetStrmFromDirectory(config, job.NzoId, existingShowDir, payload);
             if (!string.IsNullOrWhiteSpace(preStagedDir))
             {
-                TriggerTargetedScan(existingShowDir);
                 job.StoragePath = preStagedDir;
                 job.Status = "Completed";
                 job.CompletedUtc = DateTime.UtcNow;
@@ -368,7 +367,6 @@ public class AnimeDownloadEmulationService
                 singleConfig.ConsumetSubscribedShows = payload.ShowSlug;
                 var syncRes = await consumetProvider.SyncEpisodesAsync(new SyncContext(singleConfig, storageRoot, config.EnableSymlink), null, CancellationToken.None).ConfigureAwait(false);
                 syncedEpisodes = syncRes.EpisodesSynced;
-                TriggerTargetedScan(ArrStagingHelper.ResolveShowDirectory(typedRoot, payload.ShowTitle, payload.ShowSlug, payload.IsMovie));
             }
             else
             {

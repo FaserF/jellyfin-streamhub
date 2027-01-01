@@ -30,14 +30,16 @@ internal static partial class DirectMkvCacheHelper
     internal static Task<string?> StartOrJoinBackgroundRemux(
         string cacheKey,
         Func<List<string>> buildDiskArgs,
-        ILogger logger)
+        ILogger logger,
+        int? expectedDurationSeconds = null,
+        bool isMovie = false)
     {
         var safeKey = SanitizeKey(cacheKey);
         return InProgressRemuxes.GetOrAdd(safeKey, _ => Task.Run(async () =>
         {
             try
             {
-                return await EnsureCachedMkvCoreAsync(safeKey, buildDiskArgs, logger, CancellationToken.None).ConfigureAwait(false);
+                return await EnsureCachedMkvCoreAsync(safeKey, buildDiskArgs, logger, CancellationToken.None, expectedDurationSeconds, isMovie).ConfigureAwait(false);
             }
             finally
             {
@@ -50,7 +52,9 @@ internal static partial class DirectMkvCacheHelper
         string cacheKey,
         Func<List<string>> buildDiskArgs,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? expectedDurationSeconds = null,
+        bool isMovie = false)
     {
         var safeKey = SanitizeKey(cacheKey);
         if (InProgressRemuxes.TryGetValue(safeKey, out var existing))
@@ -58,7 +62,7 @@ internal static partial class DirectMkvCacheHelper
             return await existing.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        return await EnsureCachedMkvCoreAsync(safeKey, buildDiskArgs, logger, cancellationToken).ConfigureAwait(false);
+        return await EnsureCachedMkvCoreAsync(safeKey, buildDiskArgs, logger, cancellationToken, expectedDurationSeconds, isMovie).ConfigureAwait(false);
     }
 
     internal static List<string> BuildFfmpegArgs(
@@ -272,13 +276,16 @@ internal static partial class DirectMkvCacheHelper
         string safeKey,
         Func<List<string>> buildDiskArgs,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? expectedDurationSeconds = null,
+        bool isMovie = false)
     {
+        var minDurationSeconds = ResolveMinimumValidDurationSeconds(expectedDurationSeconds, isMovie);
         Directory.CreateDirectory(CacheDir);
         var cachePath = Path.Combine(CacheDir, $"{safeKey}.mkv");
         if (File.Exists(cachePath))
         {
-            if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, null, logger, cancellationToken).ConfigureAwait(false))
+            if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, expectedDurationSeconds, logger, cancellationToken, minDurationSeconds).ConfigureAwait(false))
             {
                 MkvDualAudioHelper.Touch(cachePath);
                 return cachePath;
@@ -297,7 +304,7 @@ internal static partial class DirectMkvCacheHelper
         {
             if (File.Exists(cachePath))
             {
-                if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, null, logger, cancellationToken).ConfigureAwait(false))
+                if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, expectedDurationSeconds, logger, cancellationToken, minDurationSeconds).ConfigureAwait(false))
                 {
                     MkvDualAudioHelper.Touch(cachePath);
                     return cachePath;
@@ -335,7 +342,7 @@ internal static partial class DirectMkvCacheHelper
 
             var validMkv = exitCode == 0 &&
                 File.Exists(partPath) &&
-                await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(partPath, null, logger, cancellationToken).ConfigureAwait(false);
+                await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(partPath, expectedDurationSeconds, logger, cancellationToken, minDurationSeconds).ConfigureAwait(false);
 
             if (!validMkv && MkvRemuxHelper.ShouldRetryWithoutSubtitles(exitCode, stderr, hasSubtitles: args.Any(a => a.Contains(".vtt", StringComparison.OrdinalIgnoreCase))))
             {
@@ -386,7 +393,7 @@ internal static partial class DirectMkvCacheHelper
                     exitCode = retryProc.ExitCode;
                     validMkv = retryProc.ExitCode == 0 &&
                         File.Exists(partPath) &&
-                        await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(partPath, null, logger, cancellationToken).ConfigureAwait(false);
+                        await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(partPath, expectedDurationSeconds, logger, cancellationToken, minDurationSeconds).ConfigureAwait(false);
                 }
             }
 

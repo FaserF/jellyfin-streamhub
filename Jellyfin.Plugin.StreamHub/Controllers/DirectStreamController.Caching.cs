@@ -39,7 +39,8 @@ public sealed partial class DirectStreamController
         Anime anime,
         decimal ep,
         bool preferEng,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? expectedDurationSeconds = null)
     {
         if (string.IsNullOrWhiteSpace(Config.ConsumetApiUrl))
         {
@@ -55,11 +56,12 @@ public sealed partial class DirectStreamController
         }
 
         var category = preferEng ? "dub" : "sub";
+        var minDurSec = DirectMkvCacheHelper.ResolveMinimumValidDurationSeconds(expectedDurationSeconds);
         logger.LogInformation("DirectStream falling back to Consumet {Provider}/{EpId} ({Category}) for {Title} ep {Ep}", provider, epId, category, anime.Title, ep);
         var cachePath = MkvRemuxHelper.GetConsumetCachePath(provider, epId, category);
         if (System.IO.File.Exists(cachePath))
         {
-            if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, null, logger, cancellationToken).ConfigureAwait(false))
+            if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, expectedDurationSeconds, logger, cancellationToken, minDurSec).ConfigureAwait(false))
             {
                 MkvDualAudioHelper.Touch(cachePath);
                 return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
@@ -130,17 +132,18 @@ public sealed partial class DirectStreamController
         return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
     }
 
-    private async Task<IActionResult?> TryServeCachedOrHeadAsync(string cacheKey, CancellationToken cancellationToken, Func<Task>? onAfterCached = null)
+    private async Task<IActionResult?> TryServeCachedOrHeadAsync(string cacheKey, CancellationToken cancellationToken, Func<Task>? onAfterCached = null, int? expectedDurationSeconds = null, bool isMovie = false)
     {
         Response.Headers["Access-Control-Allow-Origin"] = "*";
         Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
         Response.Headers["Pragma"] = "no-cache";
         Response.Headers["X-Accel-Buffering"] = "no";
 
+        var minDurSec = DirectMkvCacheHelper.ResolveMinimumValidDurationSeconds(expectedDurationSeconds, isMovie);
         var cachePath = DirectMkvCacheHelper.GetCachePath(cacheKey);
         if (System.IO.File.Exists(cachePath))
         {
-            if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, null, logger, cancellationToken).ConfigureAwait(false))
+            if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, expectedDurationSeconds, logger, cancellationToken, minDurSec).ConfigureAwait(false))
             {
                 MkvDualAudioHelper.Touch(cachePath);
                 if (onAfterCached is not null)
@@ -239,6 +242,43 @@ public sealed partial class DirectStreamController
                !rangeStr.StartsWith("bytes=0-", StringComparison.OrdinalIgnoreCase);
     }
 
+    private async Task<(ResolvedVideo Video, double? ProbedDurationSec)?> PickValidDurationVideoAsync(
+        IReadOnlyList<ResolvedVideo> videos,
+        string siteId,
+        Anime anime,
+        decimal ep,
+        int? expectedDurationSeconds,
+        CancellationToken cancellationToken)
+    {
+        if (videos.Count == 0)
+        {
+            return null;
+        }
+
+        var minDurSec = DirectMkvCacheHelper.ResolveMinimumValidDurationSeconds(expectedDurationSeconds);
+        foreach (var candidate in videos)
+        {
+            var userAgent = candidate.Headers.TryGetValue("User-Agent", out var ua) ? ua : string.Empty;
+            var probed = await DirectMkvCacheHelper.ProbeDurationSecondsAsync(candidate.Url.AbsoluteUri, userAgent, logger, cancellationToken).ConfigureAwait(false);
+            if (!DirectMkvCacheHelper.IsDurationValidForContent(probed, expectedDurationSeconds))
+            {
+                logger.LogWarning(
+                    "Rejecting short/decoy stream ({Dur:F1}s < min {Min:F0}s) from {Site} ({Host}) for {Title} ep {Ep}",
+                    probed ?? 0,
+                    minDurSec,
+                    siteId,
+                    candidate.Url.Host,
+                    anime.Title,
+                    ep);
+                continue;
+            }
+
+            return (candidate, probed);
+        }
+
+        return null;
+    }
+
     private async Task<IActionResult?> ServeCachedOrLiveAsync(
         string cacheKey,
         Playback ticket,
@@ -249,14 +289,37 @@ public sealed partial class DirectStreamController
         bool preferEng = false,
         string? audioLang = null,
         Func<Task>? onAfterCached = null,
-        bool allowFallbackOnEmptyLive = false)
+        bool allowFallbackOnEmptyLive = false,
+        int? expectedDurationSeconds = null,
+        bool isMovie = false,
+        double? knownSubDurationSec = null)
     {
         var cachePath = DirectMkvCacheHelper.GetCachePath(cacheKey);
         var partPath = $"{cachePath}.part";
 
-        var syncDecision = dubTicket is not null
-            ? await DirectMkvCacheHelper.ResolveDualAudioSyncAsync(ticket, dubTicket, preferEng, label, logger, cancellationToken).ConfigureAwait(false)
-            : new DirectMkvCacheHelper.DualAudioSyncDecision(UseDubVideo: false, IncludeAltAudio: false, SubDurationSec: null, DubDurationSec: null);
+        DirectMkvCacheHelper.DualAudioSyncDecision syncDecision;
+        if (dubTicket is not null)
+        {
+            syncDecision = await DirectMkvCacheHelper.ResolveDualAudioSyncAsync(
+                ticket, dubTicket, preferEng, label, logger, cancellationToken, knownSubDurationSec, expectedDurationSeconds, isMovie).ConfigureAwait(false);
+        }
+        else
+        {
+            var probedSub = knownSubDurationSec ?? await DirectMkvCacheHelper.ProbeDurationSecondsAsync(ticket.Url, ticket.Secret, logger, cancellationToken).ConfigureAwait(false);
+            syncDecision = new DirectMkvCacheHelper.DualAudioSyncDecision(UseDubVideo: false, IncludeAltAudio: false, SubDurationSec: probedSub, DubDurationSec: null);
+        }
+
+        var activeDurationSec = (dubTicket is not null && syncDecision.UseDubVideo) ? syncDecision.DubDurationSec : syncDecision.SubDurationSec;
+        if (!DirectMkvCacheHelper.IsDurationValidForContent(activeDurationSec, expectedDurationSeconds, isMovie))
+        {
+            var minDurSec = DirectMkvCacheHelper.ResolveMinimumValidDurationSeconds(expectedDurationSeconds, isMovie);
+            logger.LogWarning(
+                "DirectStream rejected short/decoy stream for {Label}: duration={Dur:F1}s < minimum={Min:F0}s",
+                label,
+                activeDurationSec ?? 0,
+                minDurSec);
+            return allowFallbackOnEmptyLive ? null : StatusCode(StatusCodes.Status502BadGateway, "Upstream stream returned a short promo/placeholder clip instead of the full episode.");
+        }
 
         List<string> BuildDiskArgs() =>
             DirectMkvCacheHelper.BuildFfmpegArgs(
@@ -270,7 +333,7 @@ public sealed partial class DirectStreamController
                 useDubVideo: syncDecision.UseDubVideo,
                 includeAltAudio: syncDecision.IncludeAltAudio);
 
-        var remuxTask = DirectMkvCacheHelper.StartOrJoinBackgroundRemux(cacheKey, BuildDiskArgs, logger);
+        var remuxTask = DirectMkvCacheHelper.StartOrJoinBackgroundRemux(cacheKey, BuildDiskArgs, logger, expectedDurationSeconds, isMovie);
         ProgressiveFileStreamer.TryParseRangeStart(Request.Headers.Range.ToString(), out var reqStartOffset, out var reqEndOffset);
         var streamedFromCache = await ProgressiveFileStreamer.StreamGrowingFileAsync(
             partPath,

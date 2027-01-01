@@ -149,6 +149,37 @@ public sealed class DirectMkvAndSpecialsTests
     }
 
     [Fact]
+    public void ShortDecoyStreamGuard_RejectsPromoClipsAndAcceptsValidEpisodes()
+    {
+        // Real-world Scooped Up by an S-Rank Adventurer decoy clip (14.80s from animeheaven)
+        DirectMkvCacheHelper.IsDurationValidForContent(14.80, expectedDurationSeconds: 1440).Should().BeFalse();
+        DirectMkvCacheHelper.IsDurationValidForContent(14.80, expectedDurationSeconds: null).Should().BeFalse();
+        DirectMkvCacheHelper.IsDurationValidForContent(6.0, expectedDurationSeconds: null).Should().BeFalse();
+        DirectMkvCacheHelper.IsDurationValidForContent(90.0, expectedDurationSeconds: 1440).Should().BeFalse();
+        DirectMkvCacheHelper.IsDurationValidForContent(300.0, expectedDurationSeconds: null, isMovie: true).Should().BeFalse();
+
+        // Valid full episodes, TV_SHORT, and unknown pre-remux duration
+        DirectMkvCacheHelper.IsDurationValidForContent(1420.0, expectedDurationSeconds: 1440).Should().BeTrue();
+        DirectMkvCacheHelper.IsDurationValidForContent(180.0, expectedDurationSeconds: 180).Should().BeTrue();
+        DirectMkvCacheHelper.IsDurationValidForContent(null, expectedDurationSeconds: 1440).Should().BeTrue();
+
+        // Decoy dub must never hijack a valid sub
+        var decoyDub = DirectMkvCacheHelper.EvaluateDualAudioSync(subDurationSec: 1420.0, dubDurationSec: 14.80, preferEng: true, expectedDurationSeconds: 1440);
+        decoyDub.UseDubVideo.Should().BeFalse();
+        decoyDub.IncludeAltAudio.Should().BeFalse();
+
+        // Decoy sub with valid dub switches cleanly to dub-only
+        var decoySub = DirectMkvCacheHelper.EvaluateDualAudioSync(subDurationSec: 14.80, dubDurationSec: 1420.0, preferEng: false, expectedDurationSeconds: 1440);
+        decoySub.UseDubVideo.Should().BeTrue();
+        decoySub.IncludeAltAudio.Should().BeFalse();
+
+        // Probe parser extracts stream duration even when format duration is N/A
+        const string probeOutput = "[STREAM]\ncodec_type=video\nduration=14.800000\n[/STREAM]\n[FORMAT]\nduration=N/A\n[/FORMAT]\n";
+        DirectMkvCacheHelper.ParseProbeDurationSeconds(probeOutput).Should().BeApproximately(14.8, 0.01);
+        DirectMkvCacheHelper.ParseProbeDurationSeconds("14.80\n").Should().BeApproximately(14.8, 0.01);
+    }
+
+    [Fact]
     public void ParseDirectAnimeParams_ExtractsAniListIdAndEpisode()
     {
         var (id, ep) = DirectStrmMigrationService.ParseDirectAnimeParams("https://example.com/StreamHub/DirectStream/anime?aniListId=146065&ep=11&exp=999&sig=abc");

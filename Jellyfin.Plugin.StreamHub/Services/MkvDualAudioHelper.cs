@@ -196,7 +196,7 @@ internal static partial class MkvDualAudioHelper
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Provider, string EpisodeId, string? YtDubId)> NextEpisodeMap = new(StringComparer.OrdinalIgnoreCase);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> PrefetchCooldowns = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Length, long LastWriteTicks)> ValidatedMkvCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Length, long LastWriteTicks, double? DurationSeconds)> ValidatedMkvCache = new(StringComparer.OrdinalIgnoreCase);
 
     internal static void MarkValidated(string filePath)
     {
@@ -210,7 +210,7 @@ internal static partial class MkvDualAudioHelper
             var fi = new FileInfo(filePath);
             if (fi.Exists && fi.Length > 0)
             {
-                ValidatedMkvCache[filePath] = (fi.Length, fi.LastWriteTimeUtc.Ticks);
+                ValidatedMkvCache[filePath] = (fi.Length, fi.LastWriteTimeUtc.Ticks, null);
             }
         }
         catch (IOException)
@@ -330,7 +330,8 @@ internal static partial class MkvDualAudioHelper
         string filePath,
         int? expectedDurationSeconds,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        double? minDurationSeconds = null)
     {
         var fi = new FileInfo(filePath);
         if (!fi.Exists || fi.Length <= 0)
@@ -342,8 +343,15 @@ internal static partial class MkvDualAudioHelper
         if (expectedDurationSeconds == null &&
             ValidatedMkvCache.TryGetValue(filePath, out var cached) &&
             cached.Length == fi.Length &&
-            cached.LastWriteTicks == fi.LastWriteTimeUtc.Ticks)
+            cached.LastWriteTicks == fi.LastWriteTimeUtc.Ticks &&
+            (minDurationSeconds is null or <= 0 || cached.DurationSeconds.HasValue))
         {
+            if (minDurationSeconds is > 0 && cached.DurationSeconds is > 0 && cached.DurationSeconds.Value < minDurationSeconds.Value)
+            {
+                logger.LogWarning("MKV validation rejected cached {Path}: video {Video:F1}s < minimum {Min:F0}s", filePath, cached.DurationSeconds.Value, minDurationSeconds.Value);
+                return false;
+            }
+
             return true;
         }
 
@@ -369,8 +377,8 @@ internal static partial class MkvDualAudioHelper
             using var proc = Process.Start(psi);
             if (proc == null)
             {
-                ValidatedMkvCache[filePath] = (fi.Length, fi.LastWriteTimeUtc.Ticks);
-            return true;
+                ValidatedMkvCache[filePath] = (fi.Length, fi.LastWriteTimeUtc.Ticks, null);
+                return true;
             }
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -387,6 +395,12 @@ internal static partial class MkvDualAudioHelper
             if (videoSeconds <= 0)
             {
                 logger.LogWarning("MKV validation rejected {Path}: missing or zero video duration", filePath);
+                return false;
+            }
+
+            if (minDurationSeconds is > 0 && videoSeconds < minDurationSeconds.Value)
+            {
+                logger.LogWarning("MKV validation rejected {Path}: video {Video:F1}s < minimum {Min:F0}s (short/decoy clip)", filePath, videoSeconds, minDurationSeconds.Value);
                 return false;
             }
 
@@ -408,12 +422,12 @@ internal static partial class MkvDualAudioHelper
                 return false;
             }
 
-            ValidatedMkvCache[filePath] = (fi.Length, fi.LastWriteTimeUtc.Ticks);
+            ValidatedMkvCache[filePath] = (fi.Length, fi.LastWriteTimeUtc.Ticks, videoSeconds);
             return true;
         }
         catch (Win32Exception)
         {
-            ValidatedMkvCache[filePath] = (fi.Length, fi.LastWriteTimeUtc.Ticks);
+            ValidatedMkvCache[filePath] = (fi.Length, fi.LastWriteTimeUtc.Ticks, null);
             return true;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -421,7 +435,7 @@ internal static partial class MkvDualAudioHelper
             if (fi.Length >= 5L * 1024 * 1024 && HasMatroskaEbmlHeader(filePath))
             {
                 logger.LogWarning("MKV validation ffprobe timed out after 15s for {Path} ({SizeMb:F1}MB, valid EBML header); trusting cached file.", filePath, fi.Length / (1024.0 * 1024.0));
-                ValidatedMkvCache[filePath] = (fi.Length, fi.LastWriteTimeUtc.Ticks);
+                ValidatedMkvCache[filePath] = (fi.Length, fi.LastWriteTimeUtc.Ticks, null);
                 return true;
             }
 

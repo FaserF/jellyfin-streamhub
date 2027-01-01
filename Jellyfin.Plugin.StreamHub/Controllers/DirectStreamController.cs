@@ -60,7 +60,10 @@ public sealed partial class DirectStreamController(
             ? () => PrefetchNextDirectAnimeEpisodeAsync(aniListId, ep + 1, preferEng)
             : (Func<Task>?)null;
 
-        var cachedResult = await TryServeCachedOrHeadAsync(cacheKey, cancellationToken, nextPrefetchCallback).ConfigureAwait(false);
+        var expectedDurationSec = aniList.Cached(aniListId)?.Duration is > 0
+            ? aniList.Cached(aniListId)!.Duration!.Value * 60
+            : (int?)null;
+        var cachedResult = await TryServeCachedOrHeadAsync(cacheKey, cancellationToken, nextPrefetchCallback, expectedDurationSec).ConfigureAwait(false);
         if (cachedResult is not null)
         {
             return cachedResult;
@@ -96,13 +99,14 @@ public sealed partial class DirectStreamController(
             resolvedAnime = cachedAnime;
         }
 
+        expectedDurationSec = resolvedAnime.Duration is > 0 ? resolvedAnime.Duration.Value * 60 : expectedDurationSec;
         var resolvedEp = ep;
-        var (resolved, resolvedSiteId, resolvedEpKey) = await TryResolveEpisodeAcrossSourcesAsync(resolvedAnime, resolvedEp, cancellationToken).ConfigureAwait(false);
+        var (resolved, resolvedSiteId, resolvedEpKey, knownSubDurationSec) = await TryResolveEpisodeAcrossSourcesAsync(resolvedAnime, resolvedEp, cancellationToken, expectedDurationSeconds: expectedDurationSec).ConfigureAwait(false);
         if (resolved is null && !cancellationToken.IsCancellationRequested)
         {
             // Transient upstream misses (common on HiAnime/CDN edge) succeed on an immediate second attempt.
             await Task.Delay(TimeSpan.FromMilliseconds(350), cancellationToken).ConfigureAwait(false);
-            (resolved, resolvedSiteId, resolvedEpKey) = await TryResolveEpisodeAcrossSourcesAsync(resolvedAnime, resolvedEp, cancellationToken).ConfigureAwait(false);
+            (resolved, resolvedSiteId, resolvedEpKey, knownSubDurationSec) = await TryResolveEpisodeAcrossSourcesAsync(resolvedAnime, resolvedEp, cancellationToken, expectedDurationSeconds: expectedDurationSec).ConfigureAwait(false);
         }
 
         // Automatic split-cour / sequel resolution (e.g. S02E13..E24 stored against Part 1's AniList ID).
@@ -131,7 +135,7 @@ public sealed partial class DirectStreamController(
                         ep,
                         currentId,
                         resolvedEp);
-                    (resolved, resolvedSiteId, resolvedEpKey) = await TryResolveEpisodeAcrossSourcesAsync(resolvedAnime, resolvedEp, cancellationToken).ConfigureAwait(false);
+                    (resolved, resolvedSiteId, resolvedEpKey, knownSubDurationSec) = await TryResolveEpisodeAcrossSourcesAsync(resolvedAnime, resolvedEp, cancellationToken, expectedDurationSeconds: expectedDurationSec).ConfigureAwait(false);
                 }
                 catch (RateLimitedException ex)
                 {
@@ -153,7 +157,7 @@ public sealed partial class DirectStreamController(
 
         if (resolved is null || resolvedSiteId is null || resolvedEpKey is null)
         {
-            var consumetFallback = await TryConsumetFallbackAsync(resolvedAnime, resolvedEp, preferEng, cancellationToken).ConfigureAwait(false);
+            var consumetFallback = await TryConsumetFallbackAsync(resolvedAnime, resolvedEp, preferEng, cancellationToken, expectedDurationSec).ConfigureAwait(false);
             if (consumetFallback is not null)
             {
                 return consumetFallback;
@@ -168,7 +172,7 @@ public sealed partial class DirectStreamController(
         {
             if (providerAttempt > 0)
             {
-                (resolved, resolvedSiteId, resolvedEpKey) = await TryResolveEpisodeAcrossSourcesAsync(resolvedAnime, resolvedEp, cancellationToken, excludedSiteIds).ConfigureAwait(false);
+                (resolved, resolvedSiteId, resolvedEpKey, knownSubDurationSec) = await TryResolveEpisodeAcrossSourcesAsync(resolvedAnime, resolvedEp, cancellationToken, excludedSiteIds, expectedDurationSec).ConfigureAwait(false);
                 if (resolved is null || resolvedSiteId is null || resolvedEpKey is null)
                 {
                     break;
@@ -213,7 +217,9 @@ public sealed partial class DirectStreamController(
                 preferEng && dubTicket is not null,
                 audioLang: "jpn",
                 onAfterCached: nextPrefetchCallback,
-                allowFallbackOnEmptyLive: true).ConfigureAwait(false);
+                allowFallbackOnEmptyLive: true,
+                expectedDurationSeconds: expectedDurationSec,
+                knownSubDurationSec: knownSubDurationSec).ConfigureAwait(false);
             if (serveResult is not null)
             {
                 return serveResult;
@@ -223,7 +229,7 @@ public sealed partial class DirectStreamController(
             excludedSiteIds.Add(resolvedSiteId);
         }
 
-        var liveFallback = await TryConsumetFallbackAsync(resolvedAnime, resolvedEp, preferEng, cancellationToken).ConfigureAwait(false);
+        var liveFallback = await TryConsumetFallbackAsync(resolvedAnime, resolvedEp, preferEng, cancellationToken, expectedDurationSec).ConfigureAwait(false);
         return liveFallback ?? StatusCode(StatusCodes.Status502BadGateway, "All direct anime providers failed to return playable stream data.");
     }
 
@@ -241,7 +247,8 @@ public sealed partial class DirectStreamController(
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
             var anime = await aniList.GetAsync(aniListId, cts.Token).ConfigureAwait(false);
-            var (resolved, _, epKey) = await TryResolveEpisodeAcrossSourcesAsync(anime, nextEp, cts.Token).ConfigureAwait(false);
+            var expectedDurSec = anime.Duration is > 0 ? anime.Duration.Value * 60 : (int?)null;
+            var (resolved, _, epKey, probedSubDur) = await TryResolveEpisodeAcrossSourcesAsync(anime, nextEp, cts.Token, expectedDurationSeconds: expectedDurSec).ConfigureAwait(false);
             if (resolved is null || epKey is null)
             {
                 return;
@@ -278,8 +285,14 @@ public sealed partial class DirectStreamController(
 
             var partPath = $"{nextCachePath}.part";
             var decision = dubTicket is not null
-                ? await DirectMkvCacheHelper.ResolveDualAudioSyncAsync(ticket, dubTicket, preferEng, $"prefetch:{aniListId}:ep{nextEp}", logger, cts.Token).ConfigureAwait(false)
-                : new DirectMkvCacheHelper.DualAudioSyncDecision(UseDubVideo: false, IncludeAltAudio: false, SubDurationSec: null, DubDurationSec: null);
+                ? await DirectMkvCacheHelper.ResolveDualAudioSyncAsync(ticket, dubTicket, preferEng, $"prefetch:{aniListId}:ep{nextEp}", logger, cts.Token, probedSubDur, expectedDurSec).ConfigureAwait(false)
+                : new DirectMkvCacheHelper.DualAudioSyncDecision(UseDubVideo: false, IncludeAltAudio: false, SubDurationSec: probedSubDur, DubDurationSec: null);
+
+            if (!DirectMkvCacheHelper.IsDurationValidForContent(decision.UseDubVideo ? decision.DubDurationSec : decision.SubDurationSec, expectedDurSec))
+            {
+                logger.LogWarning("Skipping DirectStream prefetch for aniListId={Id} ep={Ep}: short/decoy duration sub={Sub}s dub={Dub}s", aniListId, nextEp, decision.SubDurationSec, decision.DubDurationSec);
+                return;
+            }
 
             logger.LogInformation("DirectStream prefetch queued for aniListId={Id} ep={Ep} (key={Key})", aniListId, nextEp, nextKey);
             await DirectMkvCacheHelper.StartOrJoinBackgroundRemux(
@@ -294,7 +307,8 @@ public sealed partial class DirectStreamController(
                     isPipe: false,
                     useDubVideo: decision.UseDubVideo,
                     includeAltAudio: decision.IncludeAltAudio),
-                logger).ConfigureAwait(false);
+                logger,
+                expectedDurSec).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -302,24 +316,21 @@ public sealed partial class DirectStreamController(
         }
     }
 
-    private async Task<(ResolvedVideo? Video, string? SiteId, string? EpisodeKey)> TryResolveEpisodeAcrossSourcesAsync(
+    private async Task<(ResolvedVideo? Video, string? SiteId, string? EpisodeKey, double? ProbedDurationSec)> TryResolveEpisodeAcrossSourcesAsync(
         Anime anime,
         decimal ep,
         CancellationToken cancellationToken,
-        IReadOnlySet<string>? excludedSiteIds = null)
+        IReadOnlySet<string>? excludedSiteIds = null,
+        int? expectedDurationSeconds = null)
     {
         var siteMatches = (await animeSources.SearchAsync(anime, cancellationToken).ConfigureAwait(false))
             .Where(m => excludedSiteIds is null || !excludedSiteIds.Contains(m.Id))
             .OrderBy(m => WatermarkPolicyHelper.WatermarkRank(m.Id, Config))
             .ToArray();
-        (ResolvedVideo Video, string SiteId, string EpisodeKey)? watermarkedFallback = null;
+        (ResolvedVideo Video, string SiteId, string EpisodeKey, double? ProbedDurationSec)? watermarkedFallback = null;
         foreach (var match in siteMatches)
         {
-            if (match.Titles.Count == 0)
-            {
-                continue;
-            }
-
+            if (match.Titles.Count == 0) continue;
             foreach (var candidateTitle in match.Titles)
             {
                 try
@@ -327,30 +338,21 @@ public sealed partial class DirectStreamController(
                     var sourceKey = SourceRegistry.Key(match.Id, candidateTitle.Id);
                     var eps = await animeSources.EpisodesAsync(sourceKey, anime, cancellationToken).ConfigureAwait(false);
                     var target = eps.FirstOrDefault(e => e.Number == ep) ?? eps.FirstOrDefault(e => Math.Truncate(e.Number) == Math.Truncate(ep));
-                    if (target is null)
-                    {
-                        continue;
-                    }
+                    if (target is null) continue;
 
                     var epKey = SourceRegistry.Key(match.Id, target.Id);
                     var playback = await animeSources.ResolveWithFallbackAsync(anime, target.Number, epKey, cancellationToken).ConfigureAwait(false);
-                    var resolved = playback.Videos.FirstOrDefault();
-                    if (resolved is not null)
+                    var (resolvedSite, _) = SourceRegistry.Split(playback.Key);
+                    var resolved = await PickValidDurationVideoAsync(playback.Videos, resolvedSite, anime, ep, expectedDurationSeconds, cancellationToken).ConfigureAwait(false);
+                    if (resolved is { } picked)
                     {
-                        var (resolvedSite, _) = SourceRegistry.Split(playback.Key);
-                        if (WatermarkPolicyHelper.WatermarkRank(resolvedSite, resolved.Url, Config) > 0)
+                        if (WatermarkPolicyHelper.WatermarkRank(resolvedSite, picked.Video.Url, Config) > 0)
                         {
-                            logger.LogInformation(
-                                "Deprioritizing watermarked source {Site} (host {Host}) for {Title} ep {Ep}; checking clean alternatives",
-                                resolvedSite,
-                                resolved.Url?.Host,
-                                anime.Title,
-                                ep);
-                            watermarkedFallback ??= (resolved, resolvedSite, playback.Key);
+                            logger.LogInformation("Deprioritizing watermarked source {Site} (host {Host}) for {Title} ep {Ep}; checking clean alternatives", resolvedSite, picked.Video.Url?.Host, anime.Title, ep);
+                            watermarkedFallback ??= (picked.Video, resolvedSite, playback.Key, picked.ProbedDurationSec);
                             continue;
                         }
-
-                        return (resolved, resolvedSite, playback.Key);
+                        return (picked.Video, resolvedSite, playback.Key, picked.ProbedDurationSec);
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -362,15 +364,11 @@ public sealed partial class DirectStreamController(
 
         if (watermarkedFallback is { } fallback)
         {
-            logger.LogInformation(
-                "No clean anime source available for {Title} ep {Ep}; falling back to watermarked source {Site}",
-                anime.Title,
-                ep,
-                fallback.SiteId);
-            return (fallback.Video, fallback.SiteId, fallback.EpisodeKey);
+            logger.LogInformation("No clean anime source available for {Title} ep {Ep}; falling back to watermarked source {Site}", anime.Title, ep, fallback.SiteId);
+            return (fallback.Video, fallback.SiteId, fallback.EpisodeKey, fallback.ProbedDurationSec);
         }
 
-        return (null, null, null);
+        return (null, null, null, null);
     }
 
     [HttpGet("film")]
@@ -401,7 +399,8 @@ public sealed partial class DirectStreamController(
         var cacheKey = string.IsNullOrWhiteSpace(provider)
             ? $"film_{tmdbId}_{epKey}"
             : $"film_{provider.Trim().ToLowerInvariant()}_{tmdbId}_{epKey}";
-        var cachedResult = await TryServeCachedOrHeadAsync(cacheKey, cancellationToken).ConfigureAwait(false);
+        var isMovie = filmKind == FilmKind.Movie;
+        var cachedResult = await TryServeCachedOrHeadAsync(cacheKey, cancellationToken, isMovie: isMovie).ConfigureAwait(false);
         if (cachedResult is not null)
         {
             return cachedResult;
@@ -465,7 +464,8 @@ public sealed partial class DirectStreamController(
             async ct => (await filmSources.ResolveAllAsync(film, filmKind == FilmKind.Tv ? season : null, filmKind == FilmKind.Tv ? ep : null, ct).ConfigureAwait(false)).SelectMany(v => v.Videos).ToArray(),
             () => Config.Streaming.EnableStreamingChannels && FilmChannel.IsAvailable,
             filmQuality: true);
-        return (await ServeCachedOrLiveAsync(cacheKey, ticket, resolved, $"film:{tmdbId}:{epKey}", cancellationToken).ConfigureAwait(false)) ?? new EmptyResult();
+        var expectedFilmDurSec = film.Runtime is > 0 ? film.Runtime.Value * 60 : (int?)null;
+        return (await ServeCachedOrLiveAsync(cacheKey, ticket, resolved, $"film:{tmdbId}:{epKey}", cancellationToken, expectedDurationSeconds: expectedFilmDurSec, isMovie: isMovie).ConfigureAwait(false)) ?? new EmptyResult();
     }
 
 }
