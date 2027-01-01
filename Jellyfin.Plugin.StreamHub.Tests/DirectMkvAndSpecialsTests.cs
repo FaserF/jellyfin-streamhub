@@ -43,13 +43,20 @@ public sealed class DirectMkvAndSpecialsTests
         pipeArgs.Should().Contain("-rw_timeout");
         pipeArgs.Should().Contain("15000000");
         pipeArgs.Should().Contain("-reconnect_on_network_error");
-        pipeArgs.Should().Contain("-reconnect_on_http_error");
-        pipeArgs.Should().Contain("429,500,502,503,504");
+        pipeArgs.Should().Contain("-m3u8_hold_counters");
+        pipeArgs.Should().Contain("2");
+        pipeArgs.Should().NotContain("-reconnect_on_http_error");
         pipeArgs.Should().Contain("-avoid_negative_ts");
         pipeArgs.Should().Contain("make_zero");
         pipeArgs.Should().Contain("-start_at_zero");
         pipeArgs.Should().NotContain(a => a.Contains("sub/0.vtt", StringComparison.OrdinalIgnoreCase));
         pipeArgs[^1].Should().Be("pipe:1");
+
+        var mp4Ticket = new Playback("t3", "http://127.0.0.1:8096/StreamHub/Internal/Stream/t3", "sec3", Array.Empty<string>());
+        var mp4Resolved = resolved with { Url = new Uri("https://example.com/video.mp4"), Hls = false };
+        var mp4Args = DirectMkvCacheHelper.BuildFfmpegArgs(mp4Ticket, mp4Resolved, dubTicket: null, preferEng: false, audioLang: "jpn", "pipe:1", isPipe: true);
+        mp4Args.Should().Contain("-reconnect_on_http_error");
+        mp4Args.Should().Contain("429,500,502,503,504");
 
         diskArgs.Should().Contain(a => a.Contains("sub/0.vtt", StringComparison.OrdinalIgnoreCase));
         diskArgs.Should().Contain("-c:s");
@@ -177,6 +184,27 @@ public sealed class DirectMkvAndSpecialsTests
         const string probeOutput = "[STREAM]\ncodec_type=video\nduration=14.800000\n[/STREAM]\n[FORMAT]\nduration=N/A\n[/FORMAT]\n";
         DirectMkvCacheHelper.ParseProbeDurationSeconds(probeOutput).Should().BeApproximately(14.8, 0.01);
         DirectMkvCacheHelper.ParseProbeDurationSeconds("14.80\n").Should().BeApproximately(14.8, 0.01);
+    }
+
+    [Fact]
+    public void EvaluateDualAudioSync_NeverHijacksWorkingSubWithUnprobedDeadDub()
+    {
+        var deadDubValidSub = DirectMkvCacheHelper.EvaluateDualAudioSync(subDurationSec: 1420.0, dubDurationSec: null, preferEng: true, expectedDurationSeconds: 1440);
+        deadDubValidSub.UseDubVideo.Should().BeFalse();
+        deadDubValidSub.IncludeAltAudio.Should().BeFalse();
+
+        var bothUnprobed = DirectMkvCacheHelper.EvaluateDualAudioSync(subDurationSec: null, dubDurationSec: null, preferEng: true, expectedDurationSeconds: 1440);
+        bothUnprobed.UseDubVideo.Should().BeFalse();
+        bothUnprobed.IncludeAltAudio.Should().BeFalse();
+
+        var validDubUnprobedSub = DirectMkvCacheHelper.EvaluateDualAudioSync(subDurationSec: null, dubDurationSec: 1420.0, preferEng: true, expectedDurationSeconds: 1440);
+        validDubUnprobedSub.UseDubVideo.Should().BeTrue();
+        validDubUnprobedSub.IncludeAltAudio.Should().BeFalse();
+
+        var massiveErr = new string('x', 5000);
+        var truncated = DirectMkvCacheHelper.TruncateStderr(massiveErr, 1500);
+        truncated.Length.Should().BeLessThan(1600);
+        truncated.Should().Contain("truncated");
     }
 
     [Fact]

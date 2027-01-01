@@ -100,8 +100,33 @@ public sealed partial class StreamRelay
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         timeout.CancelAfter(TimeSpan.FromSeconds(45));
-        var video = await VideoAsync(ticket, timeout.Token);
-        var text = await http.TextAsync(video.Url, timeout.Token, headers: video.Headers, open: true);
+        string text;
+        ResolvedVideo video;
+        try
+        {
+            video = await VideoAsync(ticket, timeout.Token);
+            text = await http.TextAsync(video.Url, timeout.Token, headers: video.Headers, open: true);
+        }
+        catch (Exception ex) when (ex is SourceStatusException or ProviderException or HttpRequestException or IOException or TaskCanceledException && !context.RequestAborted.IsCancellationRequested)
+        {
+            if (!context.Response.HasStarted)
+            {
+                context.Response.StatusCode = 502;
+            }
+
+            return;
+        }
+
+        if (!text.TrimStart('\uFEFF', ' ', '\r', '\n', '\t').StartsWith("#EXTM3U", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!context.Response.HasStarted)
+            {
+                context.Response.StatusCode = 502;
+            }
+
+            return;
+        }
+
         var master = Hls.IsMaster(text)
             ? (ticket.FilmQuality ? Hls.RewriteMaster(text, video.Url, ticket.Links, FilmSources.MaxHeight, FilmSources.PreferH264) : Hls.RewriteMaster(text, video.Url, ticket.Links))
             : Hls.WrapMedia(ticket.Links.Add(video.Url, playlist: true, slot: "media"));
@@ -150,8 +175,13 @@ public sealed partial class StreamRelay
             {
                 Interlocked.Exchange(ref ticket.SegmentFailures, 0);
             }
+            else if (context.Response.StatusCode is 403 or 429 or >= 500)
+            {
+                Interlocked.Increment(ref ticket.SegmentFailures);
+                Interlocked.Exchange(ref ticket.LastFailure, DateTime.UtcNow.Ticks);
+            }
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException && !context.RequestAborted.IsCancellationRequested)
+        catch (Exception ex) when (ex is SourceStatusException or ProviderException or HttpRequestException or IOException or TaskCanceledException && !context.RequestAborted.IsCancellationRequested)
         {
             Interlocked.Increment(ref ticket.SegmentFailures);
             Interlocked.Exchange(ref ticket.LastFailure, DateTime.UtcNow.Ticks);

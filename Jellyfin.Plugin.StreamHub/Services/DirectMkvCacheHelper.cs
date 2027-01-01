@@ -80,6 +80,7 @@ internal static partial class DirectMkvCacheHelper
         var primaryTicket = dubOnlyMode ? dubTicket! : ticket;
         var secondaryTicket = (!dubOnlyMode && includeAltAudio) ? dubTicket : null;
 
+        var primaryIsHls = primaryTicket.Url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
         var args = new List<string>
         {
             "-nostdin", "-hide_banner", "-loglevel", "warning",
@@ -91,12 +92,16 @@ internal static partial class DirectMkvCacheHelper
             "-probesize", isPipe ? "1500000" : "5000000",
             "-user_agent", primaryTicket.Secret,
             "-reconnect", "1", "-reconnect_streamed", "1",
-            "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "429,500,502,503,504",
+            "-reconnect_on_network_error", "1",
             "-reconnect_delay_max", "5", "-rw_timeout", "20000000"
         };
-        if (primaryTicket.Url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase))
+        if (primaryIsHls)
         {
-            args.AddRange(["-m3u8_hold_counters", "5"]);
+            args.AddRange(["-m3u8_hold_counters", "2"]);
+        }
+        else
+        {
+            args.AddRange(["-reconnect_on_http_error", "429,500,502,503,504"]);
         }
 
         args.AddRange(["-i", primaryTicket.Url]);
@@ -104,13 +109,22 @@ internal static partial class DirectMkvCacheHelper
         var subStartIndex = 1;
         if (secondaryTicket is not null)
         {
+            var secondaryIsHls = secondaryTicket.Url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
             args.AddRange([
                 "-user_agent", secondaryTicket.Secret,
                 "-reconnect", "1", "-reconnect_streamed", "1",
-                "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "429,500,502,503,504",
-                "-reconnect_delay_max", "2", "-rw_timeout", "15000000",
-                "-i", secondaryTicket.Url
+                "-reconnect_on_network_error", "1",
+                "-reconnect_delay_max", "2", "-rw_timeout", "15000000"
             ]);
+            if (secondaryIsHls)
+            {
+                args.AddRange(["-m3u8_hold_counters", "2"]);
+            }
+            else
+            {
+                args.AddRange(["-reconnect_on_http_error", "429,500,502,503,504"]);
+            }
+            args.AddRange(["-i", secondaryTicket.Url]);
             subStartIndex = 2;
         }
 
@@ -168,6 +182,18 @@ internal static partial class DirectMkvCacheHelper
         return args;
     }
 
+    internal static string TruncateStderr(string err, int maxChars = 1500)
+    {
+        if (string.IsNullOrEmpty(err) || err.Length <= maxChars)
+        {
+            return err;
+        }
+
+        var headLen = maxChars / 2;
+        var tailLen = maxChars - headLen;
+        return $"{err[..headLen]}\n... [truncated {err.Length - maxChars} chars] ...\n{err[^tailLen..]}";
+    }
+
     internal static async Task<bool> StreamLiveAsync(
         Func<bool, List<string>> buildPipeArgs,
         bool hasDubTicket,
@@ -197,7 +223,7 @@ internal static partial class DirectMkvCacheHelper
                 var headRead = 0;
                 var headTimedOut = false;
                 using var headCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                headCts.CancelAfter(TimeSpan.FromSeconds(12));
+                headCts.CancelAfter(TimeSpan.FromSeconds(25));
                 try
                 {
                     while (headRead < headBuf.Length)
@@ -230,7 +256,7 @@ internal static partial class DirectMkvCacheHelper
                         attempt + 1,
                         includeDub,
                         label,
-                        err);
+                        TruncateStderr(err));
                     if (attempt == 0)
                     {
                         includeDub = false;
@@ -251,7 +277,7 @@ internal static partial class DirectMkvCacheHelper
                     var err = (await stderrTask.ConfigureAwait(false)).Trim();
                     if (!string.IsNullOrWhiteSpace(err))
                     {
-                        logger.LogWarning("DirectStream ffmpeg exited {Code} for {Label}: {Stderr}", proc.ExitCode, label, err);
+                        logger.LogWarning("DirectStream ffmpeg exited {Code} for {Label}: {Stderr}", proc.ExitCode, label, TruncateStderr(err));
                     }
                 }
 
@@ -399,7 +425,7 @@ internal static partial class DirectMkvCacheHelper
 
             if (!validMkv)
             {
-                logger.LogWarning("DirectStream MKV cache remux failed ({Code}) for {Key}: {Err}", exitCode, safeKey, stderr);
+                logger.LogWarning("DirectStream MKV cache remux failed ({Code}) for {Key}: {Err}", exitCode, safeKey, TruncateStderr(stderr));
                 if (File.Exists(partPath))
                 {
                     try { File.Delete(partPath); } catch (IOException) { /* busy */ }

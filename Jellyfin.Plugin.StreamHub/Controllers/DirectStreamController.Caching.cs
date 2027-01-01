@@ -259,7 +259,7 @@ public sealed partial class DirectStreamController
         foreach (var candidate in videos)
         {
             var userAgent = candidate.Headers.TryGetValue("User-Agent", out var ua) ? ua : string.Empty;
-            var probed = await DirectMkvCacheHelper.ProbeDurationSecondsAsync(candidate.Url.AbsoluteUri, userAgent, logger, cancellationToken).ConfigureAwait(false);
+            var probed = await DirectMkvCacheHelper.ProbeDurationSecondsAsync(candidate.Url.AbsoluteUri, userAgent, logger, cancellationToken, candidate.Headers).ConfigureAwait(false);
             if (!DirectMkvCacheHelper.IsDurationValidForContent(probed, expectedDurationSeconds))
             {
                 logger.LogWarning(
@@ -321,12 +321,14 @@ public sealed partial class DirectStreamController
             return allowFallbackOnEmptyLive ? null : StatusCode(StatusCodes.Status502BadGateway, "Upstream stream returned a short promo/placeholder clip instead of the full episode.");
         }
 
+        var effectiveDubTicket = (syncDecision.UseDubVideo || syncDecision.IncludeAltAudio) ? dubTicket : null;
+
         List<string> BuildDiskArgs() =>
             DirectMkvCacheHelper.BuildFfmpegArgs(
                 ticket,
                 resolved,
-                dubTicket,
-                preferEng,
+                effectiveDubTicket,
+                preferEng && effectiveDubTicket is not null,
                 audioLang,
                 partPath,
                 isPipe: false,
@@ -368,14 +370,14 @@ public sealed partial class DirectStreamController
             includeDub => DirectMkvCacheHelper.BuildFfmpegArgs(
                 ticket,
                 resolved,
-                includeDub ? dubTicket : null,
-                preferEng && includeDub,
+                includeDub ? effectiveDubTicket : null,
+                preferEng && includeDub && effectiveDubTicket is not null,
                 audioLang,
                 "pipe:1",
                 isPipe: true,
                 useDubVideo: includeDub && syncDecision.UseDubVideo,
                 includeAltAudio: includeDub && syncDecision.IncludeAltAudio),
-            dubTicket is not null,
+            effectiveDubTicket is not null,
             Response.Body,
             label,
             logger,

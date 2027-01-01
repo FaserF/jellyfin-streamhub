@@ -40,6 +40,23 @@ public sealed partial class DirectStreamController(
         [FromQuery] string sig = "",
         CancellationToken cancellationToken = default)
     {
+        try
+        {
+            return await StreamAnimeCoreAsync(aniListId, ep, exp, sig, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            return Response.HasStarted ? new EmptyResult() : StatusCode(499);
+        }
+    }
+
+    private async Task<IActionResult> StreamAnimeCoreAsync(
+        int aniListId,
+        decimal ep,
+        long exp,
+        string sig,
+        CancellationToken cancellationToken)
+    {
         var epStr = ep.ToString(CultureInfo.InvariantCulture);
         if (aniListId <= 0 || !MovieTvController.VerifySignature(Config, "direct-anime", epStr, aniListId.ToString(CultureInfo.InvariantCulture), exp, sig))
         {
@@ -316,61 +333,6 @@ public sealed partial class DirectStreamController(
         }
     }
 
-    private async Task<(ResolvedVideo? Video, string? SiteId, string? EpisodeKey, double? ProbedDurationSec)> TryResolveEpisodeAcrossSourcesAsync(
-        Anime anime,
-        decimal ep,
-        CancellationToken cancellationToken,
-        IReadOnlySet<string>? excludedSiteIds = null,
-        int? expectedDurationSeconds = null)
-    {
-        var siteMatches = (await animeSources.SearchAsync(anime, cancellationToken).ConfigureAwait(false))
-            .Where(m => excludedSiteIds is null || !excludedSiteIds.Contains(m.Id))
-            .OrderBy(m => WatermarkPolicyHelper.WatermarkRank(m.Id, Config))
-            .ToArray();
-        (ResolvedVideo Video, string SiteId, string EpisodeKey, double? ProbedDurationSec)? watermarkedFallback = null;
-        foreach (var match in siteMatches)
-        {
-            if (match.Titles.Count == 0) continue;
-            foreach (var candidateTitle in match.Titles)
-            {
-                try
-                {
-                    var sourceKey = SourceRegistry.Key(match.Id, candidateTitle.Id);
-                    var eps = await animeSources.EpisodesAsync(sourceKey, anime, cancellationToken).ConfigureAwait(false);
-                    var target = eps.FirstOrDefault(e => e.Number == ep) ?? eps.FirstOrDefault(e => Math.Truncate(e.Number) == Math.Truncate(ep));
-                    if (target is null) continue;
-
-                    var epKey = SourceRegistry.Key(match.Id, target.Id);
-                    var playback = await animeSources.ResolveWithFallbackAsync(anime, target.Number, epKey, cancellationToken).ConfigureAwait(false);
-                    var (resolvedSite, _) = SourceRegistry.Split(playback.Key);
-                    var resolved = await PickValidDurationVideoAsync(playback.Videos, resolvedSite, anime, ep, expectedDurationSeconds, cancellationToken).ConfigureAwait(false);
-                    if (resolved is { } picked)
-                    {
-                        if (WatermarkPolicyHelper.WatermarkRank(resolvedSite, picked.Video.Url, Config) > 0)
-                        {
-                            logger.LogInformation("Deprioritizing watermarked source {Site} (host {Host}) for {Title} ep {Ep}; checking clean alternatives", resolvedSite, picked.Video.Url?.Host, anime.Title, ep);
-                            watermarkedFallback ??= (picked.Video, resolvedSite, playback.Key, picked.ProbedDurationSec);
-                            continue;
-                        }
-                        return (picked.Video, resolvedSite, playback.Key, picked.ProbedDurationSec);
-                    }
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-                {
-                    logger.LogDebug(ex, "Direct anime resolution failed on {Site} ({TitleId}) for {AniListId} ep {Ep}", match.Id, candidateTitle.Id, anime.Id, ep);
-                }
-            }
-        }
-
-        if (watermarkedFallback is { } fallback)
-        {
-            logger.LogInformation("No clean anime source available for {Title} ep {Ep}; falling back to watermarked source {Site}", anime.Title, ep, fallback.SiteId);
-            return (fallback.Video, fallback.SiteId, fallback.EpisodeKey, fallback.ProbedDurationSec);
-        }
-
-        return (null, null, null, null);
-    }
-
     [HttpGet("film")]
     [HttpHead("film")]
     [AllowAnonymous]
@@ -383,6 +345,26 @@ public sealed partial class DirectStreamController(
         [FromQuery] long exp = 0,
         [FromQuery] string sig = "",
         CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await StreamFilmCoreAsync(tmdbId, kind, season, ep, provider, exp, sig, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            return Response.HasStarted ? new EmptyResult() : StatusCode(499);
+        }
+    }
+
+    private async Task<IActionResult> StreamFilmCoreAsync(
+        int tmdbId,
+        string kind,
+        int season,
+        int ep,
+        string? provider,
+        long exp,
+        string sig,
+        CancellationToken cancellationToken)
     {
         var filmKind = string.Equals(kind, "tv", StringComparison.OrdinalIgnoreCase) ? FilmKind.Tv : FilmKind.Movie;
         var epKey = filmKind == FilmKind.Movie ? "movie" : $"{season}:{ep}";
@@ -465,7 +447,14 @@ public sealed partial class DirectStreamController(
             () => Config.Streaming.EnableStreamingChannels && FilmChannel.IsAvailable,
             filmQuality: true);
         var expectedFilmDurSec = film.Runtime is > 0 ? film.Runtime.Value * 60 : (int?)null;
-        return (await ServeCachedOrLiveAsync(cacheKey, ticket, resolved, $"film:{tmdbId}:{epKey}", cancellationToken, expectedDurationSeconds: expectedFilmDurSec, isMovie: isMovie).ConfigureAwait(false)) ?? new EmptyResult();
+        try
+        {
+            return (await ServeCachedOrLiveAsync(cacheKey, ticket, resolved, $"film:{tmdbId}:{epKey}", cancellationToken, expectedDurationSeconds: expectedFilmDurSec, isMovie: isMovie).ConfigureAwait(false)) ?? new EmptyResult();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            return Response.HasStarted ? new EmptyResult() : StatusCode(499);
+        }
     }
 
 }

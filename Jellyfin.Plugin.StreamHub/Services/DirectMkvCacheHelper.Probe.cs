@@ -159,7 +159,8 @@ internal static partial class DirectMkvCacheHelper
         string url,
         string userAgent,
         ILogger? logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, string>? headers = null)
     {
         if (string.IsNullOrWhiteSpace(url)) return null;
         var ffprobePath = File.Exists("/usr/lib/jellyfin-ffmpeg/ffprobe") ? "/usr/lib/jellyfin-ffmpeg/ffprobe" : "ffprobe";
@@ -175,8 +176,20 @@ internal static partial class DirectMkvCacheHelper
         psi.ArgumentList.Add("error");
         psi.ArgumentList.Add("-user_agent");
         psi.ArgumentList.Add(userAgent ?? string.Empty);
+        if (headers is { Count: > 0 })
+        {
+            var headerLines = headers
+                .Where(kv => !string.Equals(kv.Key, "User-Agent", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(kv.Value))
+                .Select(kv => $"{kv.Key}: {kv.Value}\r\n");
+            var headerBlock = string.Concat(headerLines);
+            if (!string.IsNullOrEmpty(headerBlock))
+            {
+                psi.ArgumentList.Add("-headers");
+                psi.ArgumentList.Add(headerBlock);
+            }
+        }
         psi.ArgumentList.Add("-rw_timeout");
-        psi.ArgumentList.Add("6000000");
+        psi.ArgumentList.Add("12000000");
         psi.ArgumentList.Add("-show_entries");
         psi.ArgumentList.Add("format=duration:stream=codec_type,duration");
         psi.ArgumentList.Add("-of");
@@ -193,7 +206,7 @@ internal static partial class DirectMkvCacheHelper
             }
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(TimeSpan.FromSeconds(6));
+            cts.CancelAfter(TimeSpan.FromSeconds(12));
             var outputTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
             var stderrTask = proc.StandardError.ReadToEndAsync(cts.Token);
             await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false);
@@ -251,7 +264,19 @@ internal static partial class DirectMkvCacheHelper
                 return new DualAudioSyncDecision(UseDubVideo: false, IncludeAltAudio: true, subDurationSec, dubDurationSec);
             }
 
-            return new DualAudioSyncDecision(UseDubVideo: preferEng, IncludeAltAudio: false, subDurationSec, dubDurationSec);
+            // Never hijack a working/primary sub stream for an unprobed/dead dub (e.g. Cloudflare 403/502).
+        if (dubDurationSec is not > 10)
+        {
+            return new DualAudioSyncDecision(UseDubVideo: false, IncludeAltAudio: false, subDurationSec, dubDurationSec);
+        }
+
+        return new DualAudioSyncDecision(UseDubVideo: preferEng, IncludeAltAudio: false, subDurationSec, dubDurationSec);
+        }
+
+        // Never hijack a working/primary sub stream for an unprobed/dead dub (e.g. Cloudflare 403/502).
+        if (dubDurationSec is not > 10)
+        {
+            return new DualAudioSyncDecision(UseDubVideo: false, IncludeAltAudio: false, subDurationSec, dubDurationSec);
         }
 
         return new DualAudioSyncDecision(UseDubVideo: preferEng, IncludeAltAudio: false, subDurationSec, dubDurationSec);
