@@ -231,6 +231,57 @@ public class DirectArrIntegrationTests
         source.Calls.Should().BeLessThanOrEqualTo(1);
     }
 
+    [Theory]
+    [InlineData("Record of Ragnarok II", "Record of Ragnarok", 2)]
+    [InlineData("Record of Ragnarok II Part 2", "Record of Ragnarok", 2)]
+    [InlineData("Record of Ragnarok III", "Record of Ragnarok", 3)]
+    [InlineData("Bungo Stray Dogs 2", "Bungo Stray Dogs", 2)]
+    [InlineData("Bungo Stray Dogs 3", "Bungo Stray Dogs", 3)]
+    [InlineData("Bungo Stray Dogs 5", "Bungo Stray Dogs", 5)]
+    [InlineData("The Rising of the Shield Hero Season 3", "The Rising of the Shield Hero", 3)]
+    [InlineData("Ranma 1/2 (2024)", "Ranma 1/2 (2024)", null)]
+    [InlineData("The 100", "The 100", null)]
+    public void DirectArrHelper_TryExtractExplicitSeason_HandlesRomansDigitsAndGuards(string title, string query, int? expected)
+    {
+        DirectArrHelper.TryExtractExplicitSeason(title, query).Should().Be(expected);
+    }
+
+    [Fact]
+    public void DirectArrHelper_RankAndFilterSeasonCandidates_ExcludesSeason1WhenExplicitSeasonMatches()
+    {
+        var ragnarok = new[]
+        {
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(127399, "Record of Ragnarok", [], 2021, "", null, null, false, [], AvailableEpisodes: 12),
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(138056, "Record of Ragnarok II", [], 2023, "", null, null, false, [], AvailableEpisodes: 10),
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(165356, "Record of Ragnarok II Part 2", [], 2023, "", null, null, false, [], AvailableEpisodes: 5),
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(187921, "Record of Ragnarok III", [], 2025, "", null, null, false, [], AvailableEpisodes: 15),
+        };
+
+        DirectArrHelper.RankAndFilterSeasonCandidates(ragnarok, "Record of Ragnarok", 2)
+            .Select(a => a.Id).Should().BeEquivalentTo(new[] { 138056, 165356 });
+        DirectArrHelper.RankAndFilterSeasonCandidates(ragnarok, "Record of Ragnarok", 3)
+            .Select(a => a.Id).Should().Equal(187921);
+
+        var shield = new[]
+        {
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(99263, "The Rising of the Shield Hero", [], 2019, "", null, null, false, [], AvailableEpisodes: 25),
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(111321, "The Rising of the Shield Hero Season 2", [], 2022, "", null, null, false, [], AvailableEpisodes: 13),
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(111322, "The Rising of the Shield Hero Season 3", [], 2023, "", null, null, false, [], AvailableEpisodes: 12),
+        };
+
+        DirectArrHelper.RankAndFilterSeasonCandidates(shield, "The Rising of the Shield Hero", 3)
+            .Select(a => a.Id).Should().Equal(111322);
+    }
+
+    [Theory]
+    [InlineData("Ranma 1/2 (2024) Season 2", "Ranma 1/2 (2024)")]
+    [InlineData("Record of Ragnarok II Part 2", "Record of Ragnarok")]
+    [InlineData("Record of Ragnarok III", "Record of Ragnarok")]
+    public void DirectArrHelper_StripSeasonSuffix_NormalizesSequelTitles(string title, string expected)
+    {
+        DirectArrHelper.StripSeasonSuffix(title).Should().Be(expected);
+    }
+
     private sealed class FailingAnimeSource : Jellyfin.Plugin.StreamHub.Features.Streaming.IAnimeSource
     {
         public int Calls;

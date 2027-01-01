@@ -119,6 +119,28 @@ public partial class StreamRequestService
 
     private readonly object _persistLock = new();
 
+    internal int ResolveMatchingPendingRequests(string winnerRequestId, string title, int? tmdbId, string provider, int episodesSynced)
+    {
+        var normSlug = SeerrBridgeService.ToSlug(title);
+        var tmdbMarker = tmdbId is > 0 ? $"TMDB {tmdbId.Value}" : null;
+        var resolved = 0;
+        foreach (var kv in _requests.ToArray())
+        {
+            var r = kv.Value;
+            if (string.Equals(r.RequestId, winnerRequestId, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!string.Equals(r.Status, "PendingRelease", StringComparison.OrdinalIgnoreCase) && !string.Equals(r.Status, "Pending", StringComparison.OrdinalIgnoreCase)) continue;
+            var matches = string.Equals(r.Title, title, StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrWhiteSpace(normSlug) && string.Equals(r.Slug, normSlug, StringComparison.OrdinalIgnoreCase))
+                || (tmdbMarker is not null && !string.IsNullOrWhiteSpace(r.Message) && r.Message.Contains(tmdbMarker, StringComparison.OrdinalIgnoreCase));
+            if (!matches) continue;
+            _requests[r.RequestId] = r with { Status = "Available", Message = $"Auto-resolved by fulfilled request {winnerRequestId} via {provider}.", EpisodesSynced = episodesSynced };
+            resolved++;
+        }
+
+        if (resolved > 0) PersistPendingRequests();
+        return resolved;
+    }
+
     private void PersistPendingRequests()
     {
         lock (_persistLock)

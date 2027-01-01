@@ -70,7 +70,7 @@ internal static partial class DirectArrHelper
                 var sNum = season ?? 1;
                 var candidateList = page.Items.ToList();
                 var ranked = RankAndFilterSeasonCandidates(candidateList, resolvedQuery, sNum);
-                if (sNum > 1 && !ranked.Any(a => TryExtractExplicitSeason(a.Title) == sNum))
+                if (sNum > 1 && !ranked.Any(a => TryExtractExplicitSeason(a.Title, resolvedQuery) == sNum))
                 {
                     var seasonPage = await aniList.BrowseAsync("search", 1, cancellationToken, $"{resolvedQuery} Season {sNum}").ConfigureAwait(false);
                     var seenIds = candidateList.Select(a => a.Id).ToHashSet();
@@ -291,12 +291,13 @@ internal static partial class DirectArrHelper
             return (string.Empty, 0);
         }
 
-        var safeTitle = SanitizePath(title);
+        var baseTitle = season > 1 ? StripSeasonSuffix(title) : title;
+        var safeTitle = SanitizePath(string.IsNullOrWhiteSpace(baseTitle) ? title : baseTitle);
         var tvRoots = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config);
         var existingCanonical = CanonicalTvRootHelper.FindCanonicalSeriesDir(
             tvRoots,
             new CanonicalTvRootHelper.SeriesIds(tmdbId, tvdbId, null, aniListId.ToString(CultureInfo.InvariantCulture)),
-            title,
+            string.IsNullOrWhiteSpace(baseTitle) ? title : baseTitle,
             anime.Year);
         var tvRoot = AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
         var showDir = existingCanonical ?? Path.Combine(tvRoot, safeTitle);

@@ -9,14 +9,26 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 internal static partial class DirectArrHelper
 {
     private static readonly Regex ExplicitSeasonRegex = new(
-        @"(?:\bSeason\s*(\d+)\b|\b(\d+)(?:st|nd|rd|th)\s+Season\b)",
+        @"(?:\bSeason\s*(\d+)\b|\b(\d+)(?:st|nd|rd|th)\s+Season\b|\bS(\d{1,2})\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex RomanSeasonRegex = new(
+        @"[\s:\-_]+(II|III|IV|V|VI|VII)(?=\s*(?:$|[:\-]|Part\s*\d|Cour\s*\d))",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex TrailingDigitSeasonRegex = new(
+        @"^(.+?)\s+([2-9])$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex TrailingSeasonSuffixAllRegex = new(
+        @"[\s\-_]+(?:\bSeason\s*\d+\b|\b\d+(?:st|nd|rd|th)\s+Season\b|\bPart\s*\d+\b|\b(II|III|IV|V|VI|VII)\b)\s*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex PromoOrCrossoverRegex = new(
         @"[×]|\b(?:the\s+Movie|Movie|Film|Tokubetsu-?hen|Ichiban\s+Kuji|OVA|OAD|Preview|Promo|PV|Recap|Special|Collaboration|Collab)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    internal static int? TryExtractExplicitSeason(string? title)
+    internal static int? TryExtractExplicitSeason(string? title, string? baseQuery = null)
     {
         if (string.IsNullOrWhiteSpace(title))
         {
@@ -24,13 +36,70 @@ internal static partial class DirectArrHelper
         }
 
         var match = ExplicitSeasonRegex.Match(title);
-        if (!match.Success)
+        if (match.Success)
         {
-            return null;
+            var numStr = match.Groups[1].Success ? match.Groups[1].Value
+                : match.Groups[2].Success ? match.Groups[2].Value
+                : match.Groups[3].Value;
+            return int.TryParse(numStr, out var parsed) && parsed > 0 ? parsed : null;
         }
 
-        var numStr = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
-        return int.TryParse(numStr, out var parsed) && parsed > 0 ? parsed : null;
+        var trimmed = title.Trim();
+        var romanMatch = RomanSeasonRegex.Match(trimmed);
+        if (romanMatch.Success)
+        {
+            var rVal = romanMatch.Groups[1].Value switch
+            {
+                "II" => 2,
+                "III" => 3,
+                "IV" => 4,
+                "V" => 5,
+                "VI" => 6,
+                "VII" => 7,
+                _ => 0
+            };
+            if (rVal > 0 && (string.IsNullOrWhiteSpace(baseQuery) || !RomanSeasonRegex.IsMatch(baseQuery.Trim())))
+            {
+                return rVal;
+            }
+        }
+
+        if (!trimmed.Contains('/', StringComparison.Ordinal))
+        {
+            var digitMatch = TrailingDigitSeasonRegex.Match(trimmed);
+            if (digitMatch.Success && int.TryParse(digitMatch.Groups[2].Value, out var dVal))
+            {
+                var qTrim = baseQuery?.Trim();
+                if (string.IsNullOrWhiteSpace(qTrim) || !TrailingDigitSeasonRegex.IsMatch(qTrim))
+                {
+                    return dVal;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    internal static string StripSeasonSuffix(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return string.Empty;
+        }
+
+        var current = title.Trim();
+        for (var i = 0; i < 2; i++)
+        {
+            var next = TrailingSeasonSuffixAllRegex.Replace(current, string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(next) || string.Equals(next, current, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            current = next;
+        }
+
+        return current;
     }
 
     internal static bool IsSpecialOrOvaTitle(string? title) =>
@@ -64,13 +133,20 @@ internal static partial class DirectArrHelper
         }
 
         var targetSeason = Math.Max(1, requestedSeason);
+        var hasExactSeasonMatch = targetSeason > 1 && items.Any(it => TryExtractExplicitSeason(it.Title, query) == targetSeason);
         var scored = new List<(Anime Item, int Score, int YearKey, int OriginalIndex)>(items.Count);
 
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
-            var explicitSeason = TryExtractExplicitSeason(item.Title);
+            var explicitSeason = TryExtractExplicitSeason(item.Title, query);
             if (explicitSeason.HasValue && explicitSeason.Value != targetSeason)
+            {
+                continue;
+            }
+
+            // Never leak unnumbered Season 1 entries into Season 2+ searches when an explicit season match exists.
+            if (hasExactSeasonMatch && !explicitSeason.HasValue)
             {
                 continue;
             }
@@ -79,7 +155,7 @@ internal static partial class DirectArrHelper
             var score = 0;
             if (explicitSeason == targetSeason)
             {
-                score += 110;
+                score += 150;
             }
             else if (targetSeason == 1 && !explicitSeason.HasValue)
             {

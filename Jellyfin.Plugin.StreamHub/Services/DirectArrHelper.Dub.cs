@@ -18,13 +18,9 @@ internal static partial class DirectArrHelper
         }
     }
 
-    private static readonly System.Text.RegularExpressions.Regex TrailingSeasonSuffixRegex = new(
-        @"[\s\-_]+(?:\bSeason\s*\d+\b|\b\d+(?:st|nd|rd|th)\s+Season\b)\s*$",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled);
-
     internal static string BuildDirectAnimeReleaseTitle(string title, int season, int episode, bool hasDub, bool isPack = false)
     {
-        var safeTitle = TrailingSeasonSuffixRegex.Replace(SanitizeTitle(title), string.Empty).Trim();
+        var safeTitle = StripSeasonSuffix(SanitizeTitle(title));
         if (string.IsNullOrWhiteSpace(safeTitle))
         {
             safeTitle = SanitizeTitle(title);

@@ -155,6 +155,11 @@ public partial class StreamRequestService
                 }
 
                 _requests[reqId] = initialRecord with { Status = status, Message = msg, EpisodesSynced = totalEpisodes };
+                if (status == "Available")
+                {
+                    ResolveMatchingPendingRequests(reqId, title, tmdbId, matchedProvider, totalEpisodes);
+                }
+
                 PersistPendingRequests();
                 _logger.LogInformation("Stream request {Id} ({Title}) -> {Status}: {Msg}", LogSanitizer.Sanitize(reqId), LogSanitizer.Sanitize(title), LogSanitizer.Sanitize(status), LogSanitizer.Sanitize(msg));
             }
