@@ -151,22 +151,31 @@ public partial class NewznabIndexerService
         if (int.TryParse(tmdbId, out var numericTmdbId) && numericTmdbId > 0 &&
             !string.IsNullOrWhiteSpace(config.SeerrUrl) && !string.IsNullOrWhiteSpace(config.SeerrApiKey))
         {
-            var bridge = new SeerrBridgeService(_httpClient, Microsoft.Extensions.Logging.Abstractions.NullLogger<SeerrBridgeService>.Instance);
-            var mediaType = string.Equals(mode, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv";
-            var seerrMeta = await bridge.ResolveMediaTitleAsync(numericTmdbId, mediaType, config, cancellationToken).ConfigureAwait(false);
-            if (seerrMeta is { } meta)
+            try
             {
-                var cleaned = CleanExternalTitle(meta.Title);
-                if (!string.IsNullOrWhiteSpace(cleaned))
+                using var seerrCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                seerrCts.CancelAfter(TimeSpan.FromSeconds(5));
+                var bridge = new SeerrBridgeService(_httpClient, Microsoft.Extensions.Logging.Abstractions.NullLogger<SeerrBridgeService>.Instance);
+                var mediaType = string.Equals(mode, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv";
+                var seerrMeta = await bridge.ResolveMediaTitleAsync(numericTmdbId, mediaType, config, seerrCts.Token).ConfigureAwait(false);
+                if (seerrMeta is { } meta)
                 {
-                    ExternalTitleCache[cacheKey] = cleaned;
-                    if (!string.IsNullOrWhiteSpace(meta.Year))
+                    var cleaned = CleanExternalTitle(meta.Title);
+                    if (!string.IsNullOrWhiteSpace(cleaned))
                     {
-                        ExternalYearCache[cacheKey] = meta.Year;
-                    }
+                        ExternalTitleCache[cacheKey] = cleaned;
+                        if (!string.IsNullOrWhiteSpace(meta.Year))
+                        {
+                            ExternalYearCache[cacheKey] = meta.Year;
+                        }
 
-                    return cleaned;
+                        return cleaned;
+                    }
                 }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogDebug(ex, "Seerr title resolution failed for TMDB={Id}", numericTmdbId);
             }
         }
 

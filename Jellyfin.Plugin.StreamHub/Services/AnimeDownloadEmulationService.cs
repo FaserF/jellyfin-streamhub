@@ -322,7 +322,23 @@ public class AnimeDownloadEmulationService
                 return;
             }
 
-            // Default "Strm" mode: subscribe show in Consumet and sync directly into /data/animekai/
+            // Fast path: single Consumet episode or movie already carries EpisodeId in the NZB token.
+            // Stage directly into the per-job staging folder so Sonarr/Radarr imports cleanly without
+            // creating duplicate Romaji folders in /data/animekai/ or failing when MKVs already exist.
+            if (!string.IsNullOrWhiteSpace(payload.EpisodeId) && (payload.IsMovie || payload.Episode > 0))
+            {
+                var directStagedDir = await ArrStagingHelper.StageConsumetEpisodeDirectAsync(config, job.NzoId, payload, CancellationToken.None).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(directStagedDir))
+                {
+                    job.StoragePath = directStagedDir;
+                    job.Status = "Completed";
+                    job.CompletedUtc = DateTime.UtcNow;
+                    NotifySeerrScan(config);
+                    return;
+                }
+            }
+
+            // Season-pack "Strm" mode: subscribe show in Consumet and sync directly into /data/animekai/
             lock (SubscribedShowsLock)
             {
                 var currentShows = Plugin.Instance?.Configuration.ConsumetSubscribedShows ?? config.ConsumetSubscribedShows ?? string.Empty;

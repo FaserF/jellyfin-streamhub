@@ -150,6 +150,80 @@ public class ArrStagingSafetyTests
     }
 
     [Fact]
+    public void ResolveShowDirectory_MatchesHyphenatedOrdinalAndUncensoredSlug()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), $"streamhub-resolve-slug-{Guid.NewGuid():N}");
+        var romajiDir = Path.Combine(tmpRoot, "Kikansha no mahou wa tokubetsu desu");
+        var chainedDir = Path.Combine(tmpRoot, "Chained Soldier (2024)");
+        Directory.CreateDirectory(romajiDir);
+        Directory.CreateDirectory(chainedDir);
+
+        try
+        {
+            var resolvedRomaji = ArrStagingHelper.ResolveShowDirectory(
+                tmpRoot,
+                "A Returner's Magic Should be Special Season 2",
+                "kikansha-no-mahou-wa-tokubetsu-desu-2nd-season-1915");
+            var resolvedChained = ArrStagingHelper.ResolveShowDirectory(
+                tmpRoot,
+                "Chained Soldier Season 2",
+                "chained-soldier-season-2-uncensored-10415");
+
+            Assert.Equal(romajiDir, resolvedRomaji);
+            Assert.Equal(chainedDir, resolvedChained);
+        }
+        finally
+        {
+            if (Directory.Exists(tmpRoot))
+            {
+                Directory.Delete(tmpRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task StageConsumetEpisodeDirectAsync_StagesSingleEpisodeWithoutLibraryDirectory()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), $"streamhub-consumet-direct-{Guid.NewGuid():N}");
+        try
+        {
+            var cfg = new PluginConfiguration
+            {
+                ArrDownloadPath = Path.Combine(tmpRoot, "downloads"),
+                ConsumetApiUrl = "http://consumet-proxy:3000",
+                PublicServerUrl = "https://jellyfin.example.test"
+            };
+            var payload = new NzbPayloadToken(
+                "consumet",
+                "hianime",
+                "kikansha-no-mahou-wa-tokubetsu-desu-2nd-season-1915",
+                "A Returner's Magic Should Be Special",
+                "kikansha-no-mahou-wa-tokubetsu-desu-2nd-season-1915$episode$12345",
+                2,
+                12,
+                null,
+                null,
+                null,
+                false);
+
+            var jobDir = await ArrStagingHelper.StageConsumetEpisodeDirectAsync(cfg, "SABnzbd_nzo_ret_s02e12", payload, CancellationToken.None);
+            Assert.True(ArrStagingHelper.IsSafeStagingPath(jobDir));
+            var strmPath = Path.Combine(jobDir, "A Returner's Magic Should Be Special - S02E12.strm");
+            Assert.True(File.Exists(strmPath));
+            var url = await File.ReadAllTextAsync(strmPath);
+            Assert.Contains("/AnimeKai/Stream/consumet/hianime/", url);
+            Assert.Contains("12345", url);
+        }
+        finally
+        {
+            if (Directory.Exists(tmpRoot))
+            {
+                Directory.Delete(tmpRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void PruneOldStagingDirs_RemovesExpiredAndKeepsRecent()
     {
         var tmpRoot = Path.Combine(Path.GetTempPath(), $"streamhub-prune-test-{Guid.NewGuid():N}");

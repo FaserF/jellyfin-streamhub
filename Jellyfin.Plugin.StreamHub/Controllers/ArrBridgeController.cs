@@ -168,20 +168,31 @@ public class ArrBridgeController : ControllerBase
         }
 
         var reqBase = $"{Request.Scheme}://{Request.Host}";
-        var rssXml = await _newznab.SearchAsync(
-            mode,
-            q,
-            tvdbid,
-            imdbid,
-            tmdbid,
-            season,
-            ep,
-            reqBase,
-            cfg.ArrApiKey,
-            cfg,
-            cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var rssXml = await _newznab.SearchAsync(
+                mode,
+                q,
+                tvdbid,
+                imdbid,
+                tmdbid,
+                season,
+                ep,
+                reqBase,
+                cfg.ArrApiKey,
+                cfg,
+                cancellationToken).ConfigureAwait(false);
 
-        return Content(rssXml, "application/xml", Encoding.UTF8);
+            return Content(rssXml, "application/xml", Encoding.UTF8);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return StatusCode(499);
+        }
+        catch (OperationCanceledException)
+        {
+            return Content(NewznabIndexerService.BuildEmptyRssXml(), "application/xml", Encoding.UTF8);
+        }
     }
 
     /// <summary>

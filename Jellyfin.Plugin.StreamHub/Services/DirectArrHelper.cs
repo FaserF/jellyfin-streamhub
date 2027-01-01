@@ -139,7 +139,7 @@ internal static partial class DirectArrHelper
             {
                 logger.LogDebug("Direct Anime Newznab search skipped for '{Query}' due to AniList HTTP 403 cooldown.", LogSanitizer.Sanitize(resolvedQuery));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 logger.LogWarning(ex, "Direct Anime Newznab search failed for '{Query}'", LogSanitizer.Sanitize(resolvedQuery));
             }
@@ -157,7 +157,7 @@ internal static partial class DirectArrHelper
                     {
                         candidates.Add(await tmdb.GetAsync(targetKind, numericTmdbId, cancellationToken).ConfigureAwait(false));
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                     {
                         logger.LogDebug(ex, "Direct TMDB ID lookup failed for {TmdbId}", numericTmdbId);
                     }
@@ -184,7 +184,7 @@ internal static partial class DirectArrHelper
                     results.Add(buildRssItem(releaseTitle, downloadUrl, token, cat, sNum, epNum, tvdbId, imdbId, idStr));
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 logger.LogDebug(ex, "Direct Film Newznab search failed for '{Query}'", LogSanitizer.Sanitize(resolvedQuery));
             }

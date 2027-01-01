@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.StreamHub.Configuration;
 using Jellyfin.Plugin.StreamHub.Features.Streaming;
+using Jellyfin.Plugin.StreamHub.Providers.Consumet;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.StreamHub.Services;
@@ -287,6 +288,36 @@ internal static class ArrStagingHelper
         return jobDir;
     }
 
+    public static async Task<string> StageConsumetEpisodeDirectAsync(
+        PluginConfiguration config,
+        string nzoId,
+        NzbPayloadToken payload,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(payload.EpisodeId))
+        {
+            return string.Empty;
+        }
+
+        var provider = string.IsNullOrWhiteSpace(payload.Provider)
+            ? (string.IsNullOrWhiteSpace(config.ConsumetProvider) ? "hianime" : config.ConsumetProvider.ToLowerInvariant())
+            : payload.Provider.Trim().ToLowerInvariant();
+        var baseUrl = string.IsNullOrWhiteSpace(config.ConsumetApiUrl)
+            ? "http://consumet-proxy:3000"
+            : config.ConsumetApiUrl.Trim();
+        var streamUrl = ConsumetMetadataEnricher.BuildConsumetStrmUrl(payload.EpisodeId, baseUrl, provider, config.PublicServerUrl);
+        if (string.IsNullOrWhiteSpace(streamUrl))
+        {
+            return string.Empty;
+        }
+
+        var safeTitle = SanitizeSegment(string.IsNullOrWhiteSpace(payload.ShowTitle) ? payload.ShowSlug : payload.ShowTitle);
+        var fileName = payload.IsMovie
+            ? $"{safeTitle}.strm"
+            : $"{safeTitle} - S{Math.Max(1, payload.Season):D2}E{Math.Max(1, payload.Episode):D2}.strm";
+        return await StageStrmFileAsync(config, nzoId, fileName, streamUrl, cancellationToken).ConfigureAwait(false);
+    }
+
     internal static string ResolveShowDirectory(string root, string showTitle, string? showSlug, bool isMovie = false)
     {
         var direct = Path.Combine(root, SanitizeSegment(showTitle));
@@ -303,12 +334,19 @@ internal static class ArrStagingHelper
                 s = System.Text.RegularExpressions.Regex.Replace(s, @"-\d+$", string.Empty);
             }
 
+            s = s.Replace('-', ' ').Replace('_', ' ');
             s = System.Text.RegularExpressions.Regex.Replace(s, @"\s*\(\d{4}\)\s*$", string.Empty);
-            s = System.Text.RegularExpressions.Regex.Replace(
-                s,
-                @"[\s\-_]*(?:\bSeason\s*\d+\b|\b\d+(?:st|nd|rd|th)\s+Season\b|\bS\d{1,2}\b|\bPart\s*\d+\b)\s*$",
-                string.Empty,
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            string prev;
+            do
+            {
+                prev = s;
+                s = System.Text.RegularExpressions.Regex.Replace(
+                    s,
+                    @"[\s\-_]*(?:\bSeason\s*\d+\b|\b\d+(?:st|nd|rd|th)\s+Season\b|\bS\d{1,2}\b|\bPart\s*\d+\b|\bUncensored\b|\bCensored\b|\bDub\b|\bSub\b)\s*$",
+                    string.Empty,
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+            }
+            while (!string.Equals(s, prev, StringComparison.Ordinal));
             return new string(s.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
         }
 

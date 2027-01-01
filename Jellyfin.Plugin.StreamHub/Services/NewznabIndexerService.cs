@@ -366,7 +366,7 @@ public partial class NewznabIndexerService
                         }
                     }
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
                     _logger.LogDebug(ex, "Mediathek Newznab search failed for '{Query}'", LogSanitizer.Sanitize(resolvedQuery));
                 }
@@ -376,6 +376,13 @@ public partial class NewznabIndexerService
             }
         }
 
+        return BuildRssDocument(items);
+    }
+
+    internal static string BuildEmptyRssXml() => BuildRssDocument(Array.Empty<XElement>());
+
+    private static string BuildRssDocument(IReadOnlyCollection<XElement> items)
+    {
         XNamespace newznab = "http://www.newznab.com/DTD/2010/feeds/attributes/";
         var rss = new XDocument(
             new XDeclaration("1.0", "utf-8", "yes"),
