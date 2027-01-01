@@ -29,8 +29,10 @@ public class StreamHubUiController : ControllerBase
             "config-page-load.js" => "application/javascript; charset=utf-8",
             "config-page-save.js" => "application/javascript; charset=utf-8",
             "config-page-actions.js" => "application/javascript; charset=utf-8",
+            "config-page-rec-prefs.js" => "application/javascript; charset=utf-8",
             "config-section-providers.html" => "text/html; charset=utf-8",
             "config-section-sync.html" => "text/html; charset=utf-8",
+            "config-section-recommendations.html" => "text/html; charset=utf-8",
             "config-section-newsletter.html" => "text/html; charset=utf-8",
             "config-section-extras.html" => "text/html; charset=utf-8",
             _ => null

@@ -9,7 +9,7 @@
                     <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 8px 0 12px 0;">
                         <label class="emby-checkbox-label">
                             <input is="emby-checkbox" type="checkbox" id="chkUserPreferLongerSeries" />
-                            <span>Prefer series with more than threshold episodes (soft boost, opt-in per user)</span>
+                            <span>Prefer series with more than threshold episodes (soft +10 pt boost, never excludes shorter series)</span>
                         </label>
                         <input id="txtUserPreferredMinEpisodes" type="number" is="emby-input" min="1" max="200" value="13" style="width: 72px;" aria-label="Preferred minimum episodes" />
                         <button is="emby-button" type="button" id="btnSaveUserRecPrefs" class="raised sh-btn-xs"><span>Save User Preference</span></button>
@@ -216,7 +216,7 @@
                     </div>
 
                     <details style="margin-top: 18px;">
-                        <summary style="cursor: pointer; font-weight: 600;">Dismissed / Already Seen Titles (<span id="recDismissedCount">0</span>)</summary>
+                        <summary style="cursor: pointer; font-weight: 600;">Dismissed, Already-Seen &amp; Excluded Franchises (<span id="recDismissedCount">0</span>)</summary>
                         <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px;">
                             <input id="txtRecManualDismissTitle" type="text" is="emby-input" placeholder="e.g. Wistoria: Wand and Sword or Dragon Ball" style="flex: 2; min-width: 200px;" aria-label="External already-watched, dismissed title, or excluded franchise" />
                             <select is="emby-select" id="selRecManualDismissReason" class="emby-select-withcolor emby-select" style="flex: 1; min-width: 170px;" aria-label="Reason">

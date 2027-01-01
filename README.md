@@ -35,10 +35,16 @@ Universal multi-platform streaming & download hub for Jellyfin: Anime, Live-Acti
 
 Universal multi-platform streaming & download hub for Jellyfin: Anime, Live-Action Movies/TV, CloudStream, and Mediathek (ARD, ZDF, ORF, SRF, KiKA, ARTE, 3sat).
 
+### Personalized Recommendations
+
+- **Whole-history multi-seed engine:** Combines Seerr/TMDb discovery with optional OmniRoute AI, stratified seeds (`top` / `recent` / `genre` / `already_seen`), multi-seed consensus scoring, and Seerr `credits` affinity.
+- **Per-user taste tuning:** Automatic proportional `0–100%` anime vs. live-action ratio (`<2%` watched → `0` anime picks), opt-in soft boost for longer series (e.g. `>13` episodes without excluding 12-ep shows), and `>1` episode started threshold.
+- **Clean exclusions & control:** External `already_seen` titles act as taste seeds while staying excluded; accent-folded `excluded_franchise` rules block entire franchises; Emby/Consumet/Newsletter sync exclusions are auto-excluded (opt-out).
+
 ## 📋 Prerequisites
 
 - Jellyfin Server 10.9+ (or compatible fork)
-- .NET 8 SDK (only when building from source)
+- .NET 10 SDK (only when building from source)
 
 ## 🔌 Integrations & Protocols
 

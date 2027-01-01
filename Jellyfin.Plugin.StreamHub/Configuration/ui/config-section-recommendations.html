@@ -1,0 +1,239 @@
+                    <!-- Personalized Recommendations (AI, Seerr & Per-User) -->
+                    <div class="verticalSection">
+                        <h2>Personalized Recommendations (AI, Seerr &amp; Local Library)</h2>
+                        <div class="fieldDescription" style="margin-bottom: 14px;">
+                            Generates whole-history, multi-seed recommendations from each Jellyfin user's watch history using Seerr/TMDb discovery and optional OmniRoute AI, with automatic anime/series ratio tuning, franchise exclusions, and 1-click or scheduled provisioning.
+                        </div>
+
+                        <!-- 1. Engine & AI -->
+                        <h3 class="sectionTitle" style="margin-top: 12px;">1. Engine &amp; AI (OmniRoute + Seerr)</h3>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="chkEnableAiRecommendations" type="checkbox" is="emby-checkbox" />
+                                <span>Enable AI Recommendations (OmniRoute)</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">
+                                Optional. When disabled (or if OmniRoute is unreachable), recommendations automatically fall back to whole-history TMDb/Seerr discovery filtered by your library and preferences.
+                            </div>
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="chkRecIncludeTrendingContext" type="checkbox" is="emby-checkbox" />
+                                <span>Influence Recommendations with Current Trending / Top-Airing Feeds</span>
+                            </label>
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="chkRecIncludeTmdbSimilar" type="checkbox" is="emby-checkbox" />
+                                <span>Include TMDb / Seerr &quot;Similar &amp; Discover&quot; Candidates</span>
+                            </label>
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtOmniRouteBaseUrl">OmniRoute Base URL</label>
+                            <input id="txtOmniRouteBaseUrl" type="url" is="emby-input" placeholder="http://omniroute:20128/v1" />
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtOmniRouteApiKey">OmniRoute API Key</label>
+                            <input id="txtOmniRouteApiKey" type="password" is="emby-input" />
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtOmniRouteModel">OmniRoute Model</label>
+                            <input id="txtOmniRouteModel" type="text" is="emby-input" placeholder="chat-cascade" />
+                        </div>
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;">
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtRecDefaultCount">Default Recommendation Count (1-20)</label>
+                                <input id="txtRecDefaultCount" type="number" is="emby-input" min="1" max="20" value="8" />
+                            </div>
+                            <div class="selectContainer">
+                                <label class="selectLabel" for="selectRecDefaultMediaType">Default Media Scope</label>
+                                <select is="emby-select" id="selectRecDefaultMediaType" class="emby-select-withcolor emby-select">
+                                    <option value="mix_all">Mix All (Movies, Series &amp; Anime)</option>
+                                    <option value="movies">Movies Only</option>
+                                    <option value="series">TV Series Only</option>
+                                    <option value="anime_mix">Anime Mix (Series &amp; Movies)</option>
+                                    <option value="anime_series">Anime Series Only</option>
+                                    <option value="anime_movies">Anime Movies Only</option>
+                                </select>
+                            </div>
+                            <div class="selectContainer">
+                                <label class="selectLabel" for="selectRecDefaultLanguage">Default Audio / Dub Preference</label>
+                                <select is="emby-select" id="selectRecDefaultLanguage" class="emby-select-withcolor emby-select">
+                                    <option value="en_dub">EN Dub</option>
+                                    <option value="de_dub">DE Dub</option>
+                                    <option value="sub">Japanese (Sub)</option>
+                                    <option value="any">Any</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- 2. Quality Filters & Ratios -->
+                        <h3 class="sectionTitle" style="margin-top: 20px; border-top: 1px solid var(--faserf-border); padding-top: 14px;">2. Quality Filters &amp; Ratios</h3>
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px;">
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtRecMinRating">Min Rating (0-10)</label>
+                                <input id="txtRecMinRating" type="number" step="0.1" is="emby-input" min="0" max="10" value="7.0" />
+                                <div class="fieldDescription">Movies also use a soft quality curve (&lt;7.2 penalty, &ge;7.5 bonus).</div>
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtRecMinVoteCount">Min Vote Count</label>
+                                <input id="txtRecMinVoteCount" type="number" is="emby-input" min="0" value="100" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtRecMinYear">Min Year (0=any)</label>
+                                <input id="txtRecMinYear" type="number" is="emby-input" min="0" max="2100" value="0" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtRecMaxYear">Max Year (0=any)</label>
+                                <input id="txtRecMaxYear" type="number" is="emby-input" min="0" max="2100" value="0" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtRecMaxRuntimeMinutes">Max Runtime (min, 0=any)</label>
+                                <input id="txtRecMaxRuntimeMinutes" type="number" is="emby-input" min="0" value="0" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtRecDefaultMinEpisodes">Global Min Episodes (AI/Query Floor)</label>
+                                <input id="txtRecDefaultMinEpisodes" type="number" is="emby-input" min="1" max="500" value="24" />
+                                <div class="fieldDescription">Default hard floor for AI/query prompts. For a softer preference (e.g. &gt;13 ep boost without hiding 12 ep shows), use the per-user toggle under Tools &amp; Recommendations.</div>
+                            </div>
+                        </div>
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px;">
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtRecSeriesRatioPct">Series Ratio % (-1 = Auto, 0-100)</label>
+                                <input id="txtRecSeriesRatioPct" type="number" is="emby-input" min="-1" max="100" value="-1" />
+                                <div class="fieldDescription">-1 proportionally matches each user's watched series vs. movies share.</div>
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtRecAnimeRatioPct">Anime Ratio % (-1 = Auto, 0-100)</label>
+                                <input id="txtRecAnimeRatioPct" type="number" is="emby-input" min="-1" max="100" value="-1" />
+                                <div class="fieldDescription">-1 proportionally matches anime share (0–100%). Viewers with &lt;2% anime history get 0 anime picks.</div>
+                            </div>
+                        </div>
+
+                        <!-- 3. Library Scope & Local-Only Picks -->
+                        <h3 class="sectionTitle" style="margin-top: 20px; border-top: 1px solid var(--faserf-border); padding-top: 14px;">3. Library Scope &amp; Local-Only Picks</h3>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtRecIncludedLibraries">Included Libraries Allowlist (optional, overrides exclusions)</label>
+                            <input id="txtRecIncludedLibraries" type="text" is="emby-input" placeholder="Serien,Filme" />
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtRecExcludedLibraries">Excluded Libraries (taste analysis, comma-separated substrings)</label>
+                            <input id="txtRecExcludedLibraries" type="text" is="emby-input" placeholder="Emby,YouTube,Mediathek,TV-Mediathek,Live TV,Bücher,Sammlungen" />
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtRecDedupLibraries">Deduplication Libraries (Emby / AnimeKai watch-history exclusions)</label>
+                            <input id="txtRecDedupLibraries" type="text" is="emby-input" placeholder="Emby,AnimeKai,Serien,Filme" />
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="chkRecDefaultLocalOnly" type="checkbox" is="emby-checkbox" />
+                                <span>Default to Local-Only Recommendations</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">
+                                When enabled, requests without an explicit source filter only recommend unwatched titles already in your Jellyfin libraries.
+                            </div>
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtRecLocalIncludedLibraries">Local-Only Included Libraries Allowlist (optional)</label>
+                            <input id="txtRecLocalIncludedLibraries" type="text" is="emby-input" placeholder="Anime,Serien,Filme" />
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtRecLocalExcludedLibraries">Local-Only Excluded Libraries (comma-separated substrings)</label>
+                            <input id="txtRecLocalExcludedLibraries" type="text" is="emby-input" placeholder="Emby,YouTube,Mediathek,TV-Mediathek,Live TV,Bücher,Sammlungen" />
+                        </div>
+
+                        <!-- 4. Exclusions & Streaming Providers -->
+                        <h3 class="sectionTitle" style="margin-top: 20px; border-top: 1px solid var(--faserf-border); padding-top: 14px;">4. Exclusions &amp; Streaming Providers</h3>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtRecExcludedGenres">Excluded Genres (comma-separated)</label>
+                            <input id="txtRecExcludedGenres" type="text" is="emby-input" placeholder="Reality,Talk,News" />
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtRecExcludedLanguages">Excluded Original Languages (ISO-639-1, comma-separated)</label>
+                            <input id="txtRecExcludedLanguages" type="text" is="emby-input" placeholder="hi,ta,te" />
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtRecExcludedTags">Excluded Item Tags (comma-separated, case-insensitive)</label>
+                            <input id="txtRecExcludedTags" type="text" is="emby-input" placeholder="e.g. kids,archive" />
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="chkRecExcludeInProgress" type="checkbox" is="emby-checkbox" />
+                                <span>Exclude In-Progress Titles (&gt;1 episode watched counts as started)</span>
+                            </label>
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="chkRecExcludeSyncExclusions" type="checkbox" is="emby-checkbox" />
+                                <span>Auto-Exclude Sync Exclusions (Emby, StreamHub Consumet &amp; Newsletter)</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">
+                                Opt-out (default: enabled). Titles already excluded from sync or newsletter are automatically skipped in recommendations.
+                            </div>
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="chkRecEnableEarlyDropPenalty" type="checkbox" is="emby-checkbox" />
+                                <span>Apply Early-Drop Genre &amp; Franchise Penalties</span>
+                            </label>
+                        </div>
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtRecSubscribedProviders">Subscribed DE Streaming Providers</label>
+                                <input id="txtRecSubscribedProviders" type="text" is="emby-input" placeholder="Disney+,Amazon Prime Video" />
+                            </div>
+                            <div class="selectContainer">
+                                <label class="selectLabel" for="selectRecProviderPolicy">Subscribed Provider Policy</label>
+                                <select id="selectRecProviderPolicy" is="emby-select">
+                                    <option value="badge_only">Badge only</option>
+                                    <option value="demote">Demote (-3.5 score)</option>
+                                    <option value="exclude">Exclude from Seerr picks</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- 5. Auto-Provisioning Schedule -->
+                        <h3 class="sectionTitle" style="margin-top: 20px; border-top: 1px solid var(--faserf-border); padding-top: 14px;">5. Auto-Provisioning Schedule</h3>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="chkEnableAutoRecommendProvisioning" type="checkbox" is="emby-checkbox" />
+                                <span>Auto-Provision Recommendations on Scheduled Sync</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">
+                                Automatically requests or provisions top recommendations on schedule.
+                            </div>
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="chkAutoRecommendDryRun" type="checkbox" is="emby-checkbox" />
+                                <span>Dry-Run Mode (log candidates only, do not submit requests)</span>
+                            </label>
+                        </div>
+                        <div class="selectContainer">
+                            <label class="selectLabel" for="selectAutoRecommendDeliveryMode">Auto-Provision Delivery Mode</label>
+                            <select is="emby-select" id="selectAutoRecommendDeliveryMode" class="emby-select-withcolor emby-select">
+                                <option value="auto">Auto (Anime -&gt; Internal .strm, Live-Action -&gt; Seerr)</option>
+                                <option value="seerr">Seerr (Jellyseerr Request)</option>
+                                <option value="internal">Internal (StreamHub .strm / Providers)</option>
+                                <option value="both">Both (Seerr + Internal)</option>
+                            </select>
+                        </div>
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;">
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtAutoRecommendCount">Auto-Provision Count (1-20)</label>
+                                <input id="txtAutoRecommendCount" type="number" is="emby-input" min="1" max="20" value="5" />
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="txtAutoRecommendIntervalHours">Schedule Interval (Hours, 1-168)</label>
+                                <input id="txtAutoRecommendIntervalHours" type="number" is="emby-input" min="1" max="168" value="24" />
+                            </div>
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="txtAutoRecommendTargetUserIds">Auto-Provision Target User IDs (comma-separated GUIDs, &quot;*&quot; = all, blank = primary)</label>
+                            <input id="txtAutoRecommendTargetUserIds" type="text" is="emby-input" placeholder="* or comma-separated user GUIDs" />
+                            <div class="fieldDescription">Supersedes the deprecated singular <code>AutoRecommendTargetUserId</code> fallback property.</div>
+                        </div>
+                        <div class="inputContainer" style="display:none;">
+                            <input id="txtAutoRecommendTargetUserId" type="text" is="emby-input" />
+                        </div>
+                    </div>

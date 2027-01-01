@@ -199,6 +199,9 @@
                         config.RecommendationExcludedLibraries = page.querySelector("#txtRecExcludedLibraries").value.trim();
                         config.RecommendationIncludedLibraries = page.querySelector("#txtRecIncludedLibraries").value.trim();
                         config.RecommendationDedupLibraries = page.querySelector("#txtRecDedupLibraries").value.trim();
+                        if (page.querySelector("#chkRecDefaultLocalOnly")) config.RecommendationDefaultLocalOnly = page.querySelector("#chkRecDefaultLocalOnly").checked;
+                        if (page.querySelector("#txtRecLocalIncludedLibraries")) config.RecommendationLocalIncludedLibraries = page.querySelector("#txtRecLocalIncludedLibraries").value.trim();
+                        if (page.querySelector("#txtRecLocalExcludedLibraries")) config.RecommendationLocalExcludedLibraries = page.querySelector("#txtRecLocalExcludedLibraries").value.trim();
                         config.RecommendationDefaultMediaType = page.querySelector("#selectRecDefaultMediaType").value || "mix_all";
                         config.RecommendationIncludeTmdbSimilar = page.querySelector("#chkRecIncludeTmdbSimilar").checked;
                         var minRat = parseFloat(page.querySelector("#txtRecMinRating").value);

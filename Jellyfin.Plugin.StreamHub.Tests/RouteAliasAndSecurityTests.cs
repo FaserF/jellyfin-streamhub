@@ -174,6 +174,8 @@ public sealed class RouteAliasAndSecurityTests
     [InlineData("faserf-themes.css", "text/css")]
     [InlineData("ui-core.js", "application/javascript")]
     [InlineData("jellyfin-ui.js", "application/javascript")]
+    [InlineData("config-page-rec-prefs.js", "application/javascript")]
+    [InlineData("config-section-recommendations.html", "text/html")]
     public void StreamHubUiController_AllowlistServesV114Assets(string asset, string expectedContentTypePrefix)
     {
         var controller = new StreamHubUiController();

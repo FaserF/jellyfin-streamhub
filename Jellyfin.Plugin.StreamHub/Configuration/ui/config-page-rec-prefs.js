@@ -6,6 +6,24 @@
         if (ui && typeof ui.showToast === "function") ui.showToast(message, variant);
     }
 
+    var origLoad = ns.loadConfig;
+    ns.loadConfig = function (page) {
+        if (typeof origLoad === "function") {
+            origLoad(page);
+        }
+        if (!ns.pluginId || !window.ApiClient) return;
+        ApiClient.getPluginConfiguration(ns.pluginId).then(function (config) {
+            var chkLocal = page.querySelector("#chkRecDefaultLocalOnly");
+            var txtInc = page.querySelector("#txtRecLocalIncludedLibraries");
+            var txtExc = page.querySelector("#txtRecLocalExcludedLibraries");
+            if (chkLocal) chkLocal.checked = config.RecommendationDefaultLocalOnly === true;
+            if (txtInc) txtInc.value = config.RecommendationLocalIncludedLibraries || "";
+            if (txtExc) txtExc.value = config.RecommendationLocalExcludedLibraries !== undefined && config.RecommendationLocalExcludedLibraries !== null
+                ? config.RecommendationLocalExcludedLibraries
+                : "Emby,YouTube,Mediathek,TV-Mediathek,Live TV,Bücher,Sammlungen";
+        }).catch(function () { /* keep form usable */ });
+    };
+
     var origBind = ns.bindConfigActions;
     ns.bindConfigActions = function (page, pluginId) {
         if (typeof origBind === "function") {

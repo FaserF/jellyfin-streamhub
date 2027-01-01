@@ -189,3 +189,90 @@ All settings are managed via **Jellyfin Dashboard → Plugins → StreamHub** an
 - `Streaming.MusicCacheMb` (`int`, default `4096`): On-disk FLAC song cache limit in MB (`0` disables caching).
 - `Streaming.EnablePlaylistImport` (`bool`, default `false`): Enables `/StreamHub/Import` and playlist URL search import.
 - `Streaming.EnableSubsonic` (`bool`, default `false`): Enables OpenSubsonic API at `/StreamHub/rest` with per-user app passwords.
+
+---
+
+## Personalized Recommendations (AI, Seerr & Per-User)
+
+Managed in **Dashboard → Plugins → StreamHub → Recommendations** (global settings) and **Tools & Recommendations** (per-user controls). All 38 `PluginConfiguration` properties are listed below.
+
+### Engine & AI (OmniRoute + Seerr)
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `EnableAiRecommendations` | `bool` | `true` | Enables optional OmniRoute AI synthesis; falls back to whole-history TMDb/Seerr discovery when disabled or unreachable. |
+| `RecommendationIncludeTrendingContext` | `bool` | `true` | Feeds current trending / top-airing context into recommendation scoring. |
+| `RecommendationIncludeTmdbSimilar` | `bool` | `true` | Includes TMDb / Seerr "Similar & Discover" candidates. |
+| `OmniRouteBaseUrl` | `string` | `"http://omniroute:20128/v1"` | OpenAI-compatible OmniRoute base URL. |
+| `OmniRouteApiKey` | `string` | `""` | Bearer API key for OmniRoute. |
+| `OmniRouteModel` | `string` | `"chat-cascade"` | Model identifier used for AI recommendation generation. |
+| `RecommendationDefaultCount` | `int` | `8` | Default number of recommendations per request (`1–20`). |
+| `RecommendationDefaultMediaType` | `string` | `"mix_all"` | Default scope: `"mix_all"`, `"movies"`, `"series"`, `"anime_mix"`, `"anime_series"`, or `"anime_movies"`. |
+| `RecommendationDefaultLanguage` | `string` | `"en_dub"` | Default audio preference: `"en_dub"`, `"de_dub"`, `"sub"`, or `"any"`. |
+
+### Quality Filters & Ratios
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `RecommendationMinRating` | `double` | `7.0` | Minimum community rating (`0–10`). Movies also apply a soft quality curve (`<7.2` penalty, `>=7.5` bonus). |
+| `RecommendationMinVoteCount` | `int` | `100` | Minimum vote count required for TMDb/Seerr candidates. |
+| `RecommendationMinYear` | `int` | `0` | Minimum release year (`0` = no minimum). |
+| `RecommendationMaxYear` | `int` | `0` | Maximum release year (`0` = no maximum). |
+| `RecommendationMaxRuntimeMinutes` | `int` | `0` | Maximum runtime in minutes (`0` = unlimited). |
+| `RecommendationDefaultMinEpisodes` | `int` | `24` | Global hard floor for AI/query prompts (distinct from the per-user soft boost below). |
+| `RecommendationSeriesRatioPct` | `int` | `-1` | Target series vs. movie % (`-1` = proportional auto from watch history, `0–100` = explicit). |
+| `RecommendationAnimeRatioPct` | `int` | `-1` | Target anime vs. live-action % (`-1` = proportional auto; `<2%` watched → `0` anime picks, `0–100` = explicit). |
+
+### Library Scope & Local-Only Picks
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `RecommendationIncludedLibraries` | `string` | `""` | Optional comma-separated library allowlist for taste analysis (overrides exclusions). |
+| `RecommendationExcludedLibraries` | `string` | `"Emby,YouTube,Mediathek,TV-Mediathek,Live TV,Bücher,Sammlungen"` | Library name substrings excluded from taste analysis. |
+| `RecommendationDedupLibraries` | `string` | `"Emby,AnimeKai,Serien,Filme"` | Libraries checked for ownership and watch-history deduplication. |
+| `RecommendationDefaultLocalOnly` | `bool` | `false` | When `true`, requests without an explicit source only recommend unwatched local items. |
+| `RecommendationLocalIncludedLibraries` | `string` | `""` | Optional comma-separated allowlist for local-only recommendations. |
+| `RecommendationLocalExcludedLibraries` | `string` | `"Emby,YouTube,Mediathek,TV-Mediathek,Live TV,Bücher,Sammlungen"` | Library name substrings excluded from local-only recommendations. |
+
+### Exclusions & Streaming Providers
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `RecommendationExcludedGenres` | `string` | `""` | Comma-separated genre names to exclude (e.g. `"Reality,Talk,News"`). |
+| `RecommendationExcludedLanguages` | `string` | `""` | Comma-separated ISO-639-1 original language codes to exclude (e.g. `"hi,ta,te"`). |
+| `RecommendationExcludedTags` | `string` | `""` | Case-insensitive item tags excluded from taste analysis and picks (combined with `MiscItemTag`). |
+| `RecommendationExcludeInProgress` | `bool` | `true` | Excludes titles already in progress (`>1` episode watched counts as started). |
+| `RecommendationExcludeSyncExclusions` | `bool` | `true` | Opt-out: automatically excludes titles already excluded by Emby, StreamHub Consumet, or Newsletter sync. |
+| `RecommendationEnableEarlyDropPenalty` | `bool` | `true` | Applies negative genre and franchise penalties for early-dropped titles. |
+| `RecommendationSubscribedStreamingProviders` | `string` | `""` | Comma-separated DE flatrate providers already subscribed (e.g. `"Disney+,Amazon Prime Video"`). |
+| `RecommendationStreamingProviderPolicy` | `string` | `"badge_only"` | Action for subscribed providers: `"badge_only"`, `"demote"` (`-3.5`), or `"exclude"`. |
+
+### Auto-Provisioning Schedule
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `EnableAutoRecommendProvisioning` | `bool` | `false` | Enables scheduled auto-provisioning of top recommendations. |
+| `AutoRecommendDryRun` | `bool` | `false` | Logs selected candidates without submitting Seerr/internal requests. |
+| `AutoRecommendDeliveryMode` | `string` | `"auto"` | `"auto"` (anime → internal `.strm`, live-action → Seerr), `"seerr"`, `"internal"`, or `"both"`. |
+| `AutoRecommendCount` | `int` | `5` | Number of titles to auto-provision per scheduled run (`1–20`). |
+| `AutoRecommendIntervalHours` | `int` | `24` | Interval for the auto-recommendation scheduled task (`1–168` hours). |
+| `AutoRecommendTargetUserIds` | `string` | `""` | Comma-separated Jellyfin user GUIDs (`"*"` = all users, blank = primary user). |
+| `AutoRecommendTargetUserId` | `string` | `""` | *Deprecated* singular fallback GUID kept for backwards compatibility; use `AutoRecommendTargetUserIds`. |
+
+### Per-User Preference & Dismissal Files
+
+Stored under Jellyfin's plugin configuration directory:
+
+- `streamhub_recommendation_preferences.json`: per-user `PreferLongerSeries` (`bool`) and `PreferredMinEpisodes` (`int`, e.g. `13`) plus selected library scopes.
+- `animekai_recommendation_dismissals.json`: per-user list of titles with `Reason`:
+  - `already_seen`: excluded from recommendations **and** used as an external taste seed.
+  - `not_interested`: excluded from future recommendations.
+  - `excluded_franchise`: accent-folded franchise matcher blocking all related entries.
+
+### Configuration Examples
+
+- **Automatic anime ratio (`RecommendationAnimeRatioPct = -1`):** A viewer whose history is ~`64%` anime receives ~`3` of `5` anime picks in `mix_all`; a viewer with `<2%` anime watched receives `0` anime picks.
+- **Opt-in longer-series preference (per user):** Setting `PreferLongerSeries = true` and `PreferredMinEpisodes = 13` gives a soft `+10 pt` boost to 24–100 episode shows (e.g. *Record of Ragnarok*, *Bungo Stray Dogs*) without hard-excluding strong 12-episode shows (e.g. *High-Rise Invasion*). By contrast, global `RecommendationDefaultMinEpisodes` acts as a hard floor for AI/query prompts.
+- **External `already_seen` taste seeds:** Adding titles watched outside Jellyfin (e.g. *Wistoria: Wand and Sword*, *So I'm a Spider, So What?*) with reason `already_seen` prevents them from being re-recommended while seeding similar fantasy/isekai recommendations (e.g. *The Asterisk War*).
+- **Permanent `excluded_franchise` rules:** Adding `Dragon Ball` blocks *Dragon Ball Super*, *Super Dragon Ball Heroes*, and *Dragon Ball DAIMA*; adding `Pokemon` blocks *Pokémon Horizons*, *Pokémon Journeys*, and *Pokemon Concierge* (accent-insensitive matching).
+- **In-progress threshold:** With `RecommendationExcludeInProgress = true`, only titles with **`>1` episode watched** count as started, so sampling episode 1 does not hide an otherwise unstarted series from recommendations.

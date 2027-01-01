@@ -79,3 +79,31 @@ Primary endpoints live under `/StreamHub/*` (legacy `/AnimeKai/*` and `/Rezero/*
 - **Playlist Import (`/StreamHub/Import`):** Imports Spotify (links, Ctrl+A+C, JSON export), Apple Music (links, XML export), Deezer, CSV (Exportify/TuneMyMusic/Soundiiz), and plain text song lists matched by ISRC or metadata.
 - **OpenSubsonic API (`/StreamHub/rest`):** Compatible with Symfonium, Feishin, Tempo, and play:Sub using per-user app passwords.
 - **Catalog Cache & Circuit Breakers:** Stale-while-revalidate caching (`FreshCache`), request coalescing (`InFlight`), automatic health probing (`VideoProbe`, `MonochromeProbe`), and startup/6-hour catalog warming (`CatalogWarmer`).
+
+---
+
+## 6. Whole-History Recommendation Engine & Evening Feed
+
+StreamHub ranks personalized recommendations from each user's full watch history rather than relying on a single recent title:
+
+- **Stratified Diverse Seeding:** Selects up to 24 scope-matched seeds across `top`, `recent`, `genre`, and `already_seen` entries (preventing live-action seeds from bleeding into `anime_*` queries).
+- **Multi-Seed Consensus Scoring:** Candidates surfaced by multiple seeds receive escalating bonuses (`1 → 5`, `2 → 10`, `3 → 15`, `4+ → 18` pts), blended with genre/era affinity, Seerr `credits` / favorite-people affinity, movie quality curves (`<7.2` penalty / `>=7.5` bonus), and optional per-user `+10 pt` boost above `PreferredMinEpisodes` (e.g. `>13` ep).
+- **Franchise & Diversity Guards:** Enforces strict 1-title-per-franchise deduplication, a soft max-2 cap for single-sole-seed candidates, bare trailing sequel number detection (exempting base franchises), accent-folded `excluded_franchise` rules, `>1` episode started threshold, and automatic Emby/Consumet/Newsletter sync exclusion syncing.
+- **Multi-Signal Reasons:** Each result explains *why* it matched (seed consensus count, favorite cast/VA credits, genre/era overlap, episode-length match, or streaming provider badge).
+
+### Recommendations REST API (`/StreamHub/Recommendations/*`)
+
+Legacy alias `/AnimeKai/Recommendations/*` remains registered.
+
+| Method & Path | Description |
+|---|---|
+| `GET /StreamHub/Recommendations/Users` | Lists Jellyfin users available for recommendation generation. |
+| `GET /StreamHub/Recommendations/CacheStatus` | Returns adaptive cache status and freshness telemetry. |
+| `GET /StreamHub/Recommendations/EveningFeed` | Curated evening feed sections (alias: `/Evening`). |
+| `GET /StreamHub/Recommendations/Sections/{sectionId}` | Fetches a specific recommendation feed section. |
+| `GET` / `POST /StreamHub/Recommendations/Generate` | Generates personalized recommendations with optional scope, source, count, and mood prompt. |
+| `POST /StreamHub/Recommendations/Request` | Submits a 1-click Seerr and/or internal `.strm` provisioning request. |
+| `GET` / `PUT /StreamHub/Recommendations/Preferences` | Reads or updates per-user `PreferLongerSeries`, `PreferredMinEpisodes`, and library scopes. |
+| `GET /StreamHub/Recommendations/Dismissals` | Lists a user's `already_seen`, `not_interested`, and `excluded_franchise` entries. |
+| `POST` / `DELETE /StreamHub/Recommendations/Dismiss` | Adds or removes a dismissal, external taste seed, or permanent franchise exclusion. |
+| `POST /StreamHub/Recommendations/RunAuto` | Admin-only trigger for the scheduled auto-provisioning run. |
