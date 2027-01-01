@@ -163,14 +163,15 @@ public sealed partial class AnimeGapFillService
         return map;
     }
 
-    public static (int Season, int Episode) ResolveEpisodeSeasonAndNumber(ConsumetEpisode ep)
+    public static (int Season, int Episode) ResolveEpisodeSeasonAndNumber(ConsumetEpisode ep, int defaultSeason = 1)
     {
         if (ep.IsFiller == false && ep.SeasonNumber is 0)
         {
             return (0, ep.Number);
         }
 
-        var season = ep.SeasonNumber is > 0 ? ep.SeasonNumber.Value : 1;
+        var fallbackSeason = defaultSeason > 0 ? defaultSeason : 1;
+        var season = ep.SeasonNumber is > 0 ? ep.SeasonNumber.Value : fallbackSeason;
         if (!string.IsNullOrWhiteSpace(ep.Title) &&
             (ep.Title.Contains("OVA", StringComparison.OrdinalIgnoreCase) ||
              ep.Title.Contains("Special", StringComparison.OrdinalIgnoreCase) ||
@@ -204,19 +205,26 @@ public sealed partial class AnimeGapFillService
     private static bool NeedsGapOrDubCheck(
         Series series,
         IReadOnlyDictionary<(int Season, int Episode), (string FilePath, bool HasEnglishAudio)> existing,
-        PluginConfiguration config)
+        PluginConfiguration config) =>
+        ShouldCheckSeriesForGaps(series.Status, existing, config.EnableAnimeKaiEnDubSupplement, config.EnableAnimeKaiSpecialsFill);
+
+    internal static bool ShouldCheckSeriesForGaps(
+        SeriesStatus? status,
+        IReadOnlyDictionary<(int Season, int Episode), (string FilePath, bool HasEnglishAudio)> existing,
+        bool enableEnDubSupplement,
+        bool enableSpecialsFill)
     {
-        if (existing.Count == 0 || series.Status == MediaBrowser.Model.Entities.SeriesStatus.Continuing)
+        if (existing.Count == 0 || status == SeriesStatus.Continuing)
         {
             return true;
         }
 
-        if (config.EnableAnimeKaiEnDubSupplement && existing.Values.Any(v => !v.HasEnglishAudio))
+        if (enableEnDubSupplement && existing.Values.Any(v => !v.HasEnglishAudio))
         {
             return true;
         }
 
-        if (config.EnableAnimeKaiSpecialsFill && !existing.Keys.Any(k => k.Season == 0))
+        if (enableSpecialsFill && !existing.Keys.Any(k => k.Season == 0))
         {
             return true;
         }
@@ -224,7 +232,8 @@ public sealed partial class AnimeGapFillService
         foreach (var group in existing.Keys.Where(k => k.Season > 0).GroupBy(k => k.Season))
         {
             var nums = group.Select(k => k.Episode).OrderBy(n => n).ToList();
-            if (nums[0] > 1 || nums.Count < nums[^1] || (group.Key == 1 && nums.Count < 12))
+            // Check any season >= 1 with fewer than 12 episodes (e.g. Emby-federated shows marked Ended mid-cour).
+            if (nums[0] > 1 || nums.Count < nums[^1] || nums.Count < 12)
             {
                 return true;
             }
@@ -243,74 +252,193 @@ public sealed partial class AnimeGapFillService
                (series.Path?.Contains("anime", StringComparison.OrdinalIgnoreCase) ?? false);
     }
 
-    private async Task<ConsumetAnimeInfo?> FindMatchingAnimeInfoAsync(
+    private static readonly Regex SeasonSuffixRx = new(
+        @"(?:\s*[:\-–—]?\s*(?:season|s)\s*(\d{1,2})\b|\s+(\d{1,2})(?:st|nd|rd|th)\s+season\b)\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex NonRegularEntryRx = new(
+        @"\b(movie|recap|specials?|ova|oad)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    internal static string BuildConsumetSearchUrl(string baseUrl, string provider, string query) =>
+        $"{baseUrl.Trim().TrimEnd('/')}/anime/{Uri.EscapeDataString(provider)}/search/{Uri.EscapeDataString(query)}";
+
+    internal static string BuildConsumetInfoUrl(string baseUrl, string provider, string id) =>
+        $"{baseUrl.Trim().TrimEnd('/')}/anime/{Uri.EscapeDataString(provider)}/info/{Uri.EscapeDataString(id)}";
+
+    internal static (string BaseTitle, int SeasonNumber) ParseSeasonAndBaseTitle(string rawTitle)
+    {
+        var decoded = WebUtility.HtmlDecode(rawTitle ?? string.Empty).Trim();
+        var m = SeasonSuffixRx.Match(decoded);
+        if (!m.Success)
+        {
+            return (decoded, 1);
+        }
+
+        var numStr = !string.IsNullOrEmpty(m.Groups[1].Value) ? m.Groups[1].Value : m.Groups[2].Value;
+        var season = int.TryParse(numStr, out var s) && s > 0 ? s : 1;
+        var baseTitle = decoded[..m.Index].Trim(' ', ':', '-', '–', '—');
+        return (string.IsNullOrWhiteSpace(baseTitle) ? decoded : baseTitle, season);
+    }
+
+    internal static bool IsMatchingSeriesTitle(string candidateTitle, string? seriesName, string? originalTitle)
+    {
+        if (string.IsNullOrWhiteSpace(candidateTitle) || NonRegularEntryRx.IsMatch(candidateTitle))
+        {
+            return false;
+        }
+
+        var (baseTitle, _) = ParseSeasonAndBaseTitle(candidateTitle);
+        var candKey = NormalizeShowKey(baseTitle);
+        if (candKey.Length < 2)
+        {
+            return false;
+        }
+
+        foreach (var target in new[] { seriesName, originalTitle })
+        {
+            if (string.IsNullOrWhiteSpace(target))
+            {
+                continue;
+            }
+
+            if (string.Equals(candKey, NormalizeShowKey(target), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private async Task<List<(int SeasonNumber, ConsumetAnimeInfo Info)>> FindMatchingSeasonInfosAsync(
         HttpClient http,
         string baseUrl,
         string provider,
         Series series,
+        IReadOnlyList<int> existingSeasons,
+        string? proxyApiKey,
         CancellationToken ct)
     {
-        var cacheKey = $"{provider}:{(series.Name ?? string.Empty).Trim().ToLowerInvariant()}";
+        var cacheKey = $"{provider}:{(series.Name ?? string.Empty).Trim().ToLowerInvariant()}:{string.Join(',', existingSeasons.Where(s => s > 0).OrderBy(s => s))}";
         if (InfoCache.TryGetValue(cacheKey, out var cached) && (DateTime.UtcNow - cached.FetchedUtc).TotalHours < 6)
         {
-            return cached.Info;
+            return cached.Seasons;
         }
+
+        var results = new List<(int SeasonNumber, ConsumetAnimeInfo Info)>();
+        var seasonToId = new Dictionary<int, string>();
+        var hadTransientError = false;
 
         try
         {
-            var queries = new[] { series.Name, series.OriginalTitle }
-                .Where(q => !string.IsNullOrWhiteSpace(q))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Take(2);
-
-            foreach (var q in queries)
+            var queries = new List<string>();
+            if (!string.IsNullOrWhiteSpace(series.Name)) queries.Add(series.Name.Trim());
+            if (!string.IsNullOrWhiteSpace(series.OriginalTitle) && !string.Equals(series.OriginalTitle.Trim(), series.Name?.Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                var searchUrl = $"{baseUrl}anime/{Uri.EscapeDataString(provider)}/{Uri.EscapeDataString(q!)}";
-                using var resp = await http.GetAsync(searchUrl, ct).ConfigureAwait(false);
+                queries.Add(series.OriginalTitle.Trim());
+            }
+
+            // Targeted Season N queries guarantee split-season anime (e.g. Blue Box Season 2) are found even if base search buries them.
+            var extraSeasons = existingSeasons.Where(s => s >= 2).Distinct().OrderBy(s => s).Take(4).ToList();
+            async Task SearchAndCollectAsync(string query, int? requiredSeason)
+            {
+                var searchUrl = BuildConsumetSearchUrl(baseUrl, provider, query);
+                using var resp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                    http, searchUrl, cancellationToken: ct, apiKey: proxyApiKey).ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode)
                 {
-                    continue;
+                    if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden || (int)resp.StatusCode >= 500)
+                    {
+                        hadTransientError = true;
+                        _logger.LogWarning("Consumet gap-fill search returned HTTP {Code} for {Query} ({Provider}).", (int)resp.StatusCode, query, provider);
+                    }
+                    return;
                 }
 
                 var json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 using var doc = JsonDocument.Parse(json);
-                if (!doc.RootElement.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
+                if (!doc.RootElement.TryGetProperty("results", out var resEl) || resEl.ValueKind != JsonValueKind.Array)
                 {
+                    return;
+                }
+
+                foreach (var item in resEl.EnumerateArray())
+                {
+                    var id = item.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+                    var title = item.TryGetProperty("title", out var tEl) ? tEl.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(title))
+                    {
+                        continue;
+                    }
+
+                    if (!IsMatchingSeriesTitle(title, series.Name, series.OriginalTitle))
+                    {
+                        continue;
+                    }
+
+                    var (_, parsedSeason) = ParseSeasonAndBaseTitle(title);
+                    if (requiredSeason.HasValue && parsedSeason != requiredSeason.Value)
+                    {
+                        continue;
+                    }
+
+                    seasonToId.TryAdd(parsedSeason, id);
+                }
+            }
+
+            foreach (var q in queries.Take(2))
+            {
+                await SearchAndCollectAsync(q, requiredSeason: null).ConfigureAwait(false);
+            }
+
+            if (!string.IsNullOrWhiteSpace(series.Name))
+            {
+                foreach (var sn in extraSeasons)
+                {
+                    if (!seasonToId.ContainsKey(sn))
+                    {
+                        await SearchAndCollectAsync($"{series.Name.Trim()} Season {sn}", requiredSeason: sn).ConfigureAwait(false);
+                    }
+                }
+            }
+
+            foreach (var (seasonNum, id) in seasonToId.OrderBy(kv => kv.Key).Take(5))
+            {
+                var infoUrl = BuildConsumetInfoUrl(baseUrl, provider, id);
+                using var infoResp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                    http, infoUrl, cancellationToken: ct, apiKey: proxyApiKey).ConfigureAwait(false);
+                if (!infoResp.IsSuccessStatusCode)
+                {
+                    if (infoResp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden || (int)infoResp.StatusCode >= 500)
+                    {
+                        hadTransientError = true;
+                        _logger.LogWarning("Consumet gap-fill info returned HTTP {Code} for {Id} ({Provider}).", (int)infoResp.StatusCode, id, provider);
+                    }
                     continue;
                 }
 
-                foreach (var item in results.EnumerateArray().Take(3))
+                var infoJson = await infoResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                var info = JsonSerializer.Deserialize<ConsumetAnimeInfo>(infoJson);
+                if (info?.Episodes is { Count: > 0 })
                 {
-                    var id = item.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
-                    if (string.IsNullOrWhiteSpace(id))
-                    {
-                        continue;
-                    }
-
-                    var infoUrl = $"{baseUrl}anime/{Uri.EscapeDataString(provider)}/info/{Uri.EscapeDataString(id)}";
-                    using var infoResp = await http.GetAsync(infoUrl, ct).ConfigureAwait(false);
-                    if (!infoResp.IsSuccessStatusCode)
-                    {
-                        continue;
-                    }
-
-                    var infoJson = await infoResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                    var info = JsonSerializer.Deserialize<ConsumetAnimeInfo>(infoJson);
-                    if (info?.Episodes is { Count: > 0 })
-                    {
-                        InfoCache[cacheKey] = (DateTime.UtcNow, info);
-                        return info;
-                    }
+                    results.Add((seasonNum, info));
                 }
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            hadTransientError = true;
             _logger.LogDebug(ex, "AnimeKai gap-fill lookup failed for {Series}", series.Name);
         }
 
-        InfoCache[cacheKey] = (DateTime.UtcNow, null);
-        return null;
+        // Never poison the 6h cache with auth/5xx/network failures.
+        if (!hadTransientError || results.Count > 0)
+        {
+            InfoCache[cacheKey] = (DateTime.UtcNow, results);
+        }
+
+        return results;
     }
 
     private static async Task WriteEpisodeNfoIfMissingAsync(

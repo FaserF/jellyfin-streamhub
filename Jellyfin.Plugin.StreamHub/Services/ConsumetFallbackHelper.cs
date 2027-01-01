@@ -44,10 +44,12 @@ internal static class ConsumetFallbackHelper
         try
         {
             var http = SharedHttpClient;
-            foreach (var title in anime.Aliases.Prepend(anime.Title).Where(t => !string.IsNullOrWhiteSpace(t)).Distinct().Take(2))
+            var titles = anime.Aliases.Prepend(anime.Title).Where(t => !string.IsNullOrWhiteSpace(t)).Distinct().Take(2).ToList();
+            foreach (var title in titles)
             {
-                var searchUrl = $"{baseUrl}/anime/{Uri.EscapeDataString(prov)}/{Uri.EscapeDataString(title)}";
-                using var searchResp = await http.GetAsync(searchUrl, cancellationToken).ConfigureAwait(false);
+                var searchUrl = AnimeGapFillService.BuildConsumetSearchUrl(baseUrl, prov, title);
+                using var searchResp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                    http, searchUrl, cancellationToken: cancellationToken).ConfigureAwait(false);
                 if (!searchResp.IsSuccessStatusCode)
                 {
                     continue;
@@ -63,6 +65,13 @@ internal static class ConsumetFallbackHelper
                 var candidateIds = new List<string>();
                 foreach (var item in results.EnumerateArray())
                 {
+                    var itemTitle = item.TryGetProperty("title", out var tEl) ? tEl.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(itemTitle) &&
+                        !AnimeGapFillService.IsMatchingSeriesTitle(itemTitle, anime.Title, anime.Aliases.FirstOrDefault()))
+                    {
+                        continue;
+                    }
+
                     if (item.TryGetProperty("id", out var idEl) && idEl.GetString() is { Length: > 0 } cid)
                     {
                         candidateIds.Add(cid);
@@ -71,8 +80,9 @@ internal static class ConsumetFallbackHelper
 
                 foreach (var cid in candidateIds.Take(3))
                 {
-                    var infoUrl = $"{baseUrl}/anime/{Uri.EscapeDataString(prov)}/info/{Uri.EscapeDataString(cid)}";
-                    using var infoResp = await http.GetAsync(infoUrl, cancellationToken).ConfigureAwait(false);
+                    var infoUrl = AnimeGapFillService.BuildConsumetInfoUrl(baseUrl, prov, cid);
+                    using var infoResp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                        http, infoUrl, cancellationToken: cancellationToken).ConfigureAwait(false);
                     if (!infoResp.IsSuccessStatusCode)
                     {
                         continue;
