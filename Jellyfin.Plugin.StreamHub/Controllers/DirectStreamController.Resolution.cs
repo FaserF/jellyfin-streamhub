@@ -31,7 +31,9 @@ public sealed partial class DirectStreamController
 
         var siteMatches = rawMatches
             .Where(m => excludedSiteIds is null || !excludedSiteIds.Contains(m.Id))
-            .OrderBy(m => WatermarkPolicyHelper.WatermarkRank(m.Id, Config))
+            .OrderBy(m => animeSources.Health.Usable(m.Id) ? 0 : 1)
+            .ThenBy(m => WatermarkPolicyHelper.WatermarkRank(m.Id, Config))
+            .ThenBy(m => animeSources.Health.Typical(m.Id) ?? double.MaxValue)
             .ToArray();
         (ResolvedVideo Video, string SiteId, string EpisodeKey, double? ProbedDurationSec)? watermarkedFallback = null;
         foreach (var match in siteMatches)

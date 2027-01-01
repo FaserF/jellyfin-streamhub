@@ -242,7 +242,11 @@ public sealed partial class DirectStreamController(
                 return serveResult;
             }
 
-            logger.LogInformation("DirectStream source {Site} produced no playable data for anime:{Id}:ep{Ep}; excluding and trying next provider.", resolvedSiteId, resolvedAnime.Id, resolvedEp);
+            animeSources.Health.Failed(
+                resolvedSiteId,
+                new HttpRequestException($"DirectStream returned no playable data for {resolvedAnime.Title} ep {resolvedEp}", null, System.Net.HttpStatusCode.BadGateway),
+                cancellationToken);
+            logger.LogWarning("DirectStream source {Site} produced no playable data for anime:{Id}:ep{Ep}; recorded health failure and trying next provider.", resolvedSiteId, resolvedAnime.Id, resolvedEp);
             excludedSiteIds.Add(resolvedSiteId);
         }
 
