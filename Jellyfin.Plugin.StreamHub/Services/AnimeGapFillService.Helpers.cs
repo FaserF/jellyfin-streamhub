@@ -153,7 +153,8 @@ public sealed partial class AnimeGapFillService
                 continue;
             }
 
-            var hasEng = HasEnglishAudioInNfo(Path.ChangeExtension(file, ".nfo"));
+            var hasEng = HasEnglishAudioInNfo(Path.ChangeExtension(file, ".nfo")) ||
+                         IsNativeStreamHubDualAudioStrm(file);
             if (!map.TryGetValue((s, e), out var prev) || (!prev.HasEnglishAudio && hasEng))
             {
                 map[(s, e)] = (file, hasEng);

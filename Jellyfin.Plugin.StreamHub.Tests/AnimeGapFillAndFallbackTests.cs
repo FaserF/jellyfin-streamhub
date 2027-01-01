@@ -1,7 +1,11 @@
+using System.Net;
+using System.Net.Http;
+using System.Text;
 using FluentAssertions;
 using Jellyfin.Plugin.StreamHub.Providers.Consumet;
 using Jellyfin.Plugin.StreamHub.Services;
 using MediaBrowser.Model.Entities;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Jellyfin.Plugin.StreamHub.Tests;
@@ -81,5 +85,118 @@ public class AnimeGapFillAndFallbackTests
             existing,
             enableEnDubSupplement: false,
             enableSpecialsFill: false).Should().BeFalse();
+    }
+
+    [Fact]
+    public void HasEnglishAudioInNfo_ShouldIgnoreSubtitleLanguageAndMatchAudioOnly()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"streamhub-nfo-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var jaOnly = Path.Combine(tmpDir, "ja.nfo");
+            File.WriteAllText(jaOnly, "<episodedetails><audio><language>jpn</language></audio><subtitle><language>eng</language></subtitle></episodedetails>");
+            AnimeGapFillService.HasEnglishAudioInNfo(jaOnly).Should().BeFalse();
+
+            var dual = Path.Combine(tmpDir, "dual.nfo");
+            File.WriteAllText(dual, "<episodedetails><audio><language>jpn</language></audio><audio><language>eng</language></audio></episodedetails>");
+            AnimeGapFillService.HasEnglishAudioInNfo(dual).Should().BeTrue();
+
+            var ger = Path.Combine(tmpDir, "de.nfo");
+            File.WriteAllText(ger, "<episodedetails><audio><language>deu</language></audio></episodedetails>");
+            AnimeGapFillService.HasEnglishAudioInNfo(ger).Should().BeTrue();
+
+            AnimeGapFillService.HasEnglishAudioInNfo(Path.Combine(tmpDir, "missing.nfo")).Should().BeFalse();
+        }
+        finally
+        {
+            Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("Episode 10", "Blue Box - S02E10 [AnimeKai-Fill]")]
+    [InlineData(null, "Blue Box - S02E10 [AnimeKai-Fill]")]
+    [InlineData("   ", "Blue Box - S02E10 [AnimeKai-Fill]")]
+    [InlineData("Real Title", "Blue Box - S02E10 - Real Title [AnimeKai-Fill]")]
+    public void BuildEpisodeFileStem_ShouldOmitGenericEpisodeTitle(string? rawTitle, string expected)
+    {
+        AnimeGapFillService.BuildEpisodeFileStem("Blue Box", 2, 10, rawTitle, AnimeGapFillService.FillTag)
+            .Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task ResolveAltAudioAsync_ShouldUseAuthHelperAndReturnAltUrlWhenDubPresent()
+    {
+        Uri? capturedUri = null;
+        string? capturedKey = null;
+        var handler = new StubHandler(req =>
+        {
+            capturedUri = req.RequestUri;
+            if (req.Headers.TryGetValues(ConsumetProxyAuthHelper.HeaderName, out var vals))
+            {
+                capturedKey = string.Join(",", vals);
+            }
+
+            const string payload = """{"sources":[{"url":"https://cdn.example/dub.m3u8","isM3U8":true}],"dubUrl":"https://cdn.example/dub.m3u8","subtitles":[]}""";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        using (var authResp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(http, "http://consumet-proxy:3000/anime/hianime/watch/123?category=dub", cancellationToken: TestContext.Current.CancellationToken, apiKey: "secret-key"))
+        {
+            authResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+        capturedKey.Should().Be("secret-key");
+
+        var (altUrl, _) = await MkvDualAudioHelper.ResolveAltAudioAsync(
+            http,
+            "http://consumet-proxy:3000",
+            "hianime",
+            "ep-42",
+            "sub",
+            TestContext.Current.CancellationToken);
+
+        capturedUri?.AbsoluteUri.Should().Be("http://consumet-proxy:3000/anime/hianime/watch/ep-42?category=dub");
+        altUrl.Should().Be("https://cdn.example/dub.m3u8");
+    }
+
+    [Fact]
+    public async Task FetchWatchMetadataAsync_ShouldPreserveDubUrlWhenMergingPrimaryAndAlternate()
+    {
+        var handler = new StubHandler(req =>
+        {
+            var isDub = req.RequestUri?.Query.Contains("category=dub", StringComparison.OrdinalIgnoreCase) == true;
+            var payload = isDub
+                ? """{"sources":[{"url":"https://cdn.example/dub.m3u8","isM3U8":true}],"intro":{"start":10,"end":95},"outro":{"start":1300,"end":1390},"durationSeconds":1420}"""
+                : """{"sources":[{"url":"https://cdn.example/sub.m3u8","isM3U8":true}],"dubUrl":"https://cdn.example/dub.m3u8","subtitles":[]}""";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var watch = await ConsumetMetadataEnricher.FetchWatchMetadataAsync(
+            http,
+            "http://consumet-proxy:3000/anime/hianime/stream/merge-test-999/master.m3u8",
+            "http://consumet-proxy:3000",
+            NullLogger.Instance,
+            TestContext.Current.CancellationToken);
+
+        watch.Should().NotBeNull();
+        watch!.DubUrl.Should().Be("https://cdn.example/dub.m3u8");
+        watch.Intro.Should().NotBeNull();
+        watch.Outro.Should().NotBeNull();
+        watch.DurationSeconds.Should().Be(1420);
+    }
+
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(responder(request));
     }
 }

@@ -89,6 +89,8 @@ public class ConsumetPrefetchTests
     [InlineData("/data/tv/Frieren/Season 02/S02E04 - Other People's Homes [EmbyEpisode-episode-tvdb-424536-2-4].strm", true)]
     [InlineData("/data/movies/Test/Test [EmbyMovie-movie-tmdb-123].strm", true)]
     [InlineData("/data/tv/Masamune/Season 02/Ep1.strm", false)]
+    [InlineData("/data/emby/profiles/blessed-media/tv/Blue Box/Season 02/Blue Box - S02E10 [AnimeKai-Fill].strm", false)]
+    [InlineData("/data/emby/profiles/blessed-media/tv/Show/Season 01/Show - S01E01 [AnimeKai-EN-Dub].strm", false)]
     public void IsExternalPluginLibraryPath_SkipsEmbyYouTubeMediathek(string path, bool expected)
     {
         Assert.Equal(expected, Jellyfin.Plugin.StreamHub.Providers.AnimeKaiNfoReader.IsExternalPluginLibraryPath(path));

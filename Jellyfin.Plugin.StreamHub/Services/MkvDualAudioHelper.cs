@@ -33,7 +33,11 @@ internal static partial class MkvDualAudioHelper
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             cts.CancelAfter(TimeSpan.FromSeconds(8));
-            using var resp = await http.GetAsync(altWatchUrl, cts.Token).ConfigureAwait(false);
+            using var resp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(
+                http,
+                altWatchUrl,
+                HttpCompletionOption.ResponseContentRead,
+                cts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
                 return (null, new List<ConsumetSubtitle>());

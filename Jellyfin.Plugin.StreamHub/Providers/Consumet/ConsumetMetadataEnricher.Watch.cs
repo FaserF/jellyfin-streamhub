@@ -79,6 +79,7 @@ internal static partial class ConsumetMetadataEnricher
         return new ConsumetWatchResponse
         {
             Sources = primary.Sources is { Count: > 0 } ? primary.Sources : (alternate.Sources ?? new()),
+            DubUrl = !string.IsNullOrWhiteSpace(primary.DubUrl) ? primary.DubUrl : alternate.DubUrl,
             Subtitles = primary.Subtitles is { Count: > 0 } ? primary.Subtitles : (alternate.Subtitles ?? new()),
             DurationSeconds = primary.DurationSeconds is > 0 ? primary.DurationSeconds : alternate.DurationSeconds,
             Intro = primary.Intro ?? alternate.Intro,

@@ -30,6 +30,12 @@ internal static class AnimeKaiNfoReader
             return false;
         }
 
+        if (path.Contains(AnimeGapFillService.FillTag, StringComparison.OrdinalIgnoreCase) ||
+            path.Contains(AnimeGapFillService.EnDubTag, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         return path.Contains("/emby", StringComparison.OrdinalIgnoreCase) ||
                path.Contains("\\emby", StringComparison.OrdinalIgnoreCase) ||
                path.Contains("[EmbyEpisode-", StringComparison.OrdinalIgnoreCase) ||

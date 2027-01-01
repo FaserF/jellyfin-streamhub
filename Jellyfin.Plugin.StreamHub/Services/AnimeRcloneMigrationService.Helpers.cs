@@ -157,7 +157,7 @@ public partial class AnimeRcloneMigrationService
     private async Task<string?> SearchConsumetSlugAsync(string baseUrl, string provider, string query, CancellationToken cancellationToken)
     {
         var url = $"{baseUrl}anime/{provider}/search/{Uri.EscapeDataString(query)}";
-        using var resp = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+        using var resp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(_httpClient, url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode) return null;
 
         var json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -184,7 +184,7 @@ public partial class AnimeRcloneMigrationService
     private async Task<ConsumetAnimeInfo?> FetchAnimeInfoAsync(string baseUrl, string provider, string slug, CancellationToken cancellationToken)
     {
         var url = $"{baseUrl}anime/{provider}/info/{Uri.EscapeDataString(slug)}";
-        using var resp = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+        using var resp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(_httpClient, url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode) return null;
         var json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         return JsonSerializer.Deserialize<ConsumetAnimeInfo>(json);
@@ -195,7 +195,7 @@ public partial class AnimeRcloneMigrationService
         try
         {
             var url = $"{baseUrl}anime/{provider}/watch/{Uri.EscapeDataString(episodeId)}?category=sub";
-            using var resp = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            using var resp = await ConsumetProxyAuthHelper.SendAuthenticatedGetAsync(_httpClient, url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
             return resp.IsSuccessStatusCode;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
