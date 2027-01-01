@@ -201,8 +201,14 @@ internal static partial class ConsumetLibraryHygieneHelper
                                   !string.IsNullOrEmpty(showTitle) &&
                                   string.Equals(title, showTitle, StringComparison.OrdinalIgnoreCase);
             var hasPlot = AnimeNfoBuilder.IsValidPlot(plot);
+            var isPlaceholderTitle = !string.IsNullOrEmpty(title) &&
+                                     Regex.IsMatch(title, @"^Episode\s+\d+(?:\.\d+)?$", RegexOptions.IgnoreCase);
+            var hasProviderIds = !string.IsNullOrWhiteSpace(root.Element("tmdbid")?.Value) ||
+                                 !string.IsNullOrWhiteSpace(root.Element("tvdbid")?.Value) ||
+                                 !string.IsNullOrWhiteSpace(root.Element("imdbid")?.Value);
+            var hasAired = !string.IsNullOrWhiteSpace(root.Element("aired")?.Value);
 
-            if (titleEqualsShow && !hasPlot)
+            if ((titleEqualsShow || isPlaceholderTitle) && !hasPlot && !hasProviderIds && !hasAired)
             {
                 return true;
             }
@@ -367,6 +373,11 @@ internal static partial class ConsumetLibraryHygieneHelper
                         {
                             if (!IsBrokenEpisodeNfo(nfo))
                             {
+                                if (StripPlaceholderTitleIfHybridNfo(nfo, logger))
+                                {
+                                    removed++;
+                                }
+
                                 continue;
                             }
 

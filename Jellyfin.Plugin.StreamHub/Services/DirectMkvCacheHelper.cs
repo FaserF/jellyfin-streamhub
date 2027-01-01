@@ -103,7 +103,7 @@ internal static partial class DirectMkvCacheHelper
         ]);
         if (primaryIsHls)
         {
-            args.AddRange(["-m3u8_hold_counters", "2"]);
+            args.AddRange(["-m3u8_hold_counters", "2", "-max_reload", "2"]);
         }
         else
         {
@@ -124,7 +124,7 @@ internal static partial class DirectMkvCacheHelper
             ]);
             if (secondaryIsHls)
             {
-                args.AddRange(["-m3u8_hold_counters", "2"]);
+                args.AddRange(["-m3u8_hold_counters", "2", "-max_reload", "2"]);
             }
             else
             {

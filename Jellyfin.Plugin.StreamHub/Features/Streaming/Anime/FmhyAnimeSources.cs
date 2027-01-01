@@ -177,7 +177,13 @@ public sealed class AllAnimeSource(SafeHttp http) : IAnimeSource
         return ParseEpisodesJson(json, seriesId);
     }
 
-    public async Task<IReadOnlyList<ResolvedVideo>> ResolveAsync(string episodeId, CancellationToken ct)
+    public Task<IReadOnlyList<ResolvedVideo>> ResolveAsync(string episodeId, CancellationToken ct)
+        => ResolveByTranslationAsync(episodeId, "sub", ct);
+
+    public Task<IReadOnlyList<ResolvedVideo>> ResolveDubAsync(string episodeId, CancellationToken ct)
+        => ResolveByTranslationAsync(episodeId, "dub", ct);
+
+    private async Task<IReadOnlyList<ResolvedVideo>> ResolveByTranslationAsync(string episodeId, string translationType, CancellationToken ct)
     {
         var sep = episodeId.IndexOf(':');
         if (sep <= 0) throw new ProviderException("Invalid AllAnime episode identifier.");
@@ -186,7 +192,7 @@ public sealed class AllAnimeSource(SafeHttp http) : IAnimeSource
         var query = "query($showId:String! $translationType:VaildTranslationTypeEnum! $episodeString:String!){episode(showId:$showId translationType:$translationType episodeString:$episodeString){sourceUrls}}";
         var payload = JsonSerializer.Serialize(new
         {
-            variables = new { showId, translationType = "sub", episodeString = epStr },
+            variables = new { showId, translationType, episodeString = epStr },
             query
         });
         var json = await http.TextAsync(ApiEndpoint, ct, json: payload, headers: Headers, open: true).ConfigureAwait(false);

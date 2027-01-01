@@ -119,7 +119,14 @@ internal static partial class ConsumetLibraryHygieneHelper
             ? int.Parse(seasonFolderMatch.Groups["num"].Value)
             : int.Parse(emission.Groups["s"].Value);
         var episode = int.Parse(emission.Groups["e"].Value);
-        var title = ExtractEpisodeTitle(fileBase, emission, showName) ?? $"Episode {episode}";
+        var title = ExtractEpisodeTitle(fileBase, emission, showName);
+        if (string.IsNullOrWhiteSpace(title) || Regex.IsMatch(title, @"^Episode\s+\d+(?:\.\d+)?$", RegexOptions.IgnoreCase))
+        {
+            // Never write placeholder "Episode N" NFOs; Jellyfin parses SxxExx from the filename
+            // and fetches real episode titles, plots, air dates, and thumbnails from TMDB/TVDB.
+            return;
+        }
+
         var xml = "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n" +
                   "<episodedetails>\n" +
                   $"  <title>{EscapeXmlText(title)}</title>\n" +
@@ -135,6 +142,38 @@ internal static partial class ConsumetLibraryHygieneHelper
         catch (IOException ex)
         {
             logger.LogDebug(ex, "Could not write minimal episode NFO {Nfo}", nfoPath);
+        }
+    }
+
+    internal static bool StripPlaceholderTitleIfHybridNfo(string nfoPath, ILogger logger)
+    {
+        try
+        {
+            var doc = System.Xml.Linq.XDocument.Load(nfoPath);
+            var root = doc.Root;
+            if (root is null || !string.Equals(root.Name.LocalName, "episodedetails", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var titleEl = root.Element("title");
+            var title = titleEl?.Value?.Trim();
+            if (titleEl is null || string.IsNullOrEmpty(title) || !Regex.IsMatch(title, @"^Episode\s+\d+(?:\.\d+)?$", RegexOptions.IgnoreCase))
+                return false;
+
+            var hasRichData = AnimeNfoBuilder.IsValidPlot(root.Element("plot")?.Value) ||
+                              !string.IsNullOrWhiteSpace(root.Element("tmdbid")?.Value) ||
+                              !string.IsNullOrWhiteSpace(root.Element("tvdbid")?.Value) ||
+                              !string.IsNullOrWhiteSpace(root.Element("imdbid")?.Value);
+            if (!hasRichData)
+                return false;
+
+            titleEl.Remove();
+            doc.Save(nfoPath);
+            logger.LogInformation("Stripped placeholder title '{Title}' from hybrid episode NFO {Nfo} for clean metadata refresh.", title, nfoPath);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or System.Xml.XmlException)
+        {
+            return false;
         }
     }
 

@@ -133,7 +133,7 @@ public sealed partial class DirectStreamController
         return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
     }
 
-    private async Task<IActionResult?> TryServeCachedOrHeadAsync(string cacheKey, CancellationToken cancellationToken, Func<Task>? onAfterCached = null, int? expectedDurationSeconds = null, bool isMovie = false)
+    private async Task<IActionResult?> TryServeCachedOrHeadAsync(string cacheKey, CancellationToken cancellationToken, Func<Task>? onAfterCached = null, int? expectedDurationSeconds = null, bool isMovie = false, TimeSpan? maxCacheAge = null)
     {
         Response.Headers["Access-Control-Allow-Origin"] = "*";
         Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
@@ -144,7 +144,7 @@ public sealed partial class DirectStreamController
         var cachePath = DirectMkvCacheHelper.GetCachePath(cacheKey);
         if (System.IO.File.Exists(cachePath))
         {
-            if (await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, expectedDurationSeconds, logger, cancellationToken, minDurSec).ConfigureAwait(false))
+            if (!IsCacheFileExpired(cachePath, maxCacheAge) && await MkvDualAudioHelper.ValidateMkvVideoDurationAsync(cachePath, expectedDurationSeconds, logger, cancellationToken, minDurSec).ConfigureAwait(false))
             {
                 MkvDualAudioHelper.Touch(cachePath);
                 if (onAfterCached is not null)
@@ -243,30 +243,6 @@ public sealed partial class DirectStreamController
                !rangeStr.StartsWith("bytes=0-", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static readonly ConcurrentDictionary<string, DateTimeOffset> DecoyHosts = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly TimeSpan DecoyHostTtl = TimeSpan.FromMinutes(60);
-
-    internal static void ClearDecoyHosts() => DecoyHosts.Clear();
-
-    internal static void RecordDecoyHost(string siteId, string host)
-    {
-        if (string.IsNullOrWhiteSpace(siteId) || string.IsNullOrWhiteSpace(host)) return;
-        DecoyHosts[$"{siteId}|{host}"] = DateTimeOffset.UtcNow.Add(DecoyHostTtl);
-    }
-
-    internal static bool IsKnownDecoyHost(string siteId, string host)
-    {
-        if (string.IsNullOrWhiteSpace(siteId) || string.IsNullOrWhiteSpace(host)) return false;
-        var key = $"{siteId}|{host}";
-        if (!DecoyHosts.TryGetValue(key, out var expires)) return false;
-        if (expires > DateTimeOffset.UtcNow) return true;
-        DecoyHosts.TryRemove(key, out _);
-        return false;
-    }
-
-    internal static IReadOnlyList<ResolvedVideo> OrderNonDecoyFirst(IReadOnlyList<ResolvedVideo> videos, string siteId)
-        => videos.Count <= 1 ? videos : videos.OrderBy(v => IsKnownDecoyHost(siteId, v.Url.Host) ? 1 : 0).ToArray();
-
     private async Task<(ResolvedVideo Video, double? ProbedDurationSec)?> PickValidDurationVideoAsync(
         IReadOnlyList<ResolvedVideo> videos,
         string siteId,
@@ -333,8 +309,14 @@ public sealed partial class DirectStreamController
         bool allowFallbackOnEmptyLive = false,
         int? expectedDurationSeconds = null,
         bool isMovie = false,
-        double? knownSubDurationSec = null)
+        double? knownSubDurationSec = null,
+        string? subFallbackCacheKey = null)
     {
+        if (!await DirectMkvCacheHelper.PreflightHlsFirstSegmentAsync(ticket, logger, cancellationToken).ConfigureAwait(false))
+        {
+            return allowFallbackOnEmptyLive ? null : StatusCode(StatusCodes.Status502BadGateway, "Upstream HLS segment check failed.");
+        }
+
         var cachePath = DirectMkvCacheHelper.GetCachePath(cacheKey);
         var partPath = $"{cachePath}.part";
 
@@ -363,6 +345,11 @@ public sealed partial class DirectStreamController
         }
 
         var effectiveDubTicket = (syncDecision.UseDubVideo || syncDecision.IncludeAltAudio) ? dubTicket : null;
+        var effectiveCacheKey = (effectiveDubTicket is null && !string.IsNullOrEmpty(subFallbackCacheKey)) ? subFallbackCacheKey : cacheKey;
+        cachePath = DirectMkvCacheHelper.GetCachePath(effectiveCacheKey);
+        partPath = $"{cachePath}.part";
+        var isProbe = IsProbeByteRange(Request.Headers.Range.ToString());
+        var effectiveOnAfterCached = isProbe ? null : onAfterCached;
 
         List<string> BuildDiskArgs() =>
             DirectMkvCacheHelper.BuildFfmpegArgs(
@@ -376,28 +363,31 @@ public sealed partial class DirectStreamController
                 useDubVideo: syncDecision.UseDubVideo,
                 includeAltAudio: syncDecision.IncludeAltAudio);
 
-        var remuxTask = DirectMkvCacheHelper.StartOrJoinBackgroundRemux(cacheKey, BuildDiskArgs, logger, expectedDurationSeconds, isMovie);
-        ProgressiveFileStreamer.TryParseRangeStart(Request.Headers.Range.ToString(), out var reqStartOffset, out var reqEndOffset);
-        var streamedFromCache = await ProgressiveFileStreamer.StreamGrowingFileAsync(
-            partPath,
-            cachePath,
-            remuxTask,
-            Response,
-            reqStartOffset,
-            reqEndOffset,
-            label,
-            logger,
-            cancellationToken,
-            onStreamStarted: () => TriggerPostCacheCallback(onAfterCached, cacheKey)).ConfigureAwait(false);
-        if (streamedFromCache)
+        if (!isProbe)
         {
-            return new EmptyResult();
-        }
+            var remuxTask = DirectMkvCacheHelper.StartOrJoinBackgroundRemux(effectiveCacheKey, BuildDiskArgs, logger, expectedDurationSeconds, isMovie);
+            ProgressiveFileStreamer.TryParseRangeStart(Request.Headers.Range.ToString(), out var reqStartOffset, out var reqEndOffset);
+            var streamedFromCache = await ProgressiveFileStreamer.StreamGrowingFileAsync(
+                partPath,
+                cachePath,
+                remuxTask,
+                Response,
+                reqStartOffset,
+                reqEndOffset,
+                label,
+                logger,
+                cancellationToken,
+                onStreamStarted: () => TriggerPostCacheCallback(effectiveOnAfterCached, effectiveCacheKey)).ConfigureAwait(false);
+            if (streamedFromCache)
+            {
+                return new EmptyResult();
+            }
 
-        if (System.IO.File.Exists(cachePath))
-        {
-            TriggerPostCacheCallback(onAfterCached, cacheKey);
-            return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
+            if (System.IO.File.Exists(cachePath))
+            {
+                TriggerPostCacheCallback(effectiveOnAfterCached, effectiveCacheKey);
+                return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
+            }
         }
 
         if (IsNonZeroRangeRequest())
@@ -423,7 +413,7 @@ public sealed partial class DirectStreamController
             label,
             logger,
             cancellationToken,
-            onLiveStarted: () => TriggerPostCacheCallback(onAfterCached, cacheKey),
+            onLiveStarted: () => TriggerPostCacheCallback(effectiveOnAfterCached, effectiveCacheKey),
             onBeforeWrite: () =>
             {
                 Response.StatusCode = StatusCodes.Status200OK;

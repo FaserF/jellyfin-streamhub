@@ -82,6 +82,14 @@ public sealed class VideoHealth(ILogger<VideoHealth>? logger = null)
         }
     }
 
+    public void FailedAtOnce(string source, Exception ex, CancellationToken caller)
+    {
+        if (CatalogBreaker.IsOutage(ex, caller))
+        {
+            Breaker(source).Checked(DateTime.UtcNow, CatalogBreaker.Cause(ex));
+        }
+    }
+
     public double? Typical(string source) => speeds.TryGetValue(source, out var seconds) ? seconds : null;
 
     public IEnumerable<T> Fastest<T>(IEnumerable<T> items, Func<T, string> source) => items

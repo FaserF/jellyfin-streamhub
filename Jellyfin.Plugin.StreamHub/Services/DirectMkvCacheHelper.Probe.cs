@@ -6,6 +6,109 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 
 internal static partial class DirectMkvCacheHelper
 {
+    private static readonly HttpClient PreflightHttpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        AllowAutoRedirect = true,
+        MaxAutomaticRedirections = 3
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(5)
+    };
+
+    /// <summary>
+    /// Checks the first HLS media segment (bytes 0-1023) before spawning ffmpeg so dead CDNs fail fast.
+    /// Returns true for non-HLS URLs or reachable segments; returns false on 403/429/5xx/empty/challenge/timeout.
+    /// </summary>
+    internal static async Task<bool> PreflightHlsFirstSegmentAsync(
+        Playback ticket,
+        ILogger? logger,
+        CancellationToken cancellationToken,
+        HttpClient? httpClient = null)
+    {
+        if (string.IsNullOrWhiteSpace(ticket.Url) || !ticket.Url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!Uri.TryCreate(ticket.Url, UriKind.Absolute, out var playlistUri))
+        {
+            return true;
+        }
+
+        var client = httpClient ?? PreflightHttpClient;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(TimeSpan.FromSeconds(6));
+        try
+        {
+            var currentUri = playlistUri;
+            for (var hop = 0; hop < 2; hop++)
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                if (!string.IsNullOrWhiteSpace(ticket.Secret))
+                {
+                    req.Headers.TryAddWithoutValidation("User-Agent", ticket.Secret);
+                }
+
+                using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false);
+                var status = (int)resp.StatusCode;
+                if (status is 403 or 429 or >= 500)
+                {
+                    logger?.LogWarning("HLS preflight rejected playlist {Host} with HTTP {Status}", currentUri.Host, status);
+                    return false;
+                }
+
+                if (!resp.IsSuccessStatusCode)
+                {
+                    return false;
+                }
+
+                var body = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(body) || body.TrimStart().StartsWith('<'))
+                {
+                    logger?.LogWarning("HLS preflight rejected empty/HTML playlist from {Host}", currentUri.Host);
+                    return false;
+                }
+
+                var next = Hls.FirstMediaUri(body, currentUri);
+                if (next is null)
+                {
+                    return false;
+                }
+
+                if (next.AbsolutePath.Contains(".m3u8", StringComparison.OrdinalIgnoreCase))
+                {
+                    currentUri = next;
+                    continue;
+                }
+
+                using var segReq = new HttpRequestMessage(HttpMethod.Get, next);
+                segReq.Headers.TryAddWithoutValidation("Range", "bytes=0-1023");
+                if (!string.IsNullOrWhiteSpace(ticket.Secret))
+                {
+                    segReq.Headers.TryAddWithoutValidation("User-Agent", ticket.Secret);
+                }
+
+                using var segResp = await client.SendAsync(segReq, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+                var segStatus = (int)segResp.StatusCode;
+                if (segStatus is 403 or 429 or >= 500 || !segResp.IsSuccessStatusCode)
+                {
+                    logger?.LogWarning("HLS preflight rejected first segment {Host} with HTTP {Status}", next.Host, segStatus);
+                    return false;
+                }
+
+                return true;
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            logger?.LogWarning("HLS preflight failed for {Host}: {Msg}", playlistUri.Host, ex.Message);
+            return false;
+        }
+    }
+
     internal readonly record struct DualAudioSyncDecision(bool UseDubVideo, bool IncludeAltAudio, double? SubDurationSec, double? DubDurationSec);
 
     private const double MaxDualAudioDurationDeltaSeconds = 0.50;

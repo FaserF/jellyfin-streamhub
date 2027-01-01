@@ -71,7 +71,9 @@ public sealed partial class DirectStreamController(
         var preferEng = string.Equals(Config.ConsumetPreferredAudio, "dub", StringComparison.OrdinalIgnoreCase)
             || string.Equals(Config.ConsumetPreferredAudio, "en", StringComparison.OrdinalIgnoreCase)
             || string.Equals(Config.RecommendationDefaultLanguage, "en_dub", StringComparison.OrdinalIgnoreCase);
-        var cacheKey = $"anime_{aniListId}_{epStr}_{(preferEng ? "dub" : "sub")}_v2";
+        var dubCacheKey = BuildAnimeCacheKey(aniListId, epStr, preferEng, hasEngDub: true);
+        var subFallbackCacheKey = preferEng ? BuildAnimeCacheKey(aniListId, epStr, preferEng: true, hasEngDub: false) : null;
+        var cacheKey = dubCacheKey;
 
         var nextPrefetchCallback = Config.EnableNextEpisodePrefetch
             ? () => PrefetchNextDirectAnimeEpisodeAsync(aniListId, ep + 1, preferEng)
@@ -84,6 +86,15 @@ public sealed partial class DirectStreamController(
         if (cachedResult is not null)
         {
             return cachedResult;
+        }
+
+        if (subFallbackCacheKey is not null)
+        {
+            var fallbackCached = await TryServeCachedOrHeadAsync(subFallbackCacheKey, cancellationToken, nextPrefetchCallback, expectedDurationSec, maxCacheAge: SubFallbackCacheTtl).ConfigureAwait(false);
+            if (fallbackCached is not null)
+            {
+                return fallbackCached;
+            }
         }
 
         Anime resolvedAnime;
@@ -236,17 +247,18 @@ public sealed partial class DirectStreamController(
                 onAfterCached: nextPrefetchCallback,
                 allowFallbackOnEmptyLive: true,
                 expectedDurationSeconds: expectedDurationSec,
-                knownSubDurationSec: knownSubDurationSec).ConfigureAwait(false);
+                knownSubDurationSec: knownSubDurationSec,
+                subFallbackCacheKey: subFallbackCacheKey).ConfigureAwait(false);
             if (serveResult is not null)
             {
                 return serveResult;
             }
 
-            animeSources.Health.Failed(
+            animeSources.Health.FailedAtOnce(
                 resolvedSiteId,
                 new HttpRequestException($"DirectStream returned no playable data for {resolvedAnime.Title} ep {resolvedEp}", null, System.Net.HttpStatusCode.BadGateway),
                 cancellationToken);
-            logger.LogWarning("DirectStream source {Site} produced no playable data for anime:{Id}:ep{Ep}; recorded health failure and trying next provider.", resolvedSiteId, resolvedAnime.Id, resolvedEp);
+            logger.LogWarning("DirectStream source {Site} produced no playable data for anime:{Id}:ep{Ep}; tripped health breaker and trying next provider.", resolvedSiteId, resolvedAnime.Id, resolvedEp);
             excludedSiteIds.Add(resolvedSiteId);
         }
 
@@ -257,9 +269,9 @@ public sealed partial class DirectStreamController(
     private async Task PrefetchNextDirectAnimeEpisodeAsync(int aniListId, decimal nextEp, bool preferEng)
     {
         var epStr = nextEp.ToString(CultureInfo.InvariantCulture);
-        var nextKey = $"anime_{aniListId}_{epStr}_{(preferEng ? "dub" : "sub")}_v2";
-        var nextCachePath = DirectMkvCacheHelper.GetCachePath(nextKey);
-        if (System.IO.File.Exists(nextCachePath) || DirectMkvCacheHelper.GetInProgressTask(nextKey) is not null)
+        var dubKeyCandidate = BuildAnimeCacheKey(aniListId, epStr, preferEng, hasEngDub: true);
+        var nextCachePath = DirectMkvCacheHelper.GetCachePath(dubKeyCandidate);
+        if (System.IO.File.Exists(nextCachePath) || DirectMkvCacheHelper.GetInProgressTask(dubKeyCandidate) is not null)
         {
             return;
         }
@@ -304,7 +316,6 @@ public sealed partial class DirectStreamController(
                 }
             }
 
-            var partPath = $"{nextCachePath}.part";
             var decision = dubTicket is not null
                 ? await DirectMkvCacheHelper.ResolveDualAudioSyncAsync(ticket, dubTicket, preferEng, $"prefetch:{aniListId}:ep{nextEp}", logger, cts.Token, probedSubDur, expectedDurSec).ConfigureAwait(false)
                 : new DirectMkvCacheHelper.DualAudioSyncDecision(UseDubVideo: false, IncludeAltAudio: false, SubDurationSec: probedSubDur, DubDurationSec: null);
@@ -316,6 +327,14 @@ public sealed partial class DirectStreamController(
             }
 
             var effectivePrefetchDub = (decision.UseDubVideo || decision.IncludeAltAudio) ? dubTicket : null;
+            var nextKey = BuildAnimeCacheKey(aniListId, epStr, preferEng, hasEngDub: effectivePrefetchDub is not null);
+            var targetCachePath = DirectMkvCacheHelper.GetCachePath(nextKey);
+            if (System.IO.File.Exists(targetCachePath) || DirectMkvCacheHelper.GetInProgressTask(nextKey) is not null)
+            {
+                return;
+            }
+
+            var targetPartPath = $"{targetCachePath}.part";
             logger.LogInformation("DirectStream prefetch queued for aniListId={Id} ep={Ep} (key={Key})", aniListId, nextEp, nextKey);
             await DirectMkvCacheHelper.StartOrJoinBackgroundRemux(
                 nextKey,
@@ -325,7 +344,7 @@ public sealed partial class DirectStreamController(
                     effectivePrefetchDub,
                     preferEng && effectivePrefetchDub is not null,
                     "jpn",
-                    partPath,
+                    targetPartPath,
                     isPipe: false,
                     useDubVideo: decision.UseDubVideo,
                     includeAltAudio: decision.IncludeAltAudio),
