@@ -58,6 +58,8 @@ public sealed class DirectMkvAndSpecialsTests
         mp4Args.Should().Contain("-reconnect_on_http_error");
         mp4Args.Should().Contain("429,500,502,503,504");
 
+        pipeArgs.Should().NotContain("-y");
+        diskArgs.Should().Contain("-y");
         diskArgs.Should().Contain(a => a.Contains("sub/0.vtt", StringComparison.OrdinalIgnoreCase));
         diskArgs.Should().Contain("-c:s");
         diskArgs.Should().Contain("srt");

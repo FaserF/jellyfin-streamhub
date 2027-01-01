@@ -6,6 +6,7 @@ using System.Linq;
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using FaserF.Jellyfin.Common.Concurrency;
@@ -280,7 +281,9 @@ public sealed class DexterSyncService(
         }
 
         var targetKey = NormalizeLocalTitleKey(title);
-        var tmdbMarker = tmdbId > 0 ? $"[tmdbid-{tmdbId.ToString(CultureInfo.InvariantCulture)}]" : string.Empty;
+        var tmdbIdStr = tmdbId > 0 ? tmdbId.ToString(CultureInfo.InvariantCulture) : string.Empty;
+        var tmdbMarker = tmdbId > 0 ? $"[tmdbid-{tmdbIdStr}]" : string.Empty;
+        var nfoFileName = string.Equals(mediaSubdir, "tv", StringComparison.OrdinalIgnoreCase) ? "tvshow.nfo" : "movie.nfo";
 
         foreach (var profileDir in Directory.GetDirectories(embyProfilesRoot))
         {
@@ -302,7 +305,62 @@ public sealed class DexterSyncService(
                 {
                     return true;
                 }
+
+                var nfoPath = Path.Combine(itemDir, nfoFileName);
+                if (File.Exists(nfoPath) && NfoMatchesTmdbOrTitle(nfoPath, tmdbIdStr, targetKey))
+                {
+                    return true;
+                }
             }
+        }
+
+        return false;
+    }
+
+    private static bool NfoMatchesTmdbOrTitle(string nfoPath, string tmdbIdStr, string targetKey)
+    {
+        try
+        {
+            using var reader = new StreamReader(nfoPath, System.Text.Encoding.UTF8);
+            var buf = new char[8192];
+            var read = reader.Read(buf, 0, buf.Length);
+            if (read <= 0)
+            {
+                return false;
+            }
+
+            var content = new string(buf, 0, read);
+            if (!string.IsNullOrEmpty(tmdbIdStr))
+            {
+                var tmdbMatch = Regex.Match(content, @"<tmdbid>\s*(\d+)\s*</tmdbid>|<uniqueid[^>]*type=[""']tmdb[""'][^>]*>\s*(\d+)\s*</uniqueid>", RegexOptions.IgnoreCase);
+                if (tmdbMatch.Success)
+                {
+                    var found = tmdbMatch.Groups[1].Success ? tmdbMatch.Groups[1].Value : tmdbMatch.Groups[2].Value;
+                    if (string.Equals(found, tmdbIdStr, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            if (!string.IsNullOrEmpty(targetKey))
+            {
+                foreach (Match tm in Regex.Matches(content, @"<(?:originaltitle|title)>\s*([^<]+?)\s*</(?:originaltitle|title)>", RegexOptions.IgnoreCase))
+                {
+                    if (string.Equals(NormalizeLocalTitleKey(tm.Groups[1].Value), targetKey, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        catch (IOException)
+        {
+            // Ignore transient read errors on remote/federated NFO files.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Ignore unreadable NFO files.
         }
 
         return false;

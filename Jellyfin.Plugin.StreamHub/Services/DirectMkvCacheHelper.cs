@@ -90,11 +90,17 @@ internal static partial class DirectMkvCacheHelper
             "-start_at_zero",
             "-analyzeduration", isPipe ? "1500000" : "5000000",
             "-probesize", isPipe ? "1500000" : "5000000",
+        };
+        if (!isPipe)
+        {
+            args.Add("-y");
+        }
+        args.AddRange([
             "-user_agent", primaryTicket.Secret,
             "-reconnect", "1", "-reconnect_streamed", "1",
             "-reconnect_on_network_error", "1",
             "-reconnect_delay_max", "5", "-rw_timeout", "20000000"
-        };
+        ]);
         if (primaryIsHls)
         {
             args.AddRange(["-m3u8_hold_counters", "2"]);
