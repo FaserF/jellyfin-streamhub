@@ -296,8 +296,9 @@ public partial class AiRecommendationService
         var userPrefs = _preferencesStore?.GetPreferences(request.UserId);
         var syncExclusions = _syncExclusionReader?.ReadExclusions(config) ?? SyncExclusions.Empty;
         var (_, localEffAnimePct) = ResolveEffectiveRatios(request, profile, config);
+        var franchisePatterns = FranchiseMatcher.BuildFranchisePatterns(dismissed);
         var scored = candidates
-            .Where(c => !IsTitleExcluded(c.Title, excludedSet) && !syncExclusions.IsExcluded(c.Title, c.TmdbId))
+            .Where(c => !IsExcludedByTitleOrFranchise(c.Title, excludedSet, franchisePatterns) && !syncExclusions.IsExcluded(c.Title, c.TmdbId))
             .Where(c => localEffAnimePct != 0 || !c.IsAnime)
             .Where(c => !TasteProfileHelpers.HasUnrequestedNoiseGenre(c.Genres, request.MoodPrompt))
             .Where(c => minRating <= 0 || !c.CommunityRating.HasValue || c.CommunityRating.Value >= minRating)

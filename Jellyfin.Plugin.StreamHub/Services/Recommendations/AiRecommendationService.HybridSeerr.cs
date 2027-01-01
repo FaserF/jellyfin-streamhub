@@ -52,7 +52,8 @@ public partial class AiRecommendationService
         int targetCount,
         string mediaType,
         PluginConfiguration config,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? franchiseExclusionPatterns = null)
     {
         var modelName = string.IsNullOrWhiteSpace(config.OmniRouteModel) ? "chat-cascade" : config.OmniRouteModel;
         var (effSeriesPct, effAnimePct) = ResolveEffectiveRatios(request, profile, config);
@@ -82,7 +83,7 @@ public partial class AiRecommendationService
                 }
 
                 if (UserTasteProfileService.IsOwnedOrRated(profile, item.Title, item.TmdbId, item.MediaType) ||
-                    IsTitleExcluded(item.Title, excludedSet))
+                    IsExcludedByTitleOrFranchise(item.Title, excludedSet, franchiseExclusionPatterns))
                 {
                     continue;
                 }
@@ -122,7 +123,7 @@ public partial class AiRecommendationService
                     wcItem.Rating.HasValue && wcItem.Rating.Value >= MinWildcardRating &&
                     wcItem.VoteCount.HasValue && wcItem.VoteCount.Value >= MinWildcardVotes &&
                     !UserTasteProfileService.IsOwnedOrRated(profile, wcItem.Title, wcItem.TmdbId, wcItem.MediaType) &&
-                    !IsTitleExcluded(wcItem.Title, excludedSet) &&
+                    !IsExcludedByTitleOrFranchise(wcItem.Title, excludedSet, franchiseExclusionPatterns) &&
                     PassesFilters(wcItem, request, config);
 
                 if (!passesWildcardGate)
@@ -156,7 +157,7 @@ public partial class AiRecommendationService
             }
 
             if (UserTasteProfileService.IsOwnedOrRated(profile, cand.Item.Title, null, cand.Item.MediaType) ||
-                IsTitleExcluded(cand.Item.Title, excludedSet))
+                IsExcludedByTitleOrFranchise(cand.Item.Title, excludedSet, franchiseExclusionPatterns))
             {
                 continue;
             }

@@ -391,6 +391,12 @@ public partial class AiRecommendationService
         return !string.IsNullOrEmpty(baseKey) && baseKey != key && baseKey.Length >= 5 && excludedNormalized.Contains(baseKey);
     }
 
+    internal static bool IsExcludedByTitleOrFranchise(
+        string title,
+        HashSet<string> excludedNormalized,
+        IReadOnlyCollection<string>? franchisePatterns)
+        => IsTitleExcluded(title, excludedNormalized) || FranchiseMatcher.IsFranchiseExcluded(title, franchisePatterns);
+
     private static string TruncatePreview(string? value, int maxLen)
         => string.IsNullOrEmpty(value) ? "(empty)" : (value.Length <= maxLen ? value : value[..maxLen] + "...");
 

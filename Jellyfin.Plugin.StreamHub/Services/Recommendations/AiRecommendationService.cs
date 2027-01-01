@@ -94,6 +94,7 @@ public partial class AiRecommendationService
 
         var profile = prebuiltProfile ?? _tasteService.BuildProfile(request.UserId, request.LibraryIds, config, request.LibraryNames, request.ExcludedTags);
         var dismissed = _dismissalStore.GetDismissed(request.UserId);
+        var franchisePatterns = FranchiseMatcher.BuildFranchisePatterns(dismissed);
         var excludeInProgress = request.ExcludeInProgress ?? config.RecommendationExcludeInProgress;
         var enableEarlyDropPenalty = request.EnableEarlyDropPenalty ?? config.RecommendationEnableEarlyDropPenalty;
 
@@ -116,7 +117,7 @@ public partial class AiRecommendationService
                 {
                     var liveExcluded = BuildExclusionSet(profile, dismissed, config, excludeInProgress);
                     cachedMood.Items = cachedMood.Items
-                        .Where(i => !IsTitleExcluded(i.Title, liveExcluded))
+                        .Where(i => !IsExcludedByTitleOrFranchise(i.Title, liveExcluded, franchisePatterns))
                         .Take(count)
                         .ToList();
                     cachedMood.CacheHit = true;
@@ -163,7 +164,7 @@ public partial class AiRecommendationService
 
         var userPrefs = _preferencesStore?.GetPreferences(request.UserId);
         var scoredCandidates = !useAi || config.RecommendationIncludeTrendingContext || config.RecommendationIncludeTmdbSimilar
-            ? await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt, enableEarlyDropPenalty, dismissedKeySet, userPrefs, syncExclusions, effAnimePct, alreadySeenTitles).ConfigureAwait(false)
+            ? await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt, enableEarlyDropPenalty, dismissedKeySet, userPrefs, syncExclusions, effAnimePct, alreadySeenTitles, franchisePatterns).ConfigureAwait(false)
             : new List<ScoredDiscoveryCandidate>();
 
         List<RecommendationItem> items;
@@ -175,7 +176,7 @@ public partial class AiRecommendationService
             {
                 if (scoredCandidates.Count >= 6)
                 {
-                    (items, modelUsed) = await RunGroundedHybridSeerrRerankAsync(request, profile, dismissed, scoredCandidates, excludedSet, count, mediaType, config, cancellationToken).ConfigureAwait(false);
+                    (items, modelUsed) = await RunGroundedHybridSeerrRerankAsync(request, profile, dismissed, scoredCandidates, excludedSet, count, mediaType, config, cancellationToken, franchisePatterns).ConfigureAwait(false);
                 }
                 else
                 {
@@ -187,16 +188,7 @@ public partial class AiRecommendationService
                     var existing = new HashSet<string>(items.Select(i => NormalizeTitleKey(i.Title)), StringComparer.OrdinalIgnoreCase);
                     var remMovies = Math.Max(0, targetMovies - items.Count(i => string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase)));
                     var remSeries = Math.Max(0, targetSeries - items.Count(i => !string.Equals(i.MediaType, "movie", StringComparison.OrdinalIgnoreCase)));
-                    var fallback = SeerrDiscoveryScorer.SelectFallbackItems(
-                        scoredCandidates,
-                        excludedSet,
-                        existing,
-                        request,
-                        config,
-                        remMovies,
-                        remSeries,
-                        count - items.Count,
-                        profile);
+                    var fallback = SeerrDiscoveryScorer.SelectFallbackItems(scoredCandidates, excludedSet, existing, request, config, remMovies, remSeries, count - items.Count, profile, franchisePatterns);
                     items.AddRange(fallback);
                 }
             }
@@ -205,16 +197,16 @@ public partial class AiRecommendationService
                 _logger.LogWarning(ex, "OmniRoute AI recommendation failed; falling back to taste-scored TMDb/Seerr discovery.");
                 if (scoredCandidates.Count == 0)
                 {
-                    scoredCandidates = await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt, enableEarlyDropPenalty, dismissedKeySet, userPrefs, syncExclusions, effAnimePct, alreadySeenTitles).ConfigureAwait(false);
+                    scoredCandidates = await _discoveryScorer.FetchCandidatesAsync(profile, mediaType, includeMovies, includeSeries, config, cancellationToken, request.MoodPrompt, enableEarlyDropPenalty, dismissedKeySet, userPrefs, syncExclusions, effAnimePct, alreadySeenTitles, franchisePatterns).ConfigureAwait(false);
                 }
 
-                items = SeerrDiscoveryScorer.SelectFallbackItems(scoredCandidates, excludedSet, null, request, config, targetMovies, targetSeries, count, profile);
+                items = SeerrDiscoveryScorer.SelectFallbackItems(scoredCandidates, excludedSet, null, request, config, targetMovies, targetSeries, count, profile, franchisePatterns);
                 modelUsed = "tmdb-seerr-fallback";
             }
         }
         else
         {
-            items = SeerrDiscoveryScorer.SelectFallbackItems(scoredCandidates, excludedSet, null, request, config, targetMovies, targetSeries, count, profile);
+            items = SeerrDiscoveryScorer.SelectFallbackItems(scoredCandidates, excludedSet, null, request, config, targetMovies, targetSeries, count, profile, franchisePatterns);
             modelUsed = source == "seerr" ? "tmdb-seerr" : "tmdb-seerr-only (AI disabled)";
         }
 
@@ -339,7 +331,7 @@ public partial class AiRecommendationService
                     continue;
                 }
 
-                if (IsTitleExcluded(item.Title, excludedSet))
+                if (IsExcludedByTitleOrFranchise(item.Title, excludedSet, FranchiseMatcher.BuildFranchisePatterns(dismissed)))
                 {
                     rejectedNotes.Add($"{item.Title} (already owned/watched/dismissed)");
                     continue;

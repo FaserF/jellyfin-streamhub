@@ -158,7 +158,8 @@ public static class RecommendationScoreAdjuster
     }
 
     /// <summary>
-    /// Computes the balanced Seerr seed boost scaling with the number of distinct matched seeds.
+    /// Computes the balanced Seerr seed boost rewarding multi-seed consensus across the user's whole history
+    /// while keeping a single seed link modest (1→5.0, 2→10.0, 3→15.0, 4+→18.0; similar-only 1→3.0, 2→6.0, 3+→9.0).
     /// </summary>
     public static double ComputeSeedBoost(bool fromSeedRecommendation, int matchedSeedCount)
     {
@@ -167,10 +168,49 @@ public static class RecommendationScoreAdjuster
             return 0.0;
         }
 
-        var extraSeeds = Math.Max(0, matchedSeedCount - 1);
-        return fromSeedRecommendation
-            ? 8.0 + Math.Min(6.0, extraSeeds * 3.0)
-            : 5.0 + Math.Min(4.0, extraSeeds * 2.0);
+        var count = Math.Max(1, matchedSeedCount);
+        if (fromSeedRecommendation)
+        {
+            return count switch
+            {
+                1 => 5.0,
+                2 => 10.0,
+                3 => 15.0,
+                _ => 18.0
+            };
+        }
+
+        return Math.Min(9.0, count * 3.0);
+    }
+
+    /// <summary>
+    /// Rewards Seerr candidates whose cast, creators, or directors overlap with the user's <see cref="UserTasteProfile.FavoritePeople"/>.
+    /// </summary>
+    public static double ComputePeopleAffinityBoost(
+        IReadOnlyList<string>? credits,
+        IReadOnlySet<string>? favoritePeople,
+        out List<string> matchedPeople)
+    {
+        matchedPeople = new List<string>();
+        if (credits == null || credits.Count == 0 || favoritePeople == null || favoritePeople.Count == 0)
+        {
+            return 0.0;
+        }
+
+        foreach (var person in credits)
+        {
+            if (!string.IsNullOrWhiteSpace(person) && favoritePeople.Contains(person.Trim()) &&
+                !matchedPeople.Contains(person.Trim(), StringComparer.OrdinalIgnoreCase))
+            {
+                matchedPeople.Add(person.Trim());
+                if (matchedPeople.Count >= 3)
+                {
+                    break;
+                }
+            }
+        }
+
+        return Math.Min(7.5, matchedPeople.Count * 2.5);
     }
 
     /// <summary>

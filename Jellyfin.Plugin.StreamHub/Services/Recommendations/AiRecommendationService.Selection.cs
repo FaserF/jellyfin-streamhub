@@ -157,7 +157,7 @@ public partial class AiRecommendationService
             var posScore = (candidates.Count - i) * 100.0;
             var bayesian = TasteScorer.ComputeBayesianRating(item.Rating, item.VoteCount ?? 0);
             var normalizedGenres = RecommendationGenreHelpers.NormalizeGenres(item.Genres);
-            var franchiseKey = RecommendationGenreHelpers.NormalizeFranchiseKey(item.Title);
+            var franchiseKey = FranchiseMatcher.CanonicalizeFranchiseKey(item.Title);
             var ranked = new RankedRecommendation(cand, posScore, bayesian, normalizedGenres, franchiseKey);
             byIndex.Add((item, ranked));
             rankedToItem[cand] = item;

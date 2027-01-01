@@ -27,7 +27,8 @@ public sealed record SeerrMediaDetails(
     string? PosterUrl,
     string? Overview,
     IReadOnlyList<string> Genres,
-    IReadOnlyList<string> StreamingProviders);
+    IReadOnlyList<string> StreamingProviders,
+    IReadOnlyList<string>? Credits = null);
 
 public partial class SeerrBridgeService
 {
@@ -200,6 +201,7 @@ public partial class SeerrBridgeService
         }
 
         var providers = ExtractDeFlatrateProviders(root);
+        var credits = ExtractCreditsNames(root);
         return new SeerrMediaDetails(
             tmdbId,
             kind,
@@ -213,7 +215,56 @@ public partial class SeerrBridgeService
             posterUrl,
             overview,
             genres,
-            providers);
+            providers,
+            credits);
+    }
+
+    private static List<string> ExtractCreditsNames(JsonElement root)
+    {
+        var names = new List<string>();
+        void AddName(string? n)
+        {
+            if (!string.IsNullOrWhiteSpace(n) && !names.Contains(n.Trim(), StringComparer.OrdinalIgnoreCase))
+            {
+                names.Add(n.Trim());
+            }
+        }
+
+        if (root.TryGetProperty("createdBy", out var cbEl) && cbEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var c in cbEl.EnumerateArray().Take(4))
+            {
+                AddName(TryGetStr(c, "name"));
+            }
+        }
+
+        if (root.TryGetProperty("credits", out var crEl) && crEl.ValueKind == JsonValueKind.Object)
+        {
+            if (crEl.TryGetProperty("cast", out var castEl) && castEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var c in castEl.EnumerateArray().Take(6))
+                {
+                    AddName(TryGetStr(c, "name"));
+                }
+            }
+
+            if (crEl.TryGetProperty("crew", out var crewEl) && crewEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var c in crewEl.EnumerateArray())
+                {
+                    var job = TryGetStr(c, "job");
+                    if (string.Equals(job, "Director", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(job, "Series Composition", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(job, "Creator", StringComparison.OrdinalIgnoreCase))
+                    {
+                        AddName(TryGetStr(c, "name"));
+                        if (names.Count >= 14) break;
+                    }
+                }
+            }
+        }
+
+        return names;
     }
 
     /// <summary>

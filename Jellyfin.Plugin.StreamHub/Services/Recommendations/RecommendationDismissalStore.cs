@@ -10,7 +10,8 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 
 /// <summary>
-/// Thread-safe JSON store for per-user dismissed / already-seen recommendation titles.
+/// Thread-safe JSON store for per-user dismissed, already-seen, or excluded-franchise recommendation entries.
+/// Supported reasons: <c>already_seen</c>, <c>not_interested</c>, <c>excluded_franchise</c>.
 /// </summary>
 public class RecommendationDismissalStore
 {

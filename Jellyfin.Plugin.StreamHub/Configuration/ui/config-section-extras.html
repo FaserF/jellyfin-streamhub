@@ -218,10 +218,11 @@
                     <details style="margin-top: 18px;">
                         <summary style="cursor: pointer; font-weight: 600;">Dismissed / Already Seen Titles (<span id="recDismissedCount">0</span>)</summary>
                         <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px;">
-                            <input id="txtRecManualDismissTitle" type="text" is="emby-input" placeholder="e.g. Wistoria: Wand and Sword" style="flex: 2; min-width: 200px;" aria-label="External already-watched or dismissed title" />
+                            <input id="txtRecManualDismissTitle" type="text" is="emby-input" placeholder="e.g. Wistoria: Wand and Sword or Dragon Ball" style="flex: 2; min-width: 200px;" aria-label="External already-watched, dismissed title, or excluded franchise" />
                             <select is="emby-select" id="selRecManualDismissReason" class="emby-select-withcolor emby-select" style="flex: 1; min-width: 170px;" aria-label="Reason">
                                 <option value="already_seen">Already Watched (also guides taste)</option>
                                 <option value="not_interested">Not Interested</option>
+                                <option value="excluded_franchise">Exclude Entire Franchise (e.g. Dragon Ball, Pokemon)</option>
                             </select>
                             <button is="emby-button" type="button" id="btnRecManualDismissAdd" class="raised sh-btn-xs"><span>Add Title</span></button>
                         </div>

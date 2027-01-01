@@ -268,38 +268,11 @@ public partial class UserTasteProfileService
             .Take(15)
             .ToList();
 
-        var seedPool = hits
-            .Where(h => h.TmdbId.HasValue && !h.IsEmptyShell)
-            .OrderByDescending(h => h.Score)
-            .DistinctBy(h => (h.TmdbId!.Value, h.MediaType))
+        var diverseSeeds = BuildDiverseSeeds(hits, profile.GenreWeights);
+        profile.DiverseSeeds = diverseSeeds;
+        profile.SeedTmdbItems = diverseSeeds
+            .Select(s => (s.TmdbId, s.MediaType, s.Title))
             .ToList();
-
-        var chosenSeeds = new List<(int TmdbId, string MediaType, string Title)>();
-        void TakeBucket(Func<EngagedEntry, bool> pred, int max)
-        {
-            var taken = 0;
-            foreach (var e in seedPool.Where(pred))
-            {
-                if (chosenSeeds.Any(s => s.TmdbId == e.TmdbId!.Value && s.MediaType == e.MediaType))
-                {
-                    continue;
-                }
-
-                chosenSeeds.Add((e.TmdbId!.Value, e.MediaType, e.RawTitle));
-                taken++;
-                if (chosenSeeds.Count >= 16 || taken >= max)
-                {
-                    break;
-                }
-            }
-        }
-
-        TakeBucket(e => e.MediaType == "tv" && !e.IsAnime, 5);
-        TakeBucket(e => e.MediaType == "tv" && e.IsAnime, 5);
-        TakeBucket(e => e.MediaType == "movie" && e.IsAnime, 3);
-        TakeBucket(e => e.MediaType == "movie" && !e.IsAnime, 3);
-        TakeBucket(_ => true, 16);
-        profile.SeedTmdbItems = chosenSeeds.Take(16).ToList();
 
         var hitGenreCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var h in scoringHits)

@@ -37,6 +37,7 @@ public partial class AiRecommendationService
 
         var dismissed = _dismissalStore.GetDismissed(request.UserId);
         var dismissedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var franchisePatterns = FranchiseMatcher.BuildFranchisePatterns(dismissed);
         foreach (var d in dismissed)
         {
             AddExclusionKeys(dismissedSet, d.Title);
@@ -48,13 +49,13 @@ public partial class AiRecommendationService
             var cached = cacheEntry.CachedEveningFeed;
             var (watchedIds, watchedTitleKeys) = _tasteService.GetRecentlyWatchedKeys(request.UserId, config);
             bool IsLiveExcluded(RecommendationItem i) =>
-                IsTitleExcluded(i.Title, dismissedSet) ||
+                IsExcludedByTitleOrFranchise(i.Title, dismissedSet, franchisePatterns) ||
                 (i.ItemId.HasValue && watchedIds.Contains(i.ItemId.Value)) ||
                 watchedTitleKeys.Contains(RecommendationGenreHelpers.NormalizeTitleKey(TasteProfileHelpers.CleanDisplayTitle(i.Title)));
 
             var fastCatchUp = request.IncludeCatchUpNewEpisodes
                 ? (_tasteService.BuildCatchUpNewEpisodes(request.UserId, config, forceRefresh: request.ForceRefresh) is { Count: > 0 } live ? live : cached.CatchUpNewEpisodes)
-                    .Where(c => !IsTitleExcluded(c.SeriesTitle, dismissedSet))
+                    .Where(c => !IsExcludedByTitleOrFranchise(c.SeriesTitle, dismissedSet, franchisePatterns))
                     .ToList()
                 : new List<CatchUpEpisodeItem>();
             var filteredLocal = cached.LocalLibraryPicks
@@ -92,7 +93,7 @@ public partial class AiRecommendationService
 
         var freshCatchUp = request.IncludeCatchUpNewEpisodes
             ? profile.CatchUpNewEpisodes
-                .Where(c => !IsTitleExcluded(c.SeriesTitle, dismissedSet))
+                .Where(c => !IsExcludedByTitleOrFranchise(c.SeriesTitle, dismissedSet, franchisePatterns))
                 .ToList()
             : new List<CatchUpEpisodeItem>();
 
@@ -112,9 +113,9 @@ public partial class AiRecommendationService
             var localResp = await localTask.ConfigureAwait(false);
             var seerrResp = await seerrTask.ConfigureAwait(false);
 
-            var localItems = localResp.Items.Where(i => !IsTitleExcluded(i.Title, dismissedSet)).ToList();
+            var localItems = localResp.Items.Where(i => !IsExcludedByTitleOrFranchise(i.Title, dismissedSet, franchisePatterns)).ToList();
             var seerrItems = seerrResp.Items
-                .Where(i => !IsTitleExcluded(i.Title, excludedSet) && !UserTasteProfileService.IsOwnedOrRated(profile, i.Title, i.TmdbId, i.MediaType))
+                .Where(i => !IsExcludedByTitleOrFranchise(i.Title, excludedSet, franchisePatterns) && !UserTasteProfileService.IsOwnedOrRated(profile, i.Title, i.TmdbId, i.MediaType))
                 .ToList();
             var aiCalled = !string.IsNullOrWhiteSpace(seerrResp.ModelUsed) &&
                            !seerrResp.ModelUsed.Contains("fallback", StringComparison.OrdinalIgnoreCase) &&

@@ -7,6 +7,19 @@ using Jellyfin.Plugin.StreamHub.Models;
 namespace Jellyfin.Plugin.StreamHub.Services.Recommendations;
 
 /// <summary>
+/// Stratified TMDb seed entry derived from the user's full watch history.
+/// </summary>
+public sealed record TasteSeedEntry(
+    int TmdbId,
+    string MediaType,
+    string Title,
+    bool IsAnime,
+    double Score,
+    DateTime? LastPlayed,
+    IReadOnlyList<string> Genres,
+    string Slot);
+
+/// <summary>
 /// Extracted taste profile for a single Jellyfin user across selected and deduplication libraries.
 /// </summary>
 public sealed class UserTasteProfile
@@ -40,6 +53,9 @@ public sealed class UserTasteProfile
 
     /// <summary>Gets or sets top watched/favorited TMDb seed items for Similar/Recommendation discovery.</summary>
     public List<(int TmdbId, string MediaType, string Title)> SeedTmdbItems { get; set; } = new();
+
+    /// <summary>Gets or sets stratified whole-history TMDb seeds (top, recent, genre-diverse).</summary>
+    public List<TasteSeedEntry> DiverseSeeds { get; set; } = new();
 
     /// <summary>Gets or sets weighted genre preferences derived from engaged titles.</summary>
     public Dictionary<string, double> GenreWeights { get; set; } = new(StringComparer.OrdinalIgnoreCase);

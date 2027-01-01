@@ -184,12 +184,12 @@ public class RecommendationOptimizationTests
         Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeMovieRatingQualityAdjustment("movie", 8.0, 50));
 
         Assert.Equal(0.0, RecommendationScoreAdjuster.ComputeSeedBoost(false, 0));
-        Assert.Equal(8.0, RecommendationScoreAdjuster.ComputeSeedBoost(true, 1));
-        Assert.Equal(11.0, RecommendationScoreAdjuster.ComputeSeedBoost(true, 2));
-        Assert.Equal(14.0, RecommendationScoreAdjuster.ComputeSeedBoost(true, 3));
-        Assert.Equal(14.0, RecommendationScoreAdjuster.ComputeSeedBoost(true, 5));
-        Assert.Equal(5.0, RecommendationScoreAdjuster.ComputeSeedBoost(false, 1));
-        Assert.Equal(7.0, RecommendationScoreAdjuster.ComputeSeedBoost(false, 2));
+        Assert.Equal(5.0, RecommendationScoreAdjuster.ComputeSeedBoost(true, 1));
+        Assert.Equal(10.0, RecommendationScoreAdjuster.ComputeSeedBoost(true, 2));
+        Assert.Equal(15.0, RecommendationScoreAdjuster.ComputeSeedBoost(true, 3));
+        Assert.Equal(18.0, RecommendationScoreAdjuster.ComputeSeedBoost(true, 5));
+        Assert.Equal(3.0, RecommendationScoreAdjuster.ComputeSeedBoost(false, 1));
+        Assert.Equal(6.0, RecommendationScoreAdjuster.ComputeSeedBoost(false, 2));
         Assert.Equal(9.0, RecommendationScoreAdjuster.ComputeSeedBoost(false, 3));
     }
 
