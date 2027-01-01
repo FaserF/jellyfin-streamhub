@@ -22,13 +22,13 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
     // Typing a search fires a query per pause. Searches get part of the budget and never wait,
     // so browsing a page always has slots left.
     private readonly RateWindow searches = new(15, TimeSpan.FromMinutes(1));
-    private const string Fields = "id idMal title { romaji english native } synonyms startDate { year } description(asHtml:false) coverImage { large } bannerImage duration isAdult averageScore genres episodes tags { name rank isMediaSpoiler isAdult } studios { nodes { name isAnimationStudio } } nextAiringEpisode { episode }";
+    private const string Fields = "id idMal format title { romaji english native } synonyms startDate { year } description(asHtml:false) coverImage { large } bannerImage duration isAdult averageScore genres episodes tags { name rank isMediaSpoiler isAdult } studios { nodes { name isAnimationStudio } } nextAiringEpisode { episode }";
     // AniList ranks tags by relevance; the strongest few describe a title, the rest are noise.
     private const int MaxTags = 8;
     private static readonly Uri Endpoint = new("https://graphql.anilist.co");
     private static readonly TimeSpan StaleFor = TimeSpan.FromHours(24);
-    // ".2" since titles carry score, tags, studios and banner: titles cached without them are fetched again.
-    private string Revision => (StreamingRuntime.Config.CacheRevision).ToString(CultureInfo.InvariantCulture) + ".2";
+    // ".3" since titles carry format alongside score, tags, studios and banner.
+    private string Revision => (StreamingRuntime.Config.CacheRevision).ToString(CultureInfo.InvariantCulture) + ".3";
     private TimeSpan Lifetime => TimeSpan.FromMinutes(Math.Clamp(StreamingRuntime.Config.MetadataCacheMinutes, 1, 1440));
     private TimeSpan TitleLifetime => Lifetime < TimeSpan.FromHours(6) ? TimeSpan.FromHours(6) : Lifetime;
     public static bool IsAllowed(Anime anime, bool hideAdult, bool hideEcchi) =>
@@ -264,7 +264,7 @@ public sealed class AniListCatalog(SafeHttp http, ILogger<AniListCatalog> logger
         return new Anime(node.GetProperty("id").GetInt32(), Text(title, "english") ?? Text(title, "romaji") ?? "Unknown anime", aliases,
             Number(node.GetProperty("startDate"), "year"), AnimeGgSource.Clean(Text(node, "description") ?? ""), image,
             Number(node, "duration"), node.GetProperty("isAdult").GetBoolean(), node.GetProperty("genres").EnumerateArray().Select(g => g.GetString()!).ToArray(),
-            Number(node, "idMal"), available, Number(node, "averageScore") is > 0 and <= 100 and var score ? score : null, tags, studios, banner);
+            Number(node, "idMal"), available, Number(node, "averageScore") is > 0 and <= 100 and var score ? score : null, tags, studios, banner, Text(node, "format"));
     }
     // Refreshing what is already shown waits while fewer than a fifth of the minute's calls are left.
     private bool Spare => budget.Free(DateTime.UtcNow) > 5;

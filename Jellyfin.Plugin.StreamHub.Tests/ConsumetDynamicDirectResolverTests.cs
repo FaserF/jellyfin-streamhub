@@ -192,4 +192,48 @@ public class ConsumetDynamicDirectResolverTests
         playlist.Should().Contain("/AnimeKai/ConsumetHls/hianime/26633/sub_0.vtt?category=sub");
         playlist.Should().Contain("#EXT-X-ENDLIST");
     }
+
+    [Fact]
+    public async Task TryResolveAsync_ShouldSkipUnhealthySourceWhenCircuitBreakerOpen()
+    {
+        using var http = new SafeHttp();
+        var health = new VideoHealth();
+        for (var i = 0; i < 3; i++)
+        {
+            health.Failed("zoko", new System.Net.Http.HttpRequestException("502 Bad Gateway"), CancellationToken.None);
+        }
+
+        health.Usable("zoko").Should().BeFalse();
+
+        var resolver = new ConsumetDynamicDirectResolver(
+            new IAnimeSource[] { new HiAnimeSource(http) },
+            http,
+            NullLogger<ConsumetDynamicDirectResolver>.Instance,
+            health);
+
+        var cfg = new PluginConfiguration
+        {
+            ConsumetDynamicDirectEnabled = true,
+            ConsumetDynamicDirectFallbackToConsumet = true,
+        };
+        cfg.Streaming.EnableStreamingChannels = true;
+        cfg.Streaming.EnableHiAnime = true;
+
+        (await resolver.TryResolveAsync("hianime", "26625", "sub", cfg, CancellationToken.None))
+            .Should().BeNull();
+    }
+
+    [Fact]
+    public void Hls_FirstMediaUri_ShouldResolveMasterAndMediaEntries()
+    {
+        var master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\n720p/index.m3u8\n";
+        var masterBase = new Uri("https://cdn.example/stream/master.m3u8");
+        Hls.FirstMediaUri(master, masterBase).Should().Be(new Uri("https://cdn.example/stream/720p/index.m3u8"));
+
+        var media = "#EXTM3U\n#EXTINF:6.0,\nseg0.ts\n#EXTINF:6.0,\nseg1.ts\n";
+        var mediaBase = new Uri("https://cdn.example/stream/720p/index.m3u8");
+        Hls.FirstMediaUri(media, mediaBase).Should().Be(new Uri("https://cdn.example/stream/720p/seg0.ts"));
+
+        Hls.FirstMediaUri("#EXTM3U\n#EXT-X-ENDLIST\n", mediaBase).Should().BeNull();
+    }
 }

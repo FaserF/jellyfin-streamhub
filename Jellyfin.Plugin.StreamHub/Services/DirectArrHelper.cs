@@ -280,7 +280,8 @@ internal static partial class DirectArrHelper
         ILogger logger,
         CancellationToken cancellationToken,
         string? tmdbId = null,
-        string? tvdbId = null)
+        string? tvdbId = null,
+        string? mediaType = null)
     {
         var anime = await aniList.GetAsync(aniListId, cancellationToken).ConfigureAwait(false);
         var title = string.IsNullOrWhiteSpace(anime.Title) ? fallbackTitle : anime.Title;
@@ -289,6 +290,16 @@ internal static partial class DirectArrHelper
         {
             logger.LogInformation("Skipping excluded DirectAnime fulfillment for {Title} (AniList {AniListId}).", LogSanitizer.Sanitize(title), aniListId);
             return (string.Empty, 0);
+        }
+
+        if (specificEpisode is not > 0 && IsDirectAnimeMovie(anime, mediaType))
+        {
+            return await WriteDirectAnimeMovieAsync(anime, title, storageRoot, config, tmdbId, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (season <= 1 && TryExtractExplicitSeason(title) is > 1 and var detectedSeason)
+        {
+            season = detectedSeason;
         }
 
         var baseTitle = season > 1 ? StripSeasonSuffix(title) : title;

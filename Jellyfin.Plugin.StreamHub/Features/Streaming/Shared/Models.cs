@@ -15,7 +15,8 @@ public sealed record Anime(
     int? AverageScore = null,
     string[]? Tags = null,
     string[]? Studios = null,
-    string? Banner = null);
+    string? Banner = null,
+    string? Format = null);
 
 public sealed record CatalogPage(IReadOnlyList<Anime> Items, bool HasNext);
 public sealed record SourceTitle(string Id, string Title, int? Year = null);

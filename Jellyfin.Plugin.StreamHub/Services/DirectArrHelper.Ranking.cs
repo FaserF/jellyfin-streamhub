@@ -9,7 +9,7 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 internal static partial class DirectArrHelper
 {
     private static readonly Regex ExplicitSeasonRegex = new(
-        @"(?:\bSeason\s*(\d+)\b|\b(\d+)(?:st|nd|rd|th)\s+Season\b|\bS(\d{1,2})\b)",
+        @"(?:\bSeason\s*(\d+)\b|\b(\d+)(?:st|nd|rd|th)\s+(?:Season|Stage)\b|\b(Second|Third|Fourth|Fifth)\s+(?:Season|Stage)\b|\bS(\d{1,2})\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex RomanSeasonRegex = new(
@@ -21,7 +21,7 @@ internal static partial class DirectArrHelper
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex TrailingSeasonSuffixAllRegex = new(
-        @"[\s\-_]+(?:\bSeason\s*\d+\b|\b\d+(?:st|nd|rd|th)\s+Season\b|\bPart\s*\d+\b|\b(II|III|IV|V|VI|VII)\b)\s*$",
+        @"[\s\-_]+(?:\bSeason\s*\d+\b|\b\d+(?:st|nd|rd|th)\s+(?:Season|Stage)\b|\b(?:Second|Third|Fourth|Fifth)\s+(?:Season|Stage)\b|\bPart\s*\d+\b|\b(II|III|IV|V|VI|VII)\b)\s*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex PromoOrCrossoverRegex = new(
@@ -38,9 +38,21 @@ internal static partial class DirectArrHelper
         var match = ExplicitSeasonRegex.Match(title);
         if (match.Success)
         {
+            if (match.Groups[3].Success)
+            {
+                return match.Groups[3].Value.ToLowerInvariant() switch
+                {
+                    "second" => 2,
+                    "third" => 3,
+                    "fourth" => 4,
+                    "fifth" => 5,
+                    _ => null
+                };
+            }
+
             var numStr = match.Groups[1].Success ? match.Groups[1].Value
                 : match.Groups[2].Success ? match.Groups[2].Value
-                : match.Groups[3].Value;
+                : match.Groups[4].Value;
             return int.TryParse(numStr, out var parsed) && parsed > 0 ? parsed : null;
         }
 

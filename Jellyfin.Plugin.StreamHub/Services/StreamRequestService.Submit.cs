@@ -111,7 +111,7 @@ public partial class StreamRequestService
                     var storageRoot = !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai";
                     var tmdbStr = tmdbId?.ToString(System.Globalization.CultureInfo.InvariantCulture);
                     var (epsTotal, seasonsSynced) = await DirectArrHelper.FulfillDirectAnimeFranchiseAsync(
-                        directAniListId, title, storageRoot, _aniListCatalog, _sourceRegistry, config, _logger, CancellationToken.None, tmdbStr).ConfigureAwait(false);
+                        directAniListId, title, storageRoot, _aniListCatalog, _sourceRegistry, config, _logger, CancellationToken.None, tmdbStr, mediaType).ConfigureAwait(false);
                     totalEpisodes = epsTotal;
                     syncSuccess = epsTotal > 0;
                     syncMsg = epsTotal > 0

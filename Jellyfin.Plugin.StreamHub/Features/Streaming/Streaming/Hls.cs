@@ -250,6 +250,25 @@ public static class Hls
         return int.Parse(line[2..line.IndexOf('.')], CultureInfo.InvariantCulture);
     }
 
+    public static Uri? FirstMediaUri(string text, Uri playlist)
+    {
+        foreach (var raw in Lines(text))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            if (Uri.TryCreate(playlist, line, out var resolved))
+            {
+                return resolved;
+            }
+        }
+
+        return null;
+    }
+
     public static string RewriteMedia(string text, Uri playlist, HlsLinks links, int owner = -1)
     {
         var output = new StringBuilder("#EXTM3U\n");

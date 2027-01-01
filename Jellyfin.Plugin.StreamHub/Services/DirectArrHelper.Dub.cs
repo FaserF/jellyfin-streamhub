@@ -88,6 +88,51 @@ internal static partial class DirectArrHelper
         return hasDub;
     }
 
+    internal static bool IsDirectAnimeMovie(Anime anime, string? mediaType = null) =>
+        string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(anime.Format, "MOVIE", StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<(string TargetDir, int EpisodesWritten)> WriteDirectAnimeMovieAsync(
+        Anime anime,
+        string title,
+        string storageRoot,
+        Configuration.PluginConfiguration config,
+        string? tmdbId,
+        CancellationToken cancellationToken)
+    {
+        var folderName = SanitizePath(anime.Year.HasValue ? $"{title} ({anime.Year.Value})" : title);
+        var moviesRoot = AnimeStorageLinker.ResolveMoviesStorageRoot(storageRoot);
+        var movieDir = Path.Combine(moviesRoot, folderName);
+        Directory.CreateDirectory(movieDir);
+
+        var nfoPath = Path.Combine(movieDir, "movie.nfo");
+        if (!File.Exists(nfoPath))
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>");
+            sb.AppendLine("<movie>");
+            sb.AppendLine($"  <title>{System.Security.SecurityElement.Escape(title)}</title>");
+            if (anime.Year.HasValue)
+            {
+                sb.AppendLine($"  <year>{anime.Year.Value}</year>");
+            }
+
+            sb.AppendLine($"  <anilistid>{anime.Id}</anilistid>");
+            if (!string.IsNullOrWhiteSpace(tmdbId))
+            {
+                sb.AppendLine($"  <tmdbid>{System.Security.SecurityElement.Escape(tmdbId.Trim())}</tmdbid>");
+            }
+
+            sb.AppendLine("</movie>");
+            await File.WriteAllTextAsync(nfoPath, sb.ToString(), cancellationToken).ConfigureAwait(false);
+        }
+
+        var strmPath = Path.Combine(movieDir, $"{folderName}.strm");
+        var streamUrl = BuildSignedDirectAnimeUrl(config, anime.Id, 1);
+        await File.WriteAllTextAsync(strmPath, streamUrl, cancellationToken).ConfigureAwait(false);
+        return (movieDir, 1);
+    }
+
     internal static async Task<(int EpisodesWritten, int SeasonsSynced)> FulfillDirectAnimeFranchiseAsync(
         int primaryAniListId,
         string title,
@@ -97,22 +142,29 @@ internal static partial class DirectArrHelper
         Configuration.PluginConfiguration config,
         ILogger logger,
         CancellationToken cancellationToken,
-        string? tmdbId = null)
+        string? tmdbId = null,
+        string? mediaType = null)
     {
         var seasonsToFulfill = new List<(int Season, int AniListId)> { (1, primaryAniListId) };
-        try
+        if (!string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase))
         {
-            var aniPage = await aniList.BrowseAsync("search", 1, cancellationToken, title).ConfigureAwait(false);
-            var primary = aniPage.Items.FirstOrDefault(a => a.Id == primaryAniListId);
-            var discovered = DiscoverFranchiseSeasons(aniPage.Items, title, primary);
-            if (discovered.Count > 0)
+            try
             {
-                seasonsToFulfill = discovered.Select(d => (d.Season, d.Item.Id)).ToList();
+                var aniPage = await aniList.BrowseAsync("search", 1, cancellationToken, title).ConfigureAwait(false);
+                var primary = aniPage.Items.FirstOrDefault(a => a.Id == primaryAniListId);
+                if (primary is null || !IsDirectAnimeMovie(primary, mediaType))
+                {
+                    var discovered = DiscoverFranchiseSeasons(aniPage.Items, title, primary);
+                    if (discovered.Count > 0)
+                    {
+                        seasonsToFulfill = discovered.Select(d => (d.Season, d.Item.Id)).ToList();
+                    }
+                }
             }
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            logger.LogDebug(ex, "Franchise season discovery skipped for {Title}; fulfilling season 1.", LogSanitizer.Sanitize(title));
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogDebug(ex, "Franchise season discovery skipped for {Title}; fulfilling season 1.", LogSanitizer.Sanitize(title));
+            }
         }
 
         var epsTotal = 0;
@@ -120,7 +172,7 @@ internal static partial class DirectArrHelper
         foreach (var (sNum, aniId) in seasonsToFulfill)
         {
             var (_, epsWritten) = await FulfillDirectAnimeAsync(
-                aniId, title, sNum, null, storageRoot, aniList, sourceRegistry, config, logger, cancellationToken, tmdbId).ConfigureAwait(false);
+                aniId, title, sNum, null, storageRoot, aniList, sourceRegistry, config, logger, cancellationToken, tmdbId, null, mediaType).ConfigureAwait(false);
             if (epsWritten > 0)
             {
                 epsTotal += epsWritten;

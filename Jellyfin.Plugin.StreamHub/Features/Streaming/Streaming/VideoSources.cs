@@ -108,7 +108,7 @@ public sealed record VideoCheck(string? Problem, bool Outage)
     public static readonly VideoCheck Works = new(null, false);
 }
 
-public sealed class VideoChecks(IEnumerable<IAnimeSource> anime, TmdbCatalog tmdb, FlixSource flix, IEnumerable<IFilmSource> films, LiveTvPlaylistService? liveTv = null)
+public sealed class VideoChecks(IEnumerable<IAnimeSource> anime, TmdbCatalog tmdb, FlixSource flix, IEnumerable<IFilmSource> films, LiveTvPlaylistService? liveTv = null, SafeHttp? http = null)
 {
     private static readonly Anime Frieren = new(154587, "Sousou no Frieren", ["Frieren: Beyond Journey's End", "Frieren"], 2023, "", null, 24, false, [], MalId: 52991, AvailableEpisodes: 28);
     private static readonly Film Inception = new(27205, FilmKind.Movie, "Inception", 2010, "", null, 148, false);
@@ -163,12 +163,96 @@ public sealed class VideoChecks(IEnumerable<IAnimeSource> anime, TmdbCatalog tmd
                         return new("the episode list is empty", false);
                     }
 
-                    return (await site.ResolveAsync(episodes[0].Id, limit.Token)).Count > 0 ? VideoCheck.Works : new("no video was found", false);
+                    var videos = await site.ResolveAsync(episodes[0].Id, limit.Token);
+                    if (videos.Count == 0)
+                    {
+                        return new("no video was found", false);
+                    }
+
+                    return http is null
+                        ? VideoCheck.Works
+                        : await ProbeVideoPlayableAsync(http, videos[0], limit.Token);
             }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             return new(ex is ProviderException ? ex.Message : CatalogBreaker.Cause(ex), CatalogBreaker.IsOutage(ex, ct));
+        }
+    }
+
+    internal static async Task<VideoCheck> ProbeVideoPlayableAsync(SafeHttp http, ResolvedVideo video, CancellationToken ct)
+    {
+        try
+        {
+            var probeTarget = video.Url;
+            var isHls = video.Hls || video.Url.AbsolutePath.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
+            if (isHls)
+            {
+                var playlistText = await http.TextAsync(video.Url, ct, headers: video.Headers, open: true, limit: TimeSpan.FromSeconds(10));
+                if (!playlistText.TrimStart('\uFEFF', ' ', '\r', '\n', '\t').StartsWith("#EXTM3U", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new("playlist was not valid HLS", true);
+                }
+
+                var firstUri = Hls.FirstMediaUri(playlistText, video.Url);
+                if (firstUri is null)
+                {
+                    return new("playlist had no media entries", true);
+                }
+
+                if (Hls.IsMaster(playlistText))
+                {
+                    var mediaText = await http.TextAsync(firstUri, ct, headers: video.Headers, open: true, limit: TimeSpan.FromSeconds(10));
+                    if (!mediaText.TrimStart('\uFEFF', ' ', '\r', '\n', '\t').StartsWith("#EXTM3U", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return new("variant playlist was not valid HLS", true);
+                    }
+
+                    var segUri = Hls.FirstMediaUri(mediaText, firstUri);
+                    if (segUri is null)
+                    {
+                        return new("variant playlist had no segments", true);
+                    }
+
+                    probeTarget = segUri;
+                }
+                else
+                {
+                    probeTarget = firstUri;
+                }
+            }
+
+            using var resp = await http.OpenAsync(probeTarget, true, ct, range: "bytes=0-1023", head: false, headers: video.Headers, open: true);
+            var code = (int)resp.StatusCode;
+            if (code is 403 or 429 or >= 500)
+            {
+                return new($"segment HTTP {code}", true);
+            }
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                return new($"segment HTTP {code}", false);
+            }
+
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            var buf = new byte[64];
+            var read = await stream.ReadAsync(buf, ct);
+            if (read == 0)
+            {
+                return new("segment returned empty body", true);
+            }
+
+            var headText = System.Text.Encoding.UTF8.GetString(buf, 0, read).TrimStart('\uFEFF', ' ', '\r', '\n', '\t');
+            if (headText.StartsWith('<') || (isHls && headText.StartsWith("#EXTM3U", StringComparison.OrdinalIgnoreCase)))
+            {
+                return new("segment returned non-video payload", true);
+            }
+
+            return VideoCheck.Works;
+        }
+        catch (SourceStatusException ex) when (ex.Status is 403 or 429 or >= 500)
+        {
+            return new($"playlist HTTP {ex.Status}", true);
         }
     }
 }

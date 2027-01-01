@@ -22,6 +22,7 @@ public sealed class ConsumetDynamicDirectResolver
     private readonly IReadOnlyDictionary<string, IAnimeSource> _sources;
     private readonly SafeHttp _http;
     private readonly ILogger<ConsumetDynamicDirectResolver> _logger;
+    private readonly VideoHealth? _health;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresUtc, int MalId, int EpisodeNumber)> _serverMappingCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresUtc, DynamicDirectInput Input)> _directCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _inFlightLocks = new(StringComparer.OrdinalIgnoreCase);
@@ -33,11 +34,12 @@ public sealed class ConsumetDynamicDirectResolver
         _directCache.TryRemove($"{provider}|{episodeId}|{cat}|0", out _);
     }
 
-    public ConsumetDynamicDirectResolver(IEnumerable<IAnimeSource> sources, SafeHttp http, ILogger<ConsumetDynamicDirectResolver> logger)
+    public ConsumetDynamicDirectResolver(IEnumerable<IAnimeSource> sources, SafeHttp http, ILogger<ConsumetDynamicDirectResolver> logger, VideoHealth? health = null)
     {
         _sources = sources.ToDictionary(source => source.Id, StringComparer.OrdinalIgnoreCase);
         _http = http;
         _logger = logger;
+        _health = health;
     }
 
     internal sealed record DynamicDirectInput(ResolvedVideo Primary, ResolvedVideo? Alternate, string SourceId, int MalId, int EpisodeNumber);
@@ -167,6 +169,12 @@ public sealed class ConsumetDynamicDirectResolver
         {
             _logger.LogDebug("Skipping direct lookup for {Provider}/{EpisodeId}: source {Source} is negative-cached.", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(sourceId));
             return null;
+        }
+
+        if (_health is not null && !_health.Usable(sourceId))
+        {
+            _logger.LogDebug("Skipping direct lookup for {Provider}/{EpisodeId}: source {Source} is unhealthy.", LogSanitizer.Sanitize(provider), LogSanitizer.Sanitize(episodeId), LogSanitizer.Sanitize(sourceId));
+            return FallbackOrThrow(config);
         }
 
         var isDub = string.Equals(category, "dub", StringComparison.OrdinalIgnoreCase);

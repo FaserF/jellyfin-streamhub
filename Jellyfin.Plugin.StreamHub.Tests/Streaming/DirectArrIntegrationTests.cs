@@ -239,6 +239,9 @@ public class DirectArrIntegrationTests
     [InlineData("Bungo Stray Dogs 3", "Bungo Stray Dogs", 3)]
     [InlineData("Bungo Stray Dogs 5", "Bungo Stray Dogs", 5)]
     [InlineData("The Rising of the Shield Hero Season 3", "The Rising of the Shield Hero", 3)]
+    [InlineData("Bottom-Tier Character Tomozaki 2nd Stage", "Bottom-Tier Character Tomozaki", 2)]
+    [InlineData("Example Show Second Season", "Example Show", 2)]
+    [InlineData("Example Show Third Stage", "Example Show", 3)]
     [InlineData("Ranma 1/2 (2024)", "Ranma 1/2 (2024)", null)]
     [InlineData("The 100", "The 100", null)]
     public void DirectArrHelper_TryExtractExplicitSeason_HandlesRomansDigitsAndGuards(string title, string query, int? expected)
@@ -277,9 +280,22 @@ public class DirectArrIntegrationTests
     [InlineData("Ranma 1/2 (2024) Season 2", "Ranma 1/2 (2024)")]
     [InlineData("Record of Ragnarok II Part 2", "Record of Ragnarok")]
     [InlineData("Record of Ragnarok III", "Record of Ragnarok")]
+    [InlineData("Bottom-Tier Character Tomozaki 2nd Stage", "Bottom-Tier Character Tomozaki")]
+    [InlineData("Example Show Second Season", "Example Show")]
     public void DirectArrHelper_StripSeasonSuffix_NormalizesSequelTitles(string title, string expected)
     {
         DirectArrHelper.StripSeasonSuffix(title).Should().Be(expected);
+    }
+
+    [Fact]
+    public void DirectArrHelper_IsDirectAnimeMovie_DetectsFormatAndMediaType()
+    {
+        var movieAnime = new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(211308, "THE RIBBON HERO", [], 2026, "", null, 90, false, [], Format: "MOVIE");
+        var tvAnime = new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(108353, "SPRIGGAN (ONA)", [], 2022, "", null, 45, false, [], Format: "ONA");
+
+        DirectArrHelper.IsDirectAnimeMovie(movieAnime).Should().BeTrue();
+        DirectArrHelper.IsDirectAnimeMovie(tvAnime).Should().BeFalse();
+        DirectArrHelper.IsDirectAnimeMovie(tvAnime, "movie").Should().BeTrue();
     }
 
     private sealed class FailingAnimeSource : Jellyfin.Plugin.StreamHub.Features.Streaming.IAnimeSource
