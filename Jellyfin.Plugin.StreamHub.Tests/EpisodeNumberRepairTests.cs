@@ -10,6 +10,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -275,5 +276,46 @@ public class EpisodeNumberRepairTests
         {
             Directory.Delete(tmpDir, true);
         }
+    }
+
+    [Fact]
+    public void ResolveEligibleTopParentIds_ShouldExcludeExternalRootsAndPrioritizeLocalDirectRoots()
+    {
+        var serienId = Guid.NewGuid();
+        var youtubeId = Guid.NewGuid();
+        var tvPhysId = Guid.NewGuid();
+        var animekaiPhysId = Guid.NewGuid();
+        var embyPhysId = Guid.NewGuid();
+        var ytPhysId = Guid.NewGuid();
+
+        var serienFolder = new CollectionFolder
+        {
+            Id = serienId,
+            Name = "Serien",
+            PhysicalFolderIds = new[] { tvPhysId, animekaiPhysId, embyPhysId }
+        };
+        var ytFolder = new CollectionFolder
+        {
+            Id = youtubeId,
+            Name = "YouTube",
+            PhysicalFolderIds = new[] { ytPhysId }
+        };
+
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetVirtualFolders()).Returns(new List<VirtualFolderInfo>
+        {
+            new() { Name = "Serien", ItemId = serienId.ToString() },
+            new() { Name = "YouTube", ItemId = youtubeId.ToString() }
+        });
+        library.Setup(l => l.GetItemById(serienId)).Returns(serienFolder);
+        library.Setup(l => l.GetItemById(youtubeId)).Returns(ytFolder);
+        library.Setup(l => l.GetItemById(tvPhysId)).Returns(new Folder { Id = tvPhysId, Path = "/data/tv" });
+        library.Setup(l => l.GetItemById(animekaiPhysId)).Returns(new Folder { Id = animekaiPhysId, Path = "/data/animekai/tv" });
+        library.Setup(l => l.GetItemById(embyPhysId)).Returns(new Folder { Id = embyPhysId, Path = "/data/emby/profiles/blessed-media/tv" });
+        library.Setup(l => l.GetItemById(ytPhysId)).Returns(new Folder { Id = ytPhysId, Path = "/data/youtube" });
+
+        var result = EpisodeNumberRepairHelper.ResolveEligibleTopParentIds(library.Object);
+
+        result.Should().Equal(animekaiPhysId, tvPhysId);
     }
 }

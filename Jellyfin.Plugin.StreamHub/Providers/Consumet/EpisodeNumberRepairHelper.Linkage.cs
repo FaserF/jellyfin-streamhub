@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
 
 namespace Jellyfin.Plugin.StreamHub.Providers.Consumet;
 
@@ -84,6 +87,69 @@ internal static partial class EpisodeNumberRepairHelper
         }
 
         return changed;
+    }
+
+    /// <summary>
+    /// Resolves physical library root folder IDs excluding external virtual roots (Emby, Silo, YouTube, Mediathek),
+    /// ordered so fast local direct roots are scanned before mergerfs/rclone roots like <c>/data/tv</c>.
+    /// </summary>
+    internal static List<Guid> ResolveEligibleTopParentIds(ILibraryManager libraryManager)
+    {
+        var seen = new HashSet<Guid>();
+        var eligible = new List<(Guid Id, string Path)>();
+
+        var virtualFolders = libraryManager.GetVirtualFolders();
+        if (virtualFolders == null || virtualFolders.Count == 0)
+        {
+            return new List<Guid>();
+        }
+
+        foreach (var vf in virtualFolders)
+        {
+            if (vf == null || !Guid.TryParse(vf.ItemId, out var vfId))
+            {
+                continue;
+            }
+
+            if (libraryManager.GetItemById(vfId) is not CollectionFolder folder || folder.PhysicalFolderIds == null)
+            {
+                continue;
+            }
+
+            foreach (var pid in folder.PhysicalFolderIds)
+            {
+                if (pid == Guid.Empty || !seen.Add(pid))
+                {
+                    continue;
+                }
+
+                var phys = libraryManager.GetItemById(pid);
+                if (phys == null || string.IsNullOrWhiteSpace(phys.Path) || IsExternalVirtualLibraryRoot(phys.Path))
+                {
+                    continue;
+                }
+
+                eligible.Add((pid, phys.Path.Replace('\\', '/')));
+            }
+        }
+
+        return eligible
+            .OrderBy(entry => GetRootScanPriority(entry.Path))
+            .ThenBy(entry => entry.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(entry => entry.Id)
+            .ToList();
+    }
+
+    private static int GetRootScanPriority(string normalizedPath)
+    {
+        if (normalizedPath.Contains("/animekai", StringComparison.OrdinalIgnoreCase) ||
+            normalizedPath.Contains("/streams/", StringComparison.OrdinalIgnoreCase) ||
+            normalizedPath.Contains("/local/", StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
+
+        return 1;
     }
 
     private static Series? ResolveSeriesFromSeason(Season season, ILibraryManager libraryManager)

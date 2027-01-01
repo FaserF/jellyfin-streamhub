@@ -26,8 +26,8 @@ namespace Jellyfin.Plugin.StreamHub.Providers.Consumet;
 /// </summary>
 internal static partial class EpisodeNumberRepairHelper
 {
-    private const int MaxRefreshesPerRun = 500;
-    private const int MaxRefreshConcurrency = 3;
+    private const int MaxRefreshesPerRun = 400;
+    private const int MaxRefreshConcurrency = 2;
 
     [GeneratedRegex(@"(?:^|[\s._\-\[\(])S(?<season>\d{1,2})[\s._\-]*E(?<ep>\d{1,3})(?:$|[\s._\-\]\)])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SeasonEpisodeRx();
@@ -39,10 +39,13 @@ internal static partial class EpisodeNumberRepairHelper
             return false;
         }
 
-        var normalized = path.Replace('\\', '/');
+        var normalized = path.Replace('\\', '/').TrimEnd('/');
         return normalized.Contains("/emby/", StringComparison.OrdinalIgnoreCase) ||
+               normalized.EndsWith("/emby", StringComparison.OrdinalIgnoreCase) ||
                normalized.Contains("/silo/", StringComparison.OrdinalIgnoreCase) ||
+               normalized.EndsWith("/silo", StringComparison.OrdinalIgnoreCase) ||
                normalized.Contains("/youtube/", StringComparison.OrdinalIgnoreCase) ||
+               normalized.EndsWith("/youtube", StringComparison.OrdinalIgnoreCase) ||
                normalized.Contains("mediathek", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -210,14 +213,41 @@ internal static partial class EpisodeNumberRepairHelper
 
         try
         {
-            var episodes = Jellyfin.Plugin.StreamHub.Services.LibraryQueryHelper.GetItemsPaged(
-                libraryManager,
-                new InternalItemsQuery
+            var eligibleTopParents = ResolveEligibleTopParentIds(libraryManager);
+            var episodes = new List<Episode>();
+            if (eligibleTopParents.Count > 0)
+            {
+                foreach (var rootId in eligibleTopParents)
                 {
-                    IncludeItemTypes = new[] { BaseItemKind.Episode },
-                    IsVirtualItem = false,
-                    Recursive = true
-                }).OfType<Episode>().ToList();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var rootEpisodes = LibraryQueryHelper.GetItemsPaged(
+                        libraryManager,
+                        new InternalItemsQuery
+                        {
+                            TopParentIds = new[] { rootId },
+                            IncludeItemTypes = new[] { BaseItemKind.Episode },
+                            IsVirtualItem = false,
+                            Recursive = true
+                        }).OfType<Episode>();
+                    episodes.AddRange(rootEpisodes);
+                }
+
+                logger.LogInformation(
+                    "EpisodeNumberRepairHelper scoped scan to {Roots} non-external library root(s) ({Count} episodes).",
+                    eligibleTopParents.Count,
+                    episodes.Count);
+            }
+            else
+            {
+                episodes = LibraryQueryHelper.GetItemsPaged(
+                    libraryManager,
+                    new InternalItemsQuery
+                    {
+                        IncludeItemTypes = new[] { BaseItemKind.Episode },
+                        IsVirtualItem = false,
+                        Recursive = true
+                    }).OfType<Episode>().ToList();
+            }
 
             foreach (var ep in episodes)
             {
