@@ -89,6 +89,7 @@ public class AnimeDownloadEmulationService
         }
 
         var nzoId = $"SABnzbd_nzo_{Guid.NewGuid():N}".Substring(0, 26);
+        PruneExpiredJobs();
         var job = new EmulatedNzbJob
         {
             NzoId = nzoId,
@@ -149,7 +150,7 @@ public class AnimeDownloadEmulationService
             .Where(j => j.Status is "Completed" or "Failed")
             .Where(j => MatchesCategory(j.Category, category))
             .OrderByDescending(j => j.CompletedUtc ?? j.CreatedUtc)
-            .Take(50)
+            .Take(200)
             .Select(j => new
             {
                 nzo_id = j.NzoId,
@@ -239,6 +240,12 @@ public class AnimeDownloadEmulationService
                 }
                 else
                 {
+                    _logger.LogWarning(
+                        "DirectAnime staging produced 0 episodes for {Job} (aniListId={AniListId}, S{Season:D2}E{Episode:D2}).",
+                        job.Name,
+                        aniListId,
+                        Math.Max(1, payload.Season),
+                        payload.Episode);
                     job.Status = "Failed";
                 }
 
@@ -336,6 +343,21 @@ public class AnimeDownloadEmulationService
             }
 
             var storageRoot = !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai";
+            var typedRoot = payload.IsMovie
+                ? AnimeStorageLinker.ResolveMoviesStorageRoot(storageRoot)
+                : AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
+            var existingShowDir = ArrStagingHelper.ResolveShowDirectory(typedRoot, payload.ShowTitle, payload.ShowSlug, payload.IsMovie);
+            var preStagedDir = ArrStagingHelper.StageConsumetStrmFromDirectory(config, job.NzoId, existingShowDir, payload);
+            if (!string.IsNullOrWhiteSpace(preStagedDir))
+            {
+                TriggerTargetedScan(existingShowDir);
+                job.StoragePath = preStagedDir;
+                job.Status = "Completed";
+                job.CompletedUtc = DateTime.UtcNow;
+                NotifySeerrScan(config);
+                return;
+            }
+
             var consumetProvider = _providers?.FirstOrDefault(p => string.Equals(p.ProviderId, "consumet", StringComparison.OrdinalIgnoreCase));
             int syncedEpisodes;
             if (consumetProvider != null && !string.IsNullOrWhiteSpace(payload.ShowSlug))
@@ -346,21 +368,27 @@ public class AnimeDownloadEmulationService
                 singleConfig.ConsumetSubscribedShows = payload.ShowSlug;
                 var syncRes = await consumetProvider.SyncEpisodesAsync(new SyncContext(singleConfig, storageRoot, config.EnableSymlink), null, CancellationToken.None).ConfigureAwait(false);
                 syncedEpisodes = syncRes.EpisodesSynced;
-                var scanRoot = payload.IsMovie
-                    ? AnimeStorageLinker.ResolveMoviesStorageRoot(storageRoot)
-                    : AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
-                TriggerTargetedScan(ResolveShowDirectory(scanRoot, payload.ShowTitle, payload.ShowSlug));
+                TriggerTargetedScan(ArrStagingHelper.ResolveShowDirectory(typedRoot, payload.ShowTitle, payload.ShowSlug, payload.IsMovie));
             }
             else
             {
                 var allRes = await _syncService.SyncAllAsync("consumet", CancellationToken.None).ConfigureAwait(false);
                 syncedEpisodes = allRes.TotalEpisodesSynced;
             }
-            var typedRoot = payload.IsMovie
-                ? AnimeStorageLinker.ResolveMoviesStorageRoot(storageRoot)
-                : AnimeStorageLinker.ResolveTvStorageRoot(storageRoot);
-            var showDir = ResolveShowDirectory(typedRoot, payload.ShowTitle, payload.ShowSlug);
+            var showDir = ArrStagingHelper.ResolveShowDirectory(typedRoot, payload.ShowTitle, payload.ShowSlug, payload.IsMovie);
             var stagedDir = ArrStagingHelper.StageConsumetStrmFromDirectory(config, job.NzoId, showDir, payload);
+            if (string.IsNullOrWhiteSpace(stagedDir))
+            {
+                _logger.LogWarning(
+                    "Consumet staging found no matching .strm for {Job} (slug={Slug}, showDir={ShowDir}, synced={Synced}, S{Season:D2}E{Episode:D2}).",
+                    job.Name,
+                    payload.ShowSlug,
+                    showDir,
+                    syncedEpisodes,
+                    Math.Max(1, payload.Season),
+                    payload.Episode);
+            }
+
             job.StoragePath = stagedDir;
             job.Status = string.IsNullOrWhiteSpace(stagedDir) ? "Failed" : "Completed";
             job.CompletedUtc = DateTime.UtcNow;
@@ -425,47 +453,19 @@ public class AnimeDownloadEmulationService
         }
     }
 
-    private static string ResolveShowDirectory(string root, string showTitle, string? showSlug)
+    internal void AddJobForTest(EmulatedNzbJob job) => _jobs[job.NzoId] = job;
+
+    internal void PruneExpiredJobs()
     {
-        var direct = Path.Combine(root, Sanitize(showTitle));
-        if (Directory.Exists(direct))
+        var cutoff = DateTime.UtcNow.AddHours(-48);
+        foreach (var kv in _jobs)
         {
-            return direct;
-        }
-
-        static string Normalize(string value)
-        {
-            var noYear = System.Text.RegularExpressions.Regex.Replace(value, @"\s*\(\d{4}\)\s*$", string.Empty);
-            return new string(noYear.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
-        }
-
-        var targetTitle = Normalize(showTitle);
-        var targetSlug = string.IsNullOrWhiteSpace(showSlug) ? string.Empty : Normalize(showSlug);
-
-        foreach (var candidateRoot in new[] { root, "/data/tv" }.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if (!Directory.Exists(candidateRoot))
+            if (kv.Value.CompletedUtc is { } done && done < cutoff)
             {
-                continue;
-            }
-
-            foreach (var dir in Directory.EnumerateDirectories(candidateRoot))
-            {
-                var normDir = Normalize(Path.GetFileName(dir));
-                if ((!string.IsNullOrEmpty(targetTitle) && normDir == targetTitle) ||
-                    (!string.IsNullOrEmpty(targetSlug) && normDir == targetSlug))
-                {
-                    return dir;
-                }
+                _jobs.TryRemove(kv.Key, out _);
             }
         }
-
-        return direct;
     }
 
-    private static string Sanitize(string name)
-    {
-        var invalid = Path.GetInvalidFileNameChars();
-        return new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
-    }
+    private static string Sanitize(string name) => ArrStagingHelper.SanitizeSegment(name);
 }

@@ -123,4 +123,94 @@ public class ArrStagingSafetyTests
             }
         }
     }
+
+    [Fact]
+    public void ResolveShowDirectory_MatchesBaseFolderWithoutSeasonOrSlugSuffix()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), $"streamhub-resolve-dir-{Guid.NewGuid():N}");
+        var baseDir = Path.Combine(tmpRoot, "The 100 Girlfriends Who Really, Really, Really, Really, REALLY Love You");
+        Directory.CreateDirectory(baseDir);
+
+        try
+        {
+            var resolved = ArrStagingHelper.ResolveShowDirectory(
+                tmpRoot,
+                "The 100 Girlfriends Who Really, Really, Really, Really, Really Love You Season 2",
+                "the-100-girlfriends-who-really-really-really-really-really-love-you-season-2-575");
+
+            Assert.Equal(baseDir, resolved);
+        }
+        finally
+        {
+            if (Directory.Exists(tmpRoot))
+            {
+                Directory.Delete(tmpRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void PruneOldStagingDirs_RemovesExpiredAndKeepsRecent()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), $"streamhub-prune-test-{Guid.NewGuid():N}");
+        var stagingBase = Path.Combine(tmpRoot, ArrStagingHelper.StagingDirName);
+        var oldDir = Path.Combine(stagingBase, "SABnzbd_nzo_old");
+        var newDir = Path.Combine(stagingBase, "SABnzbd_nzo_new");
+        Directory.CreateDirectory(oldDir);
+        Directory.CreateDirectory(newDir);
+        Directory.SetLastWriteTimeUtc(oldDir, DateTime.UtcNow.AddHours(-72));
+
+        try
+        {
+            var removed = ArrStagingHelper.PruneOldStagingDirs(stagingBase, TimeSpan.FromHours(48));
+            Assert.Equal(1, removed);
+            Assert.False(Directory.Exists(oldDir));
+            Assert.True(Directory.Exists(newDir));
+        }
+        finally
+        {
+            if (Directory.Exists(tmpRoot))
+            {
+                Directory.Delete(tmpRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void GetHistory_RetainsCompletedJobBeyondFiftyNewerFailedJobs()
+    {
+        var svc = new AnimeDownloadEmulationService(
+            syncService: null!,
+            libraryManager: null!,
+            logger: Microsoft.Extensions.Logging.Abstractions.NullLogger<AnimeDownloadEmulationService>.Instance);
+
+        var baseTime = DateTime.UtcNow.AddHours(-2);
+        svc.AddJobForTest(new EmulatedNzbJob
+        {
+            NzoId = "SABnzbd_nzo_natsume_s05",
+            Name = "Natsume S05",
+            Category = "streamhub-tv",
+            Status = "Completed",
+            CreatedUtc = baseTime,
+            CompletedUtc = baseTime
+        });
+
+        for (var i = 0; i < 60; i++)
+        {
+            var t = baseTime.AddMinutes(i + 1);
+            svc.AddJobForTest(new EmulatedNzbJob
+            {
+                NzoId = $"SABnzbd_nzo_fail_{i:D3}",
+                Name = $"Failed Loop {i}",
+                Category = "streamhub-tv",
+                Status = "Failed",
+                CreatedUtc = t,
+                CompletedUtc = t
+            });
+        }
+
+        var json = System.Text.Json.JsonSerializer.Serialize(svc.GetHistory("streamhub-tv"));
+        Assert.Contains("SABnzbd_nzo_natsume_s05", json);
+        Assert.Contains("Completed", json);
+    }
 }

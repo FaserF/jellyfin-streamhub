@@ -105,7 +105,7 @@ public partial class NewznabIndexerService
         PluginConfiguration config,
         CancellationToken cancellationToken)
     {
-        var resolvedQuery = query;
+        var resolvedQuery = string.IsNullOrWhiteSpace(query) ? query : CleanExternalTitle(query);
         if (string.IsNullOrWhiteSpace(resolvedQuery))
         {
             resolvedQuery = await ResolveTitleFromExternalIdAsync(tvdbId, imdbId, tmdbId, mode, config, cancellationToken).ConfigureAwait(false);

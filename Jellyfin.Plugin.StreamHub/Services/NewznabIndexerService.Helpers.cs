@@ -175,7 +175,8 @@ public partial class NewznabIndexerService
 
     private static string CleanExternalTitle(string raw)
     {
-        var s = raw.Replace('`', '\'').Trim();
+        var s = raw.Replace('`', '\'').Replace("//", " ", StringComparison.Ordinal).Replace('/', ' ').Trim();
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"\s{2,}", " ");
         return System.Text.RegularExpressions.Regex.Replace(s, @"\s*\(\d{4}\)\s*$", string.Empty).Trim();
     }
 

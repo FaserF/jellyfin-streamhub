@@ -117,9 +117,13 @@ public partial class StreamRequestService
                 }
                 else if (string.Equals(matchedProvider, "dexter", StringComparison.OrdinalIgnoreCase) && _dexterSyncService is not null)
                 {
-                    totalEpisodes = await _dexterSyncService.SyncAsync(CancellationToken.None).ConfigureAwait(false);
-                    syncSuccess = true;
-                    syncMsg = "Dexter library sync completed.";
+                    _ = await _dexterSyncService.SyncAsync(CancellationToken.None).ConfigureAwait(false);
+                    var dexterCount = DexterLibraryService.CountProvisionedStrmOnDisk(config.Streaming, tmdbId, mediaType);
+                    totalEpisodes = dexterCount;
+                    syncSuccess = dexterCount > 0;
+                    syncMsg = dexterCount > 0
+                        ? "Dexter stream file verified on disk."
+                        : $"Requested TMDB {tmdbId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"} not yet provisioned by Dexter.";
                 }
                 else
                 {

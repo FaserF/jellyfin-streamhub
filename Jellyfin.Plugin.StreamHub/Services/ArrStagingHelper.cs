@@ -18,6 +18,7 @@ namespace Jellyfin.Plugin.StreamHub.Services;
 internal static class ArrStagingHelper
 {
     public const string StagingDirName = ".streamhub-arr-staging";
+    private static long _lastPruneUtcTicks;
 
     public static string ResolveStagingBase(PluginConfiguration config)
     {
@@ -41,10 +42,61 @@ internal static class ArrStagingHelper
 
     public static string CreateJobStagingDir(PluginConfiguration config, string nzoId)
     {
+        var stagingBase = ResolveStagingBase(config);
+        MaybePruneOldStagingDirs(stagingBase);
         var safeJobId = SanitizeSegment(string.IsNullOrWhiteSpace(nzoId) ? $"job-{Guid.NewGuid():N}" : nzoId);
-        var dir = Path.Combine(ResolveStagingBase(config), safeJobId);
+        var dir = Path.Combine(stagingBase, safeJobId);
         Directory.CreateDirectory(dir);
         return dir;
+    }
+
+    private static void MaybePruneOldStagingDirs(string stagingBase)
+    {
+        var nowTicks = DateTime.UtcNow.Ticks;
+        var prevTicks = Interlocked.Read(ref _lastPruneUtcTicks);
+        if (prevTicks != 0 && TimeSpan.FromTicks(nowTicks - prevTicks) < TimeSpan.FromHours(6))
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _lastPruneUtcTicks, nowTicks, prevTicks) != prevTicks)
+        {
+            return;
+        }
+
+        PruneOldStagingDirs(stagingBase, TimeSpan.FromHours(48));
+    }
+
+    internal static int PruneOldStagingDirs(string stagingBase, TimeSpan maxAge)
+    {
+        if (string.IsNullOrWhiteSpace(stagingBase) || !IsSafeStagingPath(Path.Combine(stagingBase, "check")) || !Directory.Exists(stagingBase))
+        {
+            return 0;
+        }
+
+        var cutoffUtc = DateTime.UtcNow - maxAge;
+        var removed = 0;
+        foreach (var dir in Directory.EnumerateDirectories(stagingBase))
+        {
+            try
+            {
+                if (Directory.GetLastWriteTimeUtc(dir) < cutoffUtc && IsSafeStagingPath(dir))
+                {
+                    Directory.Delete(dir, recursive: true);
+                    removed++;
+                }
+            }
+            catch (IOException)
+            {
+                // Ignore directories currently being imported by Sonarr/Radarr.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Ignore unremovable entries.
+            }
+        }
+
+        return removed;
     }
 
     public static bool IsSafeStagingPath(string? path)
@@ -206,6 +258,59 @@ internal static class ArrStagingHelper
         }
 
         return jobDir;
+    }
+
+    internal static string ResolveShowDirectory(string root, string showTitle, string? showSlug, bool isMovie = false)
+    {
+        var direct = Path.Combine(root, SanitizeSegment(showTitle));
+        if (Directory.Exists(direct))
+        {
+            return direct;
+        }
+
+        static string Normalize(string value, bool stripNumericSlugSuffix = false)
+        {
+            var s = value.Trim();
+            if (stripNumericSlugSuffix)
+            {
+                s = System.Text.RegularExpressions.Regex.Replace(s, @"-\d+$", string.Empty);
+            }
+
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"\s*\(\d{4}\)\s*$", string.Empty);
+            s = System.Text.RegularExpressions.Regex.Replace(
+                s,
+                @"[\s\-_]*(?:\bSeason\s*\d+\b|\b\d+(?:st|nd|rd|th)\s+Season\b|\bS\d{1,2}\b|\bPart\s*\d+\b)\s*$",
+                string.Empty,
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return new string(s.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        }
+
+        var targetTitle = Normalize(showTitle);
+        var targetSlug = string.IsNullOrWhiteSpace(showSlug) ? string.Empty : Normalize(showSlug, stripNumericSlugSuffix: true);
+
+        var candidateRoots = isMovie
+            ? new[] { root, "/data/movies", "/data/animekai/movies", "/data/local/movies" }
+            : new[] { root, "/data/tv", "/data/animekai/tv", "/data/local/tv" };
+
+        foreach (var candidateRoot in candidateRoots.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(candidateRoot))
+            {
+                continue;
+            }
+
+            foreach (var dir in Directory.EnumerateDirectories(candidateRoot))
+            {
+                var normDir = Normalize(Path.GetFileName(dir));
+                if ((!string.IsNullOrEmpty(targetTitle) && normDir == targetTitle) ||
+                    (!string.IsNullOrEmpty(targetSlug) && normDir == targetSlug))
+                {
+                    return dir;
+                }
+            }
+        }
+
+        return direct;
     }
 
     internal static string SanitizeSegment(string name)

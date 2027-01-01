@@ -120,4 +120,51 @@ public sealed class DexterLibraryService(
             logger.LogInformation("Integrated Dexter {Type} path {Path} into primary library '{Library}'", collectionType, targetRoot, primary.Name);
         }
     }
+
+    internal static int CountProvisionedStrmOnDisk(StreamingConfiguration config, int? tmdbId, string? mediaType)
+    {
+        if (!tmdbId.HasValue || tmdbId.Value <= 0)
+        {
+            return 0;
+        }
+
+        var basePath = string.IsNullOrWhiteSpace(config.DexterStoragePath)
+            ? "/data/streams/dexter"
+            : config.DexterStoragePath.Trim();
+        var subDirs = string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase)
+            ? new[] { "movies" }
+            : string.Equals(mediaType, "tv", StringComparison.OrdinalIgnoreCase)
+                ? new[] { "tv" }
+                : new[] { "movies", "tv" };
+        var marker = $"[tmdbid-{tmdbId.Value}]";
+        var count = 0;
+
+        foreach (var sub in subDirs)
+        {
+            var root = Path.Combine(basePath, sub);
+            if (!Directory.Exists(root))
+            {
+                continue;
+            }
+
+            try
+            {
+                foreach (var dir in Directory.EnumerateDirectories(root))
+                {
+                    if (!Path.GetFileName(dir).Contains(marker, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    count += Directory.EnumerateFiles(dir, "*.strm", SearchOption.AllDirectories).Count();
+                }
+            }
+            catch (IOException)
+            {
+                // Ignore transient mount errors while checking provisioning state.
+            }
+        }
+
+        return count;
+    }
 }
