@@ -109,11 +109,14 @@ public partial class StreamRequestService
                     && int.TryParse(resolvedSlugs.FirstOrDefault(), out var directAniListId) && directAniListId > 0)
                 {
                     var storageRoot = !string.IsNullOrWhiteSpace(config.DedicatedStoragePath) ? config.DedicatedStoragePath : "/data/animekai";
-                    var (_, epsWritten) = await DirectArrHelper.FulfillDirectAnimeAsync(
-                        directAniListId, title, 1, null, storageRoot, _aniListCatalog, _sourceRegistry, config, _logger, CancellationToken.None, tmdbId?.ToString(System.Globalization.CultureInfo.InvariantCulture)).ConfigureAwait(false);
-                    totalEpisodes = epsWritten;
-                    syncSuccess = epsWritten > 0;
-                    syncMsg = epsWritten > 0 ? "Native DirectStream fulfillment completed." : "No native DirectStream episodes found.";
+                    var tmdbStr = tmdbId?.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    var (epsTotal, seasonsSynced) = await DirectArrHelper.FulfillDirectAnimeFranchiseAsync(
+                        directAniListId, title, storageRoot, _aniListCatalog, _sourceRegistry, config, _logger, CancellationToken.None, tmdbStr).ConfigureAwait(false);
+                    totalEpisodes = epsTotal;
+                    syncSuccess = epsTotal > 0;
+                    syncMsg = epsTotal > 0
+                        ? $"Native DirectStream fulfillment completed across {seasonsSynced} season(s)."
+                        : "No native DirectStream episodes found.";
                 }
                 else if (string.Equals(matchedProvider, "dexter", StringComparison.OrdinalIgnoreCase) && _dexterSyncService is not null)
                 {

@@ -86,6 +86,9 @@ internal static partial class DirectArrHelper
                 }
 
                 var excludedTokens = ParseExcludedTokens(config.ConsumetExcludedShows);
+                using var dubBudgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                dubBudgetCts.CancelAfter(TimeSpan.FromSeconds(8));
+                var dubChecksDone = 0;
                 foreach (var a in ranked)
                 {
                     var idStr = a.Id.ToString(CultureInfo.InvariantCulture);
@@ -102,7 +105,12 @@ internal static partial class DirectArrHelper
                     }
 
                     var epNum = episode ?? 1;
-                    var hasDub = await HasVerifiedDubAsync(a, epNum, animeSources, logger, cancellationToken).ConfigureAwait(false);
+                    var hasDub = false;
+                    if (dubChecksDone < 2 && !dubBudgetCts.IsCancellationRequested)
+                    {
+                        dubChecksDone++;
+                        hasDub = await HasVerifiedDubAsync(a, epNum, animeSources, logger, dubBudgetCts.Token).ConfigureAwait(false);
+                    }
                     if (!episode.HasValue)
                     {
                         var packToken = NewznabIndexerService.EncodeToken(new NzbPayloadToken(

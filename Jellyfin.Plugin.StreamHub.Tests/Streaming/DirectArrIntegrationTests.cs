@@ -127,5 +127,48 @@ public class DirectArrIntegrationTests
         var subPack = DirectArrHelper.BuildDirectAnimeReleaseTitle("Failure Frame", 1, 0, hasDub: false, isPack: true);
         subPack.Should().Contain("- S01 [1080p][WEB-DL][STRM][Japanese][Multi-Sub]");
         subPack.Should().NotContain("[Dual-Audio]");
+
+        var stripped = DirectArrHelper.BuildDirectAnimeReleaseTitle("Natsume's Book of Friends Season 5", 5, 8, hasDub: true);
+        stripped.Should().Be("[AnimeKai][StreamHub-Direct] Natsume's Book of Friends - S05E08 [1080p][WEB-DL][STRM][English][Dual-Audio][Multi-Sub]");
+    }
+
+    [Fact]
+    public void DirectArrHelper_DiscoverFranchiseSeasons_FindsMultipleRegularSeasonsAndSkipsSpecials()
+    {
+        var items = new[]
+        {
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(101, "Record of Ragnarok", [], 2021, "", null, null, false, [], AvailableEpisodes: 12),
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(102, "Record of Ragnarok Season 2", [], 2023, "", null, null, false, [], AvailableEpisodes: 15),
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(103, "Record of Ragnarok 3rd Season", [], 2025, "", null, null, false, [], AvailableEpisodes: 12),
+            new Jellyfin.Plugin.StreamHub.Features.Streaming.Anime(104, "Record of Ragnarok OVA", [], 2022, "", null, null, false, [], AvailableEpisodes: 1),
+        };
+
+        var seasons = DirectArrHelper.DiscoverFranchiseSeasons(items, "Record of Ragnarok", items[0]);
+        seasons.Select(s => (s.Season, s.Item.Id)).Should().Equal((1, 101), (2, 102), (3, 103));
+    }
+
+    [Fact]
+    public void ArrStagingHelper_StageConsumetStrmFromDirectory_NormalizesSeason2RelativeFile()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"streamhub-stage-{Guid.NewGuid():N}");
+        var showDir = Path.Combine(tempRoot, "Chained Soldier Season 2 [Uncensored]");
+        var stagingBase = Path.Combine(tempRoot, "staging");
+        Directory.CreateDirectory(showDir);
+        File.WriteAllText(Path.Combine(showDir, "Chained Soldier - S01E03.strm"), "https://example.com/e3.m3u8");
+        try
+        {
+            var cfg = new PluginConfiguration { ArrDownloadPath = stagingBase };
+            var payload = new NzbPayloadToken("consumet", "hianime", "chained-2", "Chained Soldier Season 2", "3", 2, 3, null, null, null, false);
+            var jobDir = ArrStagingHelper.StageConsumetStrmFromDirectory(cfg, "nzo-test", showDir, payload);
+            jobDir.Should().NotBeEmpty();
+            Directory.GetFiles(jobDir).Select(Path.GetFileName).Should().ContainSingle().Which.Should().Contain("S02E03");
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
     }
 }

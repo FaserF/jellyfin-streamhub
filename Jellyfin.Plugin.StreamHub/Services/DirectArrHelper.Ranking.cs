@@ -114,6 +114,53 @@ internal static partial class DirectArrHelper
             .ToList();
     }
 
+    /// <summary>
+    /// Discovers regular franchise seasons (S1, S2, S3, ...) matching <paramref name="query"/>
+    /// from an AniList search page, deduplicated by season number and excluding OVAs/movies/specials.
+    /// </summary>
+    internal static List<(int Season, Anime Item)> DiscoverFranchiseSeasons(
+        IReadOnlyList<Anime> items,
+        string query,
+        Anime? primary = null)
+    {
+        var bySeason = new Dictionary<int, Anime>();
+        if (primary is { Id: > 0 } && !IsSpecialOrOvaTitle(primary.Title))
+        {
+            bySeason[TryExtractExplicitSeason(primary.Title) ?? 1] = primary;
+        }
+
+        if (items is { Count: > 0 })
+        {
+            var qNorm = NormalizeForMatch(query);
+            foreach (var item in items.Where(a => a is { Id: > 0, AvailableEpisodes: > 0 }))
+            {
+                if (IsSpecialOrOvaTitle(item.Title) || !IsTitleMatch(query, item.Title))
+                {
+                    continue;
+                }
+
+                var season = TryExtractExplicitSeason(item.Title) ?? 1;
+                if (bySeason.ContainsKey(season))
+                {
+                    continue;
+                }
+
+                var cNorm = NormalizeForMatch(item.Title);
+                if (season == 1 && !string.IsNullOrEmpty(qNorm) && !string.Equals(cNorm, qNorm, StringComparison.Ordinal) && !cNorm.StartsWith(qNorm, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                bySeason[season] = item;
+            }
+        }
+
+        return bySeason
+            .OrderBy(kv => kv.Key)
+            .Select(kv => (kv.Key, kv.Value))
+            .ToList();
+    }
+
     private static string NormalizeForMatch(string? input)
     {
         if (string.IsNullOrWhiteSpace(input))

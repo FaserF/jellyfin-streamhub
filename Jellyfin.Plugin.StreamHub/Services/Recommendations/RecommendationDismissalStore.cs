@@ -25,6 +25,7 @@ public class RecommendationDismissalStore
     private readonly string _filePath;
     private readonly ILogger<RecommendationDismissalStore>? _logger;
     private Dictionary<string, List<DismissedTitleEntry>> _data;
+    private DateTime _lastSaveWarnUtc = DateTime.MinValue;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="RecommendationDismissalStore"/> class using Jellyfin application paths.
@@ -161,6 +162,7 @@ public class RecommendationDismissalStore
 
     private void SaveToDisk()
     {
+        var tmpPath = $"{_filePath}.tmp";
         try
         {
             var dir = Path.GetDirectoryName(_filePath);
@@ -170,11 +172,29 @@ public class RecommendationDismissalStore
             }
 
             var json = JsonSerializer.Serialize(_data, JsonOptions);
-            File.WriteAllText(_filePath, json);
+            File.WriteAllText(tmpPath, json);
+            File.Move(tmpPath, _filePath, overwrite: true);
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "Failed to save recommendation dismissals to {Path}", _filePath);
+            try
+            {
+                if (File.Exists(tmpPath))
+                {
+                    File.Delete(tmpPath);
+                }
+            }
+            catch (IOException)
+            {
+                // Ignore temp cleanup failure after primary write error.
+            }
+
+            var now = DateTime.UtcNow;
+            if (now - _lastSaveWarnUtc >= TimeSpan.FromMinutes(1))
+            {
+                _lastSaveWarnUtc = now;
+                _logger?.LogWarning(ex, "Failed to save recommendation dismissals to {Path}", _filePath);
+            }
         }
     }
 }

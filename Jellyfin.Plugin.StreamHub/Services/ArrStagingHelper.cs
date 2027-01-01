@@ -234,16 +234,35 @@ internal static class ArrStagingHelper
         }
 
         List<string> selected;
+        var renameSeasonFrom = 0;
         if (payload.IsMovie || payload.Episode <= 0)
         {
             selected = allStrms;
         }
         else
         {
-            var marker = $"S{Math.Max(1, payload.Season):D2}E{payload.Episode:D2}";
+            var targetSeason = Math.Max(1, payload.Season);
+            var marker = $"S{targetSeason:D2}E{payload.Episode:D2}";
             selected = allStrms
                 .Where(f => Path.GetFileName(f).Contains(marker, StringComparison.OrdinalIgnoreCase))
                 .ToList();
+            if (selected.Count == 0 && targetSeason > 1)
+            {
+                var dirName = Path.GetFileName(showDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                var seasonInDir = DirectArrHelper.TryExtractExplicitSeason(dirName);
+                if (seasonInDir == targetSeason)
+                {
+                    var relMarker = $"S01E{payload.Episode:D2}";
+                    selected = allStrms
+                        .Where(f => Path.GetFileName(f).Contains(relMarker, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    if (selected.Count > 0)
+                    {
+                        renameSeasonFrom = 1;
+                    }
+                }
+            }
+
             if (selected.Count == 0)
             {
                 return string.Empty;
@@ -253,7 +272,15 @@ internal static class ArrStagingHelper
         var jobDir = CreateJobStagingDir(config, nzoId);
         foreach (var src in selected)
         {
-            var dest = Path.Combine(jobDir, Path.GetFileName(src));
+            var destName = Path.GetFileName(src);
+            if (renameSeasonFrom == 1 && payload.Season > 1 && payload.Episode > 0)
+            {
+                var relMarker = $"S01E{payload.Episode:D2}";
+                var targetMarker = $"S{payload.Season:D2}E{payload.Episode:D2}";
+                destName = destName.Replace(relMarker, targetMarker, StringComparison.OrdinalIgnoreCase);
+            }
+
+            var dest = Path.Combine(jobDir, destName);
             File.Copy(src, dest, overwrite: true);
         }
 
