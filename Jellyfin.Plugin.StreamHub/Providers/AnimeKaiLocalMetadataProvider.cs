@@ -57,10 +57,15 @@ public abstract class AbstractAnimeKaiLocalProvider<TItem> : ILocalMetadataProvi
          path.Contains("[Arc ", StringComparison.OrdinalIgnoreCase) ||
          path.Contains("[The Perfect Run]", StringComparison.OrdinalIgnoreCase));
 
+    internal static bool IsGapFillOrEnDubPath(string? path) =>
+        !string.IsNullOrWhiteSpace(path) &&
+        (path.Contains(AnimeGapFillService.FillTag, StringComparison.OrdinalIgnoreCase) ||
+         path.Contains(AnimeGapFillService.EnDubTag, StringComparison.OrdinalIgnoreCase));
+
     internal static bool IsAnimeMultiSourceActive(string? path)
     {
         var prefer = Configuration.PluginConfigurationDefaults.PreferAnimeMultiSource(Plugin.Instance?.Configuration);
-        return prefer && !IsFanEditPath(path) && IsAnimeMultiSourceInstalled();
+        return prefer && !IsFanEditPath(path) && !IsGapFillOrEnDubPath(path) && IsAnimeMultiSourceInstalled();
     }
 
     /// <inheritdoc />
@@ -93,9 +98,21 @@ public abstract class AbstractAnimeKaiLocalProvider<TItem> : ILocalMetadataProvi
                     {
                         hinted.ProviderIds[kv.Key] = kv.Value;
                     }
+                    if (item is Episode srcEp && hinted is Episode dstEp)
+                    {
+                        dstEp.ParentIndexNumber = srcEp.ParentIndexNumber;
+                        dstEp.IndexNumber = srcEp.IndexNumber;
+                    }
+                    else if (item is Season srcSeason && hinted is Season dstSeason)
+                    {
+                        dstSeason.IndexNumber = srcSeason.IndexNumber;
+                    }
+
                     hinted.IsLocked = false;
                     result.Item = hinted;
-                    result.HasMetadata = hinted.ProviderIds.Count > 0;
+                    result.HasMetadata = hinted.ProviderIds.Count > 0 ||
+                        (hinted is Episode he && (he.ParentIndexNumber.HasValue || he.IndexNumber.HasValue)) ||
+                        (hinted is Season hs && hs.IndexNumber.HasValue);
                 }
                 else
                 {

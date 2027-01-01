@@ -112,14 +112,20 @@ public sealed partial class AnimeGapFillService
                     removed++;
                 }
             }
+
+            if (removed > 0)
+            {
+                PruneEmptyAnimeKaiShowDir(siblingDir);
+            }
         }
 
         return removed;
     }
 
-    private static string NormalizeShowKey(string raw)
+    internal static string NormalizeShowKey(string raw)
     {
-        var stripped = Regex.Replace(raw, @"\s*\(\d{4}\)\s*$", string.Empty);
+        var noTags = Regex.Replace(raw ?? string.Empty, @"\[[^\]]*\]", string.Empty);
+        var stripped = Regex.Replace(noTags.Trim(), @"\s*\(\d{4}\)\s*$", string.Empty);
         return new string(stripped.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
     }
 

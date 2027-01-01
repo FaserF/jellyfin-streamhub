@@ -2,8 +2,10 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using FluentAssertions;
+using Jellyfin.Plugin.StreamHub.Providers;
 using Jellyfin.Plugin.StreamHub.Providers.Consumet;
 using Jellyfin.Plugin.StreamHub.Services;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -192,6 +194,112 @@ public class AnimeGapFillAndFallbackTests
         watch.Intro.Should().NotBeNull();
         watch.Outro.Should().NotBeNull();
         watch.DurationSeconds.Should().Be(1420);
+    }
+
+    [Fact]
+    public async Task LocalEpisodeProvider_ShouldPreserveSeasonAndEpisodeForGapFillInEmbyFolder()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), $"streamhub-emby-{Guid.NewGuid():N}");
+        var seasonDir = Path.Combine(tmpRoot, "emby", "profiles", "blessed-media", "tv", "Blue Box", "Season 02");
+        Directory.CreateDirectory(seasonDir);
+        try
+        {
+            var strmPath = Path.Combine(seasonDir, "Blue Box - S02E10 [AnimeKai-Fill].strm");
+            var nfoPath = Path.ChangeExtension(strmPath, ".nfo");
+            await File.WriteAllTextAsync(strmPath, "https://stream.example/AnimeKai/Stream/consumet/hianime/158568.mkv", TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(
+                nfoPath,
+                "<episodedetails><title>Episode 10</title><season>2</season><episode>10</episode></episodedetails>",
+                TestContext.Current.CancellationToken);
+
+            AnimeKaiLocalEpisodeProvider.IsGapFillOrEnDubPath(strmPath).Should().BeTrue();
+            AnimeKaiLocalEpisodeProvider.IsAnimeMultiSourceActive(strmPath).Should().BeFalse();
+
+            var provider = new AnimeKaiLocalEpisodeProvider(NullLogger<AnimeKaiLocalEpisodeProvider>.Instance);
+            var res = await provider.GetMetadata(
+                new ItemInfo(new MediaBrowser.Controller.Entities.TV.Episode { Path = strmPath }) { Path = strmPath },
+                new Moq.Mock<IDirectoryService>().Object,
+                TestContext.Current.CancellationToken);
+
+            res.HasMetadata.Should().BeTrue();
+            res.Item.Should().NotBeNull();
+            res.Item!.ParentIndexNumber.Should().Be(2);
+            res.Item.IndexNumber.Should().Be(10);
+        }
+        finally
+        {
+            Directory.Delete(tmpRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void NormalizeShowKey_ShouldStripBracketTagsAndYear()
+    {
+        var embyKey = AnimeGapFillService.NormalizeShowKey(
+            "The Exiled Heavy Knight Knows How to Game the System (2026) [tvdbid-453028] [EmbySeries-7711bc51]");
+        var animeKaiKey = AnimeGapFillService.NormalizeShowKey(
+            "The exiled heavy knight knows how to game the system");
+        embyKey.Should().Be(animeKaiKey);
+    }
+
+    [Fact]
+    public void CollectHigherPriorityCoveredEpisodes_ShouldDetectEmbyStrmsAndIgnoreEnDub()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), $"streamhub-cov-{Guid.NewGuid():N}");
+        var embyTvRoot = Path.Combine(tmpRoot, "emby", "profiles", "blessed-media", "tv");
+        var embySeason = Path.Combine(embyTvRoot, "The Laid-Off Cheat-Granting Mage Enjoys a Second Lease on Life (2026) [tvdbid-473642] [EmbySeries-abc]", "Season 01");
+        var targetShowDir = Path.Combine(tmpRoot, "animekai", "tv", "The laid off cheat granting mage enjoys a second lease on life");
+        Directory.CreateDirectory(embySeason);
+        Directory.CreateDirectory(targetShowDir);
+        try
+        {
+            File.WriteAllText(Path.Combine(embySeason, "S01E04 [EmbyEpisode-x].strm"), "http://emby/4");
+            File.WriteAllText(Path.Combine(embySeason, "S01E10 - Title.strm"), "http://emby/10");
+            File.WriteAllText(Path.Combine(embySeason, "Show - S01E05 [AnimeKai-EN-Dub].strm"), "http://dub/5");
+
+            var covered = ConsumetStreamProvider.CollectHigherPriorityCoveredEpisodes(
+                "The laid off cheat granting mage enjoys a second lease on life",
+                "The Laid-Off Cheat-Granting Mage Enjoys a Second Lease on Life",
+                "Season 01",
+                targetShowDir,
+                matchedRealShowDir: null,
+                embyTvRoots: [embyTvRoot]);
+
+            covered.Should().Contain((1, 4));
+            covered.Should().Contain((1, 10));
+            covered.Should().NotContain((1, 5));
+        }
+        finally
+        {
+            Directory.Delete(tmpRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PruneEmptyAnimeKaiShowDir_ShouldDeleteMediaLessDirAndKeepNonEmptyDir()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), $"streamhub-prune-{Guid.NewGuid():N}");
+        var emptyShow = Path.Combine(tmpRoot, "EmptyShow");
+        var emptySeason = Path.Combine(emptyShow, "Season 01");
+        var keptShow = Path.Combine(tmpRoot, "KeptShow");
+        var keptSeason = Path.Combine(keptShow, "Season 01");
+        Directory.CreateDirectory(emptySeason);
+        Directory.CreateDirectory(keptSeason);
+        try
+        {
+            File.WriteAllText(Path.Combine(emptyShow, "tvshow.nfo"), "<tvshow />");
+            File.WriteAllText(Path.Combine(keptSeason, "Show - S01E01.strm"), "http://example/1");
+
+            AnimeGapFillService.PruneEmptyAnimeKaiShowDir(emptyShow).Should().BeTrue();
+            Directory.Exists(emptyShow).Should().BeFalse();
+
+            AnimeGapFillService.PruneEmptyAnimeKaiShowDir(keptShow).Should().BeFalse();
+            Directory.Exists(keptShow).Should().BeTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(tmpRoot)) Directory.Delete(tmpRoot, recursive: true);
+        }
     }
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler

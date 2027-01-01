@@ -49,16 +49,11 @@ public partial class ConsumetStreamProvider
                     var targetSeasonDir = Path.Combine(targetShowDir, seasonFolder);
                     Directory.CreateDirectory(targetSeasonDir);
                     var writeDir = targetSeasonDir;
-                    var seasonRealVideos = ConsumetEpisodeFallbackEnricher.GetSeasonRealVideoEpisodes(writeDir);
                     var matchedRealShowDir = ResolveShowDir("/data/tv", safeTitle, tvDirIndex);
-                    if (Directory.Exists(matchedRealShowDir) &&
-                        !string.Equals(matchedRealShowDir, targetShowDir, StringComparison.OrdinalIgnoreCase))
+                    var coveredEpisodes = ConsumetEpisodeFallbackEnricher.GetSeasonRealVideoEpisodes(writeDir);
+                    foreach (var epKey in CollectHigherPriorityCoveredEpisodes(safeTitle, displayShowTitle, seasonFolder, targetShowDir, matchedRealShowDir))
                     {
-                        var realSeasonDir = Path.Combine(matchedRealShowDir, seasonFolder);
-                        foreach (var realEp in ConsumetEpisodeFallbackEnricher.GetSeasonRealVideoEpisodes(realSeasonDir))
-                        {
-                            seasonRealVideos.Add(realEp);
-                        }
+                        coveredEpisodes.Add(epKey);
                     }
 
                     var seenEpisodes = new HashSet<int>();
@@ -93,7 +88,7 @@ public partial class ConsumetStreamProvider
                         var strmFile = Path.Combine(writeDir, $"{fileNameBase}.strm");
                         var nfoFile = Path.Combine(writeDir, $"{fileNameBase}.nfo");
 
-                        if (seasonRealVideos.Contains((seasonNumber, effectiveEpNum)))
+                        if (coveredEpisodes.Contains((seasonNumber, effectiveEpNum)))
                         {
                             ConsumetEpisodeFallbackEnricher.CleanupDuplicateEpisodeFiles(writeDir, seasonNumber, effectiveEpNum, "__none__", false);
                             continue;
@@ -160,6 +155,10 @@ public partial class ConsumetStreamProvider
                     }
 
                     PruneEmptySeasonAndShowDir(writeDir, targetShowDir, matchedRealShowDir);
+                    if (totalSynced == 0 && targetShowDir.Replace('\\', '/').Contains("/animekai/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        AnimeGapFillService.PruneEmptyAnimeKaiShowDir(targetShowDir);
+                    }
                     var notifyPath = Directory.Exists(targetShowDir) ? targetShowDir : Path.GetDirectoryName(targetShowDir);
                     if (!string.IsNullOrWhiteSpace(notifyPath))
                     {
@@ -167,6 +166,116 @@ public partial class ConsumetStreamProvider
                     }
 
                     return totalSynced;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex CoveredEpisodeRx = new(
+        @"S(\d{1,3})E(\d{1,4})",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static readonly HashSet<string> CoveredMediaExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts", ".webm", ".wmv", ".strm"
+    };
+
+    internal static HashSet<(int Season, int Episode)> CollectHigherPriorityCoveredEpisodes(
+        string safeTitle,
+        string? displayShowTitle,
+        string seasonFolder,
+        string targetShowDir,
+        string? matchedRealShowDir,
+        IEnumerable<string>? embyTvRoots = null)
+    {
+        var covered = new HashSet<(int Season, int Episode)>();
+        var targetNorm = Path.GetFullPath(targetShowDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        void CollectFromSeasonDir(string seasonDir)
+        {
+            if (!Directory.Exists(seasonDir))
+            {
+                return;
+            }
+
+            foreach (var realEp in ConsumetEpisodeFallbackEnricher.GetSeasonRealVideoEpisodes(seasonDir))
+            {
+                covered.Add(realEp);
+            }
+
+            foreach (var file in Directory.EnumerateFiles(seasonDir, "*.*"))
+            {
+                if (!CoveredMediaExts.Contains(Path.GetExtension(file)))
+                {
+                    continue;
+                }
+
+                var fileName = Path.GetFileName(file);
+                if (fileName.Contains(AnimeGapFillService.EnDubTag, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var match = CoveredEpisodeRx.Match(fileName);
+                if (match.Success &&
+                    int.TryParse(match.Groups[1].Value, out var s) &&
+                    int.TryParse(match.Groups[2].Value, out var e))
+                {
+                    covered.Add((s, e));
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(matchedRealShowDir) &&
+            Directory.Exists(matchedRealShowDir) &&
+            !string.Equals(Path.GetFullPath(matchedRealShowDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), targetNorm, StringComparison.OrdinalIgnoreCase))
+        {
+            CollectFromSeasonDir(Path.Combine(matchedRealShowDir, seasonFolder));
+        }
+
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var k1 = AnimeGapFillService.NormalizeShowKey(safeTitle);
+        if (k1.Length >= 2) keys.Add(k1);
+        var k2 = AnimeGapFillService.NormalizeShowKey(displayShowTitle ?? string.Empty);
+        if (k2.Length >= 2) keys.Add(k2);
+        if (keys.Count == 0)
+        {
+            return covered;
+        }
+
+        var roots = new List<string>();
+        if (embyTvRoots != null)
+        {
+            roots.AddRange(embyTvRoots);
+        }
+        else
+        {
+            if (Directory.Exists("/data/emby/profiles"))
+            {
+                foreach (var profileDir in Directory.EnumerateDirectories("/data/emby/profiles"))
+                {
+                    var tvDir = Path.Combine(profileDir, "tv");
+                    if (Directory.Exists(tvDir)) roots.Add(tvDir);
+                }
+            }
+
+            if (Directory.Exists("/data/emby/tv")) roots.Add("/data/emby/tv");
+        }
+
+        foreach (var root in roots.Where(Directory.Exists))
+        {
+            foreach (var dir in Directory.EnumerateDirectories(root))
+            {
+                if (string.Equals(Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), targetNorm, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (keys.Contains(AnimeGapFillService.NormalizeShowKey(Path.GetFileName(dir))))
+                {
+                    CollectFromSeasonDir(Path.Combine(dir, seasonFolder));
+                }
+            }
+        }
+
+        return covered;
     }
 
     private static async Task<string?> TryReadTextAsync(string path, CancellationToken cancellationToken)

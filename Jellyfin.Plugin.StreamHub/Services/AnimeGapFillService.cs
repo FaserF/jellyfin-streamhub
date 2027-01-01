@@ -305,6 +305,40 @@ public sealed partial class AnimeGapFillService
         }
     }
 
+    internal static bool PruneEmptyAnimeKaiShowDir(string showDir)
+    {
+        if (string.IsNullOrWhiteSpace(showDir) || !Directory.Exists(showDir))
+        {
+            return false;
+        }
+
+        try
+        {
+            foreach (var subDir in Directory.EnumerateDirectories(showDir, "*", SearchOption.AllDirectories)
+                         .OrderByDescending(d => d.Length))
+            {
+                if (!Directory.EnumerateFiles(subDir, "*.*", SearchOption.AllDirectories)
+                        .Any(f => MediaExtensions.Contains(Path.GetExtension(f))))
+                {
+                    Directory.Delete(subDir, recursive: true);
+                }
+            }
+
+            if (!Directory.EnumerateFiles(showDir, "*.*", SearchOption.AllDirectories)
+                    .Any(f => MediaExtensions.Contains(Path.GetExtension(f))))
+            {
+                Directory.Delete(showDir, recursive: true);
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Ignore transient lock or permission error
+        }
+
+        return false;
+    }
+
     public static (int RemovedFills, int RemovedEnDubs) CleanupResolvedFills(string seriesDir)
     {
         if (string.IsNullOrWhiteSpace(seriesDir) || !Directory.Exists(seriesDir))
