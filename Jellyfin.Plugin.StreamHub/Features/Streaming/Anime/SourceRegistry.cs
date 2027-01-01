@@ -8,8 +8,14 @@ namespace Jellyfin.Plugin.StreamHub.Features.Streaming;
 public sealed record SourceMatches(string Id, string Name, IReadOnlyList<SourceTitle> Titles, string? Error = null);
 public sealed record AnimePlayback(string Key, IReadOnlyList<ResolvedVideo> Videos);
 
-public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHealth? health = null, ILogger<SourceRegistry>? logger = null) : IDisposable
+public sealed class SourceRegistry(
+    IEnumerable<IAnimeSource> providers,
+    VideoHealth? health = null,
+    ILogger<SourceRegistry>? logger = null,
+    SafeHttp? http = null) : IDisposable
 {
+    private static readonly TimeSpan DubProbeTimeout = TimeSpan.FromSeconds(4);
+    internal Func<ResolvedVideo, CancellationToken, Task<bool>>? DubReachabilityProbe { get; init; }
     // Which titles a site has changes rarely; its episode list changes once a week while a show airs.
     private readonly FreshCache<SourceMatches> matches = new(m => m.Error is null && m.Titles.Count > 0, failed: ex => logger?.LogInformation("StreamHub sources: refreshing a title list in the background failed ({ErrorType})", ex.GetType().Name), name: "Anime sources");
     private readonly FreshCache<IReadOnlyList<SourceEpisode>> episodes = new(e => e.Count > 0, failed: ex => logger?.LogInformation("StreamHub sources: refreshing an episode list in the background failed ({ErrorType})", ex.GetType().Name), name: "Anime episodes");
@@ -68,14 +74,21 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
     public Task<IReadOnlyList<ResolvedVideo>> ResolveDubAsync(string key, CancellationToken ct, bool allowSeerrScan = false)
         => Get(key, out var id, allowSeerrScan).ResolveDubAsync(id, ct);
 
-    public async Task<AnimePlayback?> TryResolveDubAsync(Anime anime, decimal? number, string preferred, CancellationToken ct)
+    public async Task<AnimePlayback?> TryResolveDubAsync(
+        Anime anime,
+        decimal? number,
+        string preferred,
+        CancellationToken ct,
+        StreamingConfiguration? settings = null,
+        PluginConfiguration? watermarkConfig = null)
     {
+        var config = settings ?? StreamingRuntime.Config;
         var (chosenSite, chosenId) = Split(preferred);
-        if (IsEnabled(chosenSite) && sources.TryGetValue(chosenSite, out var chosen) && health.Usable(chosen.Id))
+        if (IsEnabled(chosenSite, config) && sources.TryGetValue(chosenSite, out var chosen) && health.Usable(chosen.Id))
         {
             try
             {
-                var videos = await chosen.ResolveDubAsync(chosenId, ct);
+                var videos = await FilterReachableDubVideosAsync(chosen.Id, await chosen.ResolveDubAsync(chosenId, ct), ct);
                 if (videos.Count > 0) return new(preferred, videos);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested && IsSiteFailure(ex))
@@ -84,9 +97,9 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
             }
         }
         if (number is not > 0) return null;
-        var pluginCfg = Plugin.Instance?.Configuration;
+        var pluginCfg = watermarkConfig ?? Plugin.Instance?.Configuration;
         var others = OrderByWatermarkAndSpeed(
-            ordered.Where(p => p.Id != chosenSite && IsEnabled(p.Id) && health.Usable(p.Id)),
+            ordered.Where(p => p.Id != chosenSite && IsEnabled(p.Id, config) && health.Usable(p.Id)),
             pluginCfg);
         foreach (var source in others)
         {
@@ -97,7 +110,7 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
                 if (exact.Length != 1) continue;
                 var same = (await EpisodesAsync(source, exact[0].Id, anime, ct)).Where(e => e.Number == number).ToArray();
                 if (same.Length != 1) continue;
-                var videos = await source.ResolveDubAsync(same[0].Id, ct);
+                var videos = await FilterReachableDubVideosAsync(source.Id, await source.ResolveDubAsync(same[0].Id, ct), ct);
                 if (videos.Count > 0) return new(Key(source.Id, same[0].Id), videos);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested && IsSiteFailure(ex))
@@ -106,6 +119,80 @@ public sealed class SourceRegistry(IEnumerable<IAnimeSource> providers, VideoHea
             }
         }
         return null;
+    }
+
+    private async Task<IReadOnlyList<ResolvedVideo>> FilterReachableDubVideosAsync(
+        string sourceId,
+        IReadOnlyList<ResolvedVideo> videos,
+        CancellationToken ct)
+    {
+        if (videos.Count == 0 || (DubReachabilityProbe is null && http is null))
+        {
+            return videos;
+        }
+
+        for (var i = 0; i < videos.Count; i++)
+        {
+            if (ct.IsCancellationRequested)
+            {
+                break;
+            }
+
+            var video = videos[i];
+            if (await IsDubVideoReachableAsync(sourceId, video, ct))
+            {
+                return i == 0 ? videos : videos.Skip(i).ToArray();
+            }
+        }
+
+        return [];
+    }
+
+    private async Task<bool> IsDubVideoReachableAsync(string sourceId, ResolvedVideo video, CancellationToken ct)
+    {
+        using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        probeCts.CancelAfter(DubProbeTimeout);
+        try
+        {
+            if (DubReachabilityProbe is not null)
+            {
+                return await DubReachabilityProbe(video, probeCts.Token);
+            }
+
+            if (http is null)
+            {
+                return true;
+            }
+
+            using var response = await http.OpenAsync(
+                video.Url,
+                media: true,
+                probeCts.Token,
+                range: video.Hls ? null : "bytes=0-1",
+                head: false,
+                headers: video.Headers,
+                open: video.Hls);
+            if (response.IsSuccessStatusCode)
+            {
+                return true;
+            }
+
+            logger?.LogDebug(
+                "StreamHub dub probe rejected {Source} host {Host} with HTTP {Status}; trying fallback.",
+                sourceId,
+                video.Url.IdnHost,
+                (int)response.StatusCode);
+            return false;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && IsSiteFailure(ex))
+        {
+            logger?.LogDebug(
+                "StreamHub dub probe failed for {Source} host {Host} ({ErrorType}); trying fallback.",
+                sourceId,
+                video.Url.IdnHost,
+                ex.GetType().Name);
+            return false;
+        }
     }
     public string Name(string key) => Get(key, out _).Name;
 

@@ -8,7 +8,11 @@ namespace Jellyfin.Plugin.StreamHub.Tests;
 
 public class WatermarkPolicyTests
 {
-    private sealed class FakeAnimeSource(string id, string name, Func<string, IReadOnlyList<ResolvedVideo>> resolve) : IAnimeSource
+    private sealed class FakeAnimeSource(
+        string id,
+        string name,
+        Func<string, IReadOnlyList<ResolvedVideo>> resolve,
+        Func<string, IReadOnlyList<ResolvedVideo>>? resolveDub = null) : IAnimeSource
     {
         public string Id => id;
         public string Name => name;
@@ -22,7 +26,7 @@ public class WatermarkPolicyTests
             Task.FromResult(resolve(episodeId));
 
         public Task<IReadOnlyList<ResolvedVideo>> ResolveDubAsync(string episodeId, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<ResolvedVideo>>([]);
+            Task.FromResult(resolveDub is null ? [] : resolveDub(episodeId));
     }
 
     [Fact]
@@ -136,5 +140,124 @@ public class WatermarkPolicyTests
 
         SourceRegistry.Split(playback.Key).Provider.Should().Be("zoko");
         playback.Videos[0].Url.Host.Should().Be("cdn.hianime.at");
+    }
+
+    [Fact]
+    public async Task TryResolveDubAsync_ShouldFallThroughWhenPrimaryDubUrlIsUnreachable()
+    {
+        var streamingCfg = new StreamingConfiguration
+        {
+            EnableStreamingChannels = true,
+            EnableHiAnime = true,
+            EnableAnimeGg = true
+        };
+        var policyCfg = new PluginConfiguration { DeprioritizeWatermarkedSources = false };
+
+        var zoko = new FakeAnimeSource(
+            "zoko",
+            "HiAnime",
+            _ => [],
+            _ => [new ResolvedVideo(new Uri("https://hls.dramahot.top/dead.m3u8"), "1080p", new Dictionary<string, string>(), false, Hls: true)]);
+        var animeGg = new FakeAnimeSource(
+            "animegg",
+            "AnimeGG",
+            _ => [],
+            _ => [new ResolvedVideo(new Uri("https://cdn.animegg.example/dub.mp4"), "1080p", new Dictionary<string, string>(), false, Hls: false)]);
+
+        using var registry = new SourceRegistry([zoko, animeGg])
+        {
+            DubReachabilityProbe = (video, _) => Task.FromResult(video.Url.Host != "hls.dramahot.top")
+        };
+        var anime = new Anime(102, "Dub Fallback Show", [], 2024, "Overview", null, 24, false, [], MalId: 202, AvailableEpisodes: 12);
+
+        var playback = await registry.TryResolveDubAsync(
+            anime,
+            1,
+            SourceRegistry.Key("zoko", "ep-1"),
+            CancellationToken.None,
+            settings: streamingCfg,
+            watermarkConfig: policyCfg);
+
+        playback.Should().NotBeNull();
+        SourceRegistry.Split(playback!.Key).Provider.Should().Be("animegg");
+        playback.Videos[0].Url.Host.Should().Be("cdn.animegg.example");
+    }
+
+    [Fact]
+    public async Task TryResolveDubAsync_ShouldReturnNullWhenAllDubCandidatesAreUnreachable()
+    {
+        var streamingCfg = new StreamingConfiguration
+        {
+            EnableStreamingChannels = true,
+            EnableHiAnime = true,
+            EnableAnimeGg = true
+        };
+        var policyCfg = new PluginConfiguration { DeprioritizeWatermarkedSources = false };
+
+        var zoko = new FakeAnimeSource(
+            "zoko",
+            "HiAnime",
+            _ => [],
+            _ => [new ResolvedVideo(new Uri("https://hls.dramahot.top/dead.m3u8"), "1080p", new Dictionary<string, string>(), false, Hls: true)]);
+        var animeGg = new FakeAnimeSource(
+            "animegg",
+            "AnimeGG",
+            _ => [],
+            _ => [new ResolvedVideo(new Uri("https://dead.animegg.example/dub.mp4"), "1080p", new Dictionary<string, string>(), false, Hls: false)]);
+
+        using var registry = new SourceRegistry([zoko, animeGg])
+        {
+            DubReachabilityProbe = (_, _) => Task.FromResult(false)
+        };
+        var anime = new Anime(103, "All Dead Dubs", [], 2024, "Overview", null, 24, false, [], MalId: 203, AvailableEpisodes: 12);
+
+        var playback = await registry.TryResolveDubAsync(
+            anime,
+            1,
+            SourceRegistry.Key("zoko", "ep-1"),
+            CancellationToken.None,
+            settings: streamingCfg,
+            watermarkConfig: policyCfg);
+
+        playback.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TryResolveDubAsync_ShouldSkipDeadFirstVideoAndKeepReachableBackup()
+    {
+        var streamingCfg = new StreamingConfiguration
+        {
+            EnableStreamingChannels = true,
+            EnableHiAnime = true
+        };
+        var policyCfg = new PluginConfiguration { DeprioritizeWatermarkedSources = false };
+
+        var zoko = new FakeAnimeSource(
+            "zoko",
+            "HiAnime",
+            _ => [],
+            _ =>
+            [
+                new ResolvedVideo(new Uri("https://hls.dramahot.top/dead-1080.m3u8"), "1080p", new Dictionary<string, string>(), false, Hls: true),
+                new ResolvedVideo(new Uri("https://live.cdn.example/live-720.m3u8"), "720p", new Dictionary<string, string>(), false, Hls: true)
+            ]);
+
+        using var registry = new SourceRegistry([zoko])
+        {
+            DubReachabilityProbe = (video, _) => Task.FromResult(video.Url.Host == "live.cdn.example")
+        };
+        var anime = new Anime(104, "Multi Quality Dub", [], 2024, "Overview", null, 24, false, [], MalId: 204, AvailableEpisodes: 12);
+
+        var playback = await registry.TryResolveDubAsync(
+            anime,
+            1,
+            SourceRegistry.Key("zoko", "ep-1"),
+            CancellationToken.None,
+            settings: streamingCfg,
+            watermarkConfig: policyCfg);
+
+        playback.Should().NotBeNull();
+        playback!.Videos.Should().HaveCount(1);
+        playback.Videos[0].Url.Host.Should().Be("live.cdn.example");
     }
 }
