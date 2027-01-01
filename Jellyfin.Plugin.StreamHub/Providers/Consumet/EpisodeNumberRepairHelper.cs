@@ -26,8 +26,8 @@ namespace Jellyfin.Plugin.StreamHub.Providers.Consumet;
 /// </summary>
 internal static partial class EpisodeNumberRepairHelper
 {
-    private const int MaxRefreshesPerRun = 250;
-    private const int MaxRefreshConcurrency = 2;
+    private const int MaxRefreshesPerRun = 500;
+    private const int MaxRefreshConcurrency = 3;
 
     [GeneratedRegex(@"(?:^|[\s._\-\[\(])S(?<season>\d{1,2})[\s._\-]*E(?<ep>\d{1,3})(?:$|[\s._\-\]\)])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SeasonEpisodeRx();
@@ -232,8 +232,19 @@ internal static partial class EpisodeNumberRepairHelper
                 var missingNumbers = ep.ParentIndexNumber is null || ep.IndexNumber is null;
                 var falselyLocked = ep.IsLocked;
                 var hasParsed = TryParseSeasonEpisode(ep.Path, out var parsedSeason, out var parsedEpisode);
-                var showTitle = ep.SeriesName;
-                var seriesImdbId = ResolveSeriesImdbId(ep, seriesImdbCache);
+                var missingSeriesLink = ep.SeriesId == Guid.Empty;
+                var missingSeasonLink = ep.SeasonId == Guid.Empty;
+                Series? parentSeries = null;
+                Season? parentSeason = null;
+                if (missingSeriesLink || missingSeasonLink)
+                {
+                    TryResolveParentSeriesAndSeason(ep, libraryManager, out parentSeries, out parentSeason);
+                }
+
+                var canRepairLink = (missingSeriesLink && parentSeries != null && parentSeries.Id != Guid.Empty) ||
+                                    (missingSeasonLink && parentSeason != null && parentSeason.Id != Guid.Empty);
+                var showTitle = parentSeries?.Name ?? ep.SeriesName;
+                var seriesImdbId = ResolveSeriesImdbId(ep, libraryManager, seriesImdbCache, parentSeries);
 
                 var dbHasPoisonedImdb = !string.IsNullOrWhiteSpace(seriesImdbId) &&
                     ep.ProviderIds != null &&
@@ -251,6 +262,7 @@ internal static partial class EpisodeNumberRepairHelper
 
                 // Skip healthy episodes and avoid rclone NFO I/O for missingPlot-only episodes.
                 var hasStructuralDefect = (missingNumbers && hasParsed) ||
+                                          canRepairLink ||
                                           falselyLocked ||
                                           badTitle ||
                                           dbHasPoisonedImdb ||
@@ -303,10 +315,12 @@ internal static partial class EpisodeNumberRepairHelper
                 var hadPoisonedSeriesImdb = dbHasPoisonedImdb || nfoRemovedImdb;
                 var needsDbEdit = falselyLocked ||
                                   (missingNumbers && hasParsed) ||
+                                  canRepairLink ||
                                   dbHasPoisonedImdb ||
                                   dbHasPrefixedTitle ||
                                   nfoModified;
                 var needsRefresh = (missingNumbers && hasParsed) ||
+                                   canRepairLink ||
                                    badTitle ||
                                    missingPlot ||
                                    hadPoisonedSeriesImdb ||
@@ -321,6 +335,7 @@ internal static partial class EpisodeNumberRepairHelper
                 if (needsDbEdit)
                 {
                     ep.IsLocked = false;
+                    ApplyParentLinkageRepair(ep, parentSeries, parentSeason);
                     if (missingNumbers && hasParsed)
                     {
                         ep.ParentIndexNumber = parsedSeason;
@@ -338,13 +353,14 @@ internal static partial class EpisodeNumberRepairHelper
                         ep.ProviderIds.Remove(nameof(MetadataProvider.Imdb));
                     }
 
-                    await libraryManager.UpdateItemAsync(ep, ep.GetParent(), ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+                    var updateParent = (BaseItem?)parentSeason ?? (BaseItem?)parentSeries ?? ep.GetParent();
+                    await libraryManager.UpdateItemAsync(ep, updateParent, ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
                     repaired++;
                 }
 
                 if (needsRefresh && providerManager != null && directoryService != null)
                 {
-                    if ((missingNumbers && hasParsed) || badTitle)
+                    if ((missingNumbers && hasParsed) || badTitle || canRepairLink)
                     {
                         urgentRefresh.Add((ep, true));
                     }
@@ -406,9 +422,10 @@ internal static partial class EpisodeNumberRepairHelper
         return repaired;
     }
 
-    private static string? ResolveSeriesImdbId(Episode ep, Dictionary<string, string?> cache)
+    private static string? ResolveSeriesImdbId(Episode ep, ILibraryManager libraryManager, Dictionary<string, string?> cache, Series? parentSeries = null)
     {
-        var direct = ep.Series?.GetProviderId(MetadataProvider.Imdb)?.Trim();
+        var series = parentSeries ?? (ep.SeriesId != Guid.Empty ? libraryManager.GetItemById(ep.SeriesId) as Series : null);
+        var direct = series?.GetProviderId(MetadataProvider.Imdb)?.Trim();
         if (!string.IsNullOrWhiteSpace(direct))
         {
             return direct;

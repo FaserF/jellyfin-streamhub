@@ -212,7 +212,7 @@ internal static class AnimeNfoBuilder
 
         return System.Text.RegularExpressions.Regex.IsMatch(
             t,
-            @"^(?:Episode|Folge|Ep\.?)\s*\d+$|^S\d{1,2}E\d{1,3}$|-\s*S\d{1,2}E\d{1,3}\s*-\s*(?:Episode|Folge|Ep\.?)\s*\d+$",
+            @"^(?:Episode|Folge|Ep\.?)\s*\d+$|^S\d{1,2}E\d{1,3}$|-\s*S\d{1,2}E\d{1,3}(?:\s*-\s*(?:Episode|Folge|Ep\.?)\s*\d+)?$",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     }
 

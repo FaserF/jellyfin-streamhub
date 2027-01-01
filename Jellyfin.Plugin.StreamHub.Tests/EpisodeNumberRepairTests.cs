@@ -1,7 +1,17 @@
+using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using FluentAssertions;
 using Jellyfin.Plugin.StreamHub.Providers.Consumet;
 using Jellyfin.Plugin.StreamHub.Services;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Providers;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Xunit;
 
 namespace Jellyfin.Plugin.StreamHub.Tests;
@@ -145,6 +155,121 @@ public class EpisodeNumberRepairTests
             content.Should().Contain("<title>How to Get Stronger</title>");
             content.Should().NotContain("tt21209876");
             content.Should().Contain("<uniqueid type=\"tmdb\">5153225</uniqueid>");
+        }
+        finally
+        {
+            Directory.Delete(tmpDir, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("I Shall Survive Using Potions! - S01E05", "I Shall Survive Using Potions!", true)]
+    [InlineData("Bottom-Tier Character Tomozaki - S01E01", "Bottom-Tier Character Tomozaki", true)]
+    [InlineData("Perks of Reincarnation, Please!", "I Shall Survive Using Potions!", false)]
+    public void IsGenericOrBrokenEpisodeTitle_ShouldDetectBareTrailingEpisodeCode(string title, string showTitle, bool expected)
+    {
+        AnimeNfoBuilder.IsGenericOrBrokenEpisodeTitle(title, showTitle).Should().Be(expected);
+    }
+
+    [Fact]
+    public void TryResolveParentSeriesAndSeason_And_ApplyParentLinkageRepair_ShouldRestoreOrphanedIdsAndNames()
+    {
+        var seriesId = Guid.NewGuid();
+        var seasonId = Guid.NewGuid();
+        var series = new Series { Id = seriesId, Name = "Harem in the Labyrinth of Another World" };
+        var season = new Season { Id = seasonId, Name = "Season 01", ParentId = seriesId, SeriesId = seriesId };
+        var ep = new Episode
+        {
+            Id = Guid.NewGuid(),
+            ParentId = seasonId,
+            SeriesId = Guid.Empty,
+            SeasonId = Guid.Empty,
+            SeriesName = string.Empty,
+            SeasonName = string.Empty
+        };
+
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemById(seasonId)).Returns(season);
+        library.Setup(l => l.GetItemById(seriesId)).Returns(series);
+
+        var resolved = EpisodeNumberRepairHelper.TryResolveParentSeriesAndSeason(ep, library.Object, out var outSeries, out var outSeason);
+        resolved.Should().BeTrue();
+        outSeries.Should().BeSameAs(series);
+        outSeason.Should().BeSameAs(season);
+
+        var changed = EpisodeNumberRepairHelper.ApplyParentLinkageRepair(ep, outSeries, outSeason);
+        changed.Should().BeTrue();
+        ep.SeriesId.Should().Be(seriesId);
+        ep.SeasonId.Should().Be(seasonId);
+        ep.SeriesName.Should().Be(series.Name);
+        ep.SeasonName.Should().Be(season.Name);
+    }
+
+    [Fact]
+    public async Task RepairMissingEpisodeNumbersInDbAsync_ShouldRepairOrphanedLinksAndNumbersAndTriggerUrgentRefresh()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"streamhub-eplink-{Path.GetRandomFileName()}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var strmPath = Path.Combine(tmpDir, "Harem - S01E01.strm");
+            File.WriteAllText(strmPath, "http://127.0.0.1:8096/StreamHub/DirectStream/anime/127090/1");
+
+            var seriesId = Guid.NewGuid();
+            var seasonId = Guid.NewGuid();
+            var series = new Series { Id = seriesId, Name = "Harem in the Labyrinth of Another World" };
+            var season = new Season { Id = seasonId, Name = "Season 01", ParentId = seriesId, SeriesId = seriesId };
+            var ep = new Episode
+            {
+                Id = Guid.NewGuid(),
+                Name = "Harem - S01E01",
+                Path = strmPath,
+                ParentId = seasonId,
+                SeriesId = Guid.Empty,
+                SeasonId = Guid.Empty,
+                ParentIndexNumber = null,
+                IndexNumber = null
+            };
+
+            var library = new Mock<ILibraryManager>();
+            library.Setup(l => l.GetItemById(seasonId)).Returns(season);
+            library.Setup(l => l.GetItemById(seriesId)).Returns(series);
+            library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>()))
+                .Returns(new List<BaseItem> { ep });
+            Episode? updatedEp = null;
+            BaseItem? updatedParent = null;
+            library.Setup(l => l.UpdateItemAsync(It.IsAny<BaseItem>(), It.IsAny<BaseItem>(), It.IsAny<ItemUpdateType>(), It.IsAny<CancellationToken>()))
+                .Callback<BaseItem, BaseItem, ItemUpdateType, CancellationToken>((item, parent, _, _) =>
+                {
+                    updatedEp = item as Episode;
+                    updatedParent = parent;
+                })
+                .Returns(Task.CompletedTask);
+
+            MetadataRefreshOptions? capturedOpts = null;
+            var provider = new Mock<IProviderManager>();
+            provider.Setup(p => p.RefreshSingleItem(It.IsAny<BaseItem>(), It.IsAny<MetadataRefreshOptions>(), It.IsAny<CancellationToken>()))
+                .Callback<BaseItem, MetadataRefreshOptions, CancellationToken>((_, opts, _) => capturedOpts = opts)
+                .ReturnsAsync(ItemUpdateType.MetadataEdit);
+
+            var dirService = new Mock<IDirectoryService>();
+
+            var repaired = await EpisodeNumberRepairHelper.RepairMissingEpisodeNumbersInDbAsync(
+                library.Object,
+                NullLogger.Instance,
+                CancellationToken.None,
+                provider.Object,
+                dirService.Object);
+
+            repaired.Should().Be(1);
+            updatedEp.Should().NotBeNull();
+            updatedEp!.SeriesId.Should().Be(seriesId);
+            updatedEp.SeasonId.Should().Be(seasonId);
+            updatedEp.ParentIndexNumber.Should().Be(1);
+            updatedEp.IndexNumber.Should().Be(1);
+            updatedParent.Should().BeSameAs(season);
+            capturedOpts.Should().NotBeNull();
+            capturedOpts!.ReplaceAllMetadata.Should().BeTrue();
         }
         finally
         {
