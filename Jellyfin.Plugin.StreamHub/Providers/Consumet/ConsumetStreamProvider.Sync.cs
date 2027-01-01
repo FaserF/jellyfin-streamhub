@@ -197,7 +197,13 @@ public partial class ConsumetStreamProvider
                     var resolvedTvRoot = string.Equals(targetBaseDir, context.StorageRoot, StringComparison.OrdinalIgnoreCase)
                         ? AnimeStorageLinker.ResolveTvStorageRoot(targetBaseDir)
                         : targetBaseDir;
-                    var probeTvDir = ResolveShowDir(resolvedTvRoot, safeTitle, tvDirIndex);
+                    var localHygieneRoots = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config);
+                    var slugTitle = System.Text.RegularExpressions.Regex.Replace(showSlug, @"-\d+$", string.Empty).Replace('-', ' ').Trim();
+                    var probeTvDir = CanonicalTvRootHelper.FindCanonicalSeriesDir(localHygieneRoots, null, showTitle, null)
+                        ?? (slugTitle.Length >= 4 && !string.Equals(slugTitle, showTitle, StringComparison.OrdinalIgnoreCase)
+                            ? CanonicalTvRootHelper.FindCanonicalSeriesDir(localHygieneRoots, null, slugTitle, null)
+                            : null)
+                        ?? ResolveShowDir(resolvedTvRoot, safeTitle, tvDirIndex);
                     var moviesRoot = AnimeStorageLinker.ResolveMoviesStorageRoot(context.StorageRoot);
                     var probeMovieDir = ResolveMovieDir(moviesRoot, safeTitle);
                     var canBeMovie = info.Episodes.Count <= 2;
@@ -278,21 +284,22 @@ public partial class ConsumetStreamProvider
                         episodeOffset = dynOffset;
                         isDynamicSpecial = dynSpecial;
                         safeTitle = Sanitize(showTitle);
-                        var localRoots = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config);
                         var canonicalDir = CanonicalTvRootHelper.FindCanonicalSeriesDir(
-                            localRoots,
+                            localHygieneRoots,
                             new CanonicalTvRootHelper.SeriesIds(enriched.TmdbId, enriched.TvdbId, enriched.ImdbId, null),
                             enriched.Title ?? showTitle,
-                            enriched.Year);
+                            enriched.Year)
+                            ?? (slugTitle.Length >= 4
+                                ? CanonicalTvRootHelper.FindCanonicalSeriesDir(localHygieneRoots, null, slugTitle, enriched.Year)
+                                : null);
                         probeTvDir = canonicalDir ?? ResolveShowDir(resolvedTvRoot, safeTitle, tvDirIndex);
                         probeMovieDir = ResolveMovieDir(moviesRoot, safeTitle);
                         needsEnrich = CheckNeedsEnrich(probeTvDir, probeMovieDir, seasonNumber, isMovieEnriched);
                     }
                     else if (nfoHints is not null)
                     {
-                        var localRootsFallback = CanonicalTvRootHelper.GetLocalHygieneTvRoots(config);
                         var canonicalFallback = CanonicalTvRootHelper.FindCanonicalSeriesDir(
-                            localRootsFallback,
+                            localHygieneRoots,
                             new CanonicalTvRootHelper.SeriesIds(nfoHints.TmdbId, nfoHints.TvdbId, nfoHints.ImdbId, null),
                             showTitle,
                             nfoHints.Year);
