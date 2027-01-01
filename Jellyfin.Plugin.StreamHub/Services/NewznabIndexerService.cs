@@ -220,7 +220,7 @@ public partial class NewznabIndexerService
 
                 var category = isMovie ? "2040" : "5070";
                 var sNum = season ?? 1;
-                var hasDub = HasVerifiedDub(info);
+                var hasDub = await HasVerifiedDubOrProbeAsync(info, config, cancellationToken).ConfigureAwait(false);
                 if (!isMovie && !episode.HasValue && info.Episodes.Count > 1)
                 {
                     var packToken = EncodeToken(new NzbPayloadToken(
