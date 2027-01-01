@@ -199,6 +199,24 @@ public partial class StreamRequestService
             return "moviestv";
         }
 
+        if (string.Equals(preferredProvider, "direct-anime", StringComparison.OrdinalIgnoreCase))
+        {
+            if (int.TryParse(resolvedSlugs.FirstOrDefault(), out var existingAniListId) && existingAniListId > 0) return "direct-anime";
+            var hitId = (_aniListCatalog != null && config.Streaming.EnableStreamingChannels && SourceRegistry.AnyEnabled)
+                ? await TryResolveDirectAnimeIdAsync(title, cancellationToken).ConfigureAwait(false)
+                : null;
+            if (hitId is not null) { resolvedSlugs.Clear(); resolvedSlugs.Add(hitId); return "direct-anime"; }
+        }
+
+        if (string.Equals(preferredProvider, "consumet", StringComparison.OrdinalIgnoreCase))
+        {
+            var forcedSlugs = await ResolveConsumetFranchiseSlugsAsync(title, config, cancellationToken).ConfigureAwait(false);
+            if (forcedSlugs.Count > 0) { resolvedSlugs.Clear(); resolvedSlugs.AddRange(forcedSlugs); }
+            await ConfigGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try { MergeConsumetSlugs(config, resolvedSlugs); Plugin.Instance?.SaveConfiguration(); return "consumet"; }
+            finally { ConfigGate.Release(); }
+        }
+
         var isBuiltIn = title.Contains("One Piece", StringComparison.OrdinalIgnoreCase)
             || title.Contains("One Pace", StringComparison.OrdinalIgnoreCase)
             || title.Contains("Naruto", StringComparison.OrdinalIgnoreCase)
@@ -213,20 +231,12 @@ public partial class StreamRequestService
                 && _aniListCatalog != null
                 && !string.Equals(mediaType, "movie", StringComparison.OrdinalIgnoreCase))
             {
-                try
+                var hitId = await TryResolveDirectAnimeIdAsync(title, cancellationToken).ConfigureAwait(false);
+                if (hitId is not null)
                 {
-                    var aniPage = await _aniListCatalog.BrowseAsync("search", 1, cancellationToken, title).ConfigureAwait(false);
-                    var hit = aniPage.Items.FirstOrDefault(a => a.AvailableEpisodes is > 0 && DirectArrHelper.IsTitleMatch(title, a.Title));
-                    if (hit is not null)
-                    {
-                        resolvedSlugs.Clear();
-                        resolvedSlugs.Add(hit.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                        return "direct-anime";
-                    }
-                }
-                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    _logger.LogDebug(ex, "Native AniList lookup failed for request '{Title}'", LogSanitizer.Sanitize(title));
+                    resolvedSlugs.Clear();
+                    resolvedSlugs.Add(hitId);
+                    return "direct-anime";
                 }
             }
 
@@ -283,19 +293,7 @@ public partial class StreamRequestService
             else
             {
                 matchedProvider = "consumet";
-                config.EnableConsumet = true;
-                var existing = (config.ConsumetSubscribedShows ?? string.Empty)
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .ToList();
-                foreach (var s in resolvedSlugs)
-                {
-                    if (!existing.Contains(s, StringComparer.OrdinalIgnoreCase))
-                    {
-                        existing.Add(s);
-                    }
-                }
-
-                config.ConsumetSubscribedShows = string.Join(",", existing);
+                MergeConsumetSlugs(config, resolvedSlugs);
             }
 
             Plugin.Instance?.SaveConfiguration();

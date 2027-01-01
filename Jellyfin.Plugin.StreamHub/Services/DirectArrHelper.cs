@@ -87,7 +87,7 @@ internal static partial class DirectArrHelper
 
                 var excludedTokens = ParseExcludedTokens(config.ConsumetExcludedShows);
                 using var dubBudgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                dubBudgetCts.CancelAfter(TimeSpan.FromSeconds(8));
+                dubBudgetCts.CancelAfter(TimeSpan.FromSeconds(5));
                 var dubChecksDone = 0;
                 foreach (var a in ranked)
                 {
@@ -109,7 +109,15 @@ internal static partial class DirectArrHelper
                     if (dubChecksDone < 2 && !dubBudgetCts.IsCancellationRequested)
                     {
                         dubChecksDone++;
-                        hasDub = await HasVerifiedDubAsync(a, epNum, animeSources, logger, dubBudgetCts.Token).ConfigureAwait(false);
+                        try
+                        {
+                            hasDub = await HasVerifiedDubAsync(a, epNum, animeSources, logger, dubBudgetCts.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                        {
+                            logger.LogDebug("DirectArrHelper dub budget expired for AniList {Id}; defaulting to sub tags.", a.Id);
+                            hasDub = false;
+                        }
                     }
                     if (!episode.HasValue)
                     {

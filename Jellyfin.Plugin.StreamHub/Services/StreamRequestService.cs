@@ -437,4 +437,41 @@ public partial class StreamRequestService
 
         return rescued;
     }
+
+    private async Task<string?> TryResolveDirectAnimeIdAsync(string title, CancellationToken cancellationToken)
+    {
+        if (_aniListCatalog == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var aniPage = await _aniListCatalog.BrowseAsync("search", 1, cancellationToken, title).ConfigureAwait(false);
+            var hit = aniPage.Items.FirstOrDefault(a => a.AvailableEpisodes is > 0 && DirectArrHelper.IsTitleMatch(title, a.Title));
+            return hit?.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogDebug(ex, "Native AniList lookup failed for request '{Title}'", LogSanitizer.Sanitize(title));
+            return null;
+        }
+    }
+
+    private static void MergeConsumetSlugs(PluginConfiguration config, IEnumerable<string> slugs)
+    {
+        config.EnableConsumet = true;
+        var existing = (config.ConsumetSubscribedShows ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
+        foreach (var s in slugs)
+        {
+            if (!existing.Contains(s, StringComparer.OrdinalIgnoreCase))
+            {
+                existing.Add(s);
+            }
+        }
+
+        config.ConsumetSubscribedShows = string.Join(",", existing);
+    }
 }

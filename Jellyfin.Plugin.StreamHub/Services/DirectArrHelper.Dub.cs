@@ -50,7 +50,7 @@ internal static partial class DirectArrHelper
         try
         {
             using var dubCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            dubCts.CancelAfter(TimeSpan.FromSeconds(10));
+            dubCts.CancelAfter(TimeSpan.FromSeconds(5));
             var matches = await animeSources.SearchAsync(anime, dubCts.Token).ConfigureAwait(false);
             foreach (var match in matches.Where(m => m.Titles.Count > 0))
             {
