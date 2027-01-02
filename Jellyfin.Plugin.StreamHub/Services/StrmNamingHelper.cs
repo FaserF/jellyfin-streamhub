@@ -22,6 +22,22 @@ public static class StrmNamingHelper
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
 
+    private static readonly Regex FilenameTitleTagRegex = new(
+        @"(?i)<title>\s*[^<]*(?:\[STRM\]|\[WEBDL|\[Bluray|\[HDTV|\[Dual Audio\]|\[AnimeKai)[^<]*</title>",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        TimeSpan.FromSeconds(1));
+
+    private static readonly Regex TaggedSuffixStripRegex = new(
+        @"(?i)(?:\s*\[(?:WEBDL[^\]]*|Bluray[^\]]*|HDTV[^\]]*|Dual Audio|EN|STRM)\])+\s*$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// Returns true if an NFO document's &lt;title&gt; contains release/STRM tags (e.g. written by Jellyfin from a raw filename).
+    /// </summary>
+    public static bool HasFilenameLikeNfoTitle(string? nfoXml) =>
+        !string.IsNullOrWhiteSpace(nfoXml) && FilenameTitleTagRegex.IsMatch(nfoXml);
+
     private static readonly string[] CompanionSuffixes =
     [
         ".nfo",
@@ -206,7 +222,81 @@ public static class StrmNamingHelper
             renamedCount++;
         }
 
+        renamedCount += AdoptOrphanedUntaggedNfosInDirectory(dir, dryRun);
         return renamedCount;
+    }
+
+    /// <summary>
+    /// Repairs orphaned untagged .nfo files paired with already-tagged .strm files when the tagged .nfo
+    /// is missing or has a filename-like &lt;title&gt; (e.g. "[WEBDL-1080p][Dual Audio][STRM]").
+    /// </summary>
+    public static int AdoptOrphanedUntaggedNfosInDirectory(string dir, bool dryRun = false)
+    {
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir) || !IsAllowedRetroactiveRenamePath(dir))
+        {
+            return 0;
+        }
+
+        var fixedCount = 0;
+        List<string> taggedStrms;
+        try
+        {
+            taggedStrms = Directory.EnumerateFiles(dir, "*.strm", SearchOption.AllDirectories)
+                .Where(f => StrmTagRegex.IsMatch(Path.GetFileNameWithoutExtension(f)))
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+
+        foreach (var strmPath in taggedStrms)
+        {
+            var parent = Path.GetDirectoryName(strmPath);
+            if (string.IsNullOrEmpty(parent)) continue;
+
+            var taggedBase = Path.GetFileNameWithoutExtension(strmPath);
+            var untaggedBase = TaggedSuffixStripRegex.Replace(taggedBase, string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(untaggedBase) || string.Equals(untaggedBase, taggedBase, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var orphanNfo = Path.Combine(parent, $"{untaggedBase}.nfo");
+            if (!File.Exists(orphanNfo) || File.Exists(Path.Combine(parent, $"{untaggedBase}.strm")))
+            {
+                continue;
+            }
+
+            var targetNfo = Path.Combine(parent, $"{taggedBase}.nfo");
+            try
+            {
+                var orphanText = File.ReadAllText(orphanNfo);
+                if (HasFilenameLikeNfoTitle(orphanText))
+                {
+                    continue;
+                }
+
+                var shouldReplace = !File.Exists(targetNfo) || HasFilenameLikeNfoTitle(File.ReadAllText(targetNfo));
+                if (!shouldReplace)
+                {
+                    continue;
+                }
+
+                if (!dryRun)
+                {
+                    File.Move(orphanNfo, targetNfo, overwrite: true);
+                }
+
+                fixedCount++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+        }
+
+        return fixedCount;
     }
 
     private static void MoveCompanionFiles(string parentDir, string oldBase, string newBase)

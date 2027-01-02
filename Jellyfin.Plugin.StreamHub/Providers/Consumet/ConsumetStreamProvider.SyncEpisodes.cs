@@ -104,11 +104,22 @@ public partial class ConsumetStreamProvider
                         ConsumetEpisodeFallbackEnricher.CleanupDuplicateEpisodeFiles(writeDir, seasonNumber, effectiveEpNum, fileNameBase, hasDub && config.EnableMultiVersionFiles);
 
                         var splitMulti = hasDub && config.EnableMultiVersionFiles;
-                        var dubNfo = Path.Combine(writeDir, $"{fileNameBase} - [English (Dub)].nfo");
-                        var subNfo = Path.Combine(writeDir, $"{fileNameBase} - [Japanese (Sub)].nfo");
-                        var targetNfoForCheck = splitMulti ? subNfo : nfoFile;
+                        var allowRenameInPlace = Services.StrmNamingHelper.IsAllowedRetroactiveRenamePath(writeDir);
+                        var keepUntagged = !splitMulti && !allowRenameInPlace && File.Exists(strmFile);
+                        var singleBase = keepUntagged
+                            ? fileNameBase
+                            : Services.StrmNamingHelper.BuildTaggedStrmBaseName(fileNameBase, hasDub, hasSub: true);
+                        var dubBase = Services.StrmNamingHelper.BuildTaggedStrmBaseName($"{fileNameBase} - [English (Dub)]", hasDub: true, hasSub: true);
+                        var subBase = Services.StrmNamingHelper.BuildTaggedStrmBaseName($"{fileNameBase} - [Japanese (Sub)]", hasDub: false, hasSub: true);
+                        var targetSingleNfo = Path.Combine(writeDir, $"{singleBase}.nfo");
+                        var dubNfo = Path.Combine(writeDir, $"{dubBase}.nfo");
+                        var subNfo = Path.Combine(writeDir, $"{subBase}.nfo");
+                        var targetNfoForCheck = splitMulti ? subNfo : targetSingleNfo;
                         var existingTargetNfoText = await TryReadTextAsync(targetNfoForCheck, cancellationToken).ConfigureAwait(false);
+                        var existingTitleLooksLikeFilename = existingTargetNfoText != null &&
+                            Services.StrmNamingHelper.HasFilenameLikeNfoTitle(existingTargetNfoText);
                         var existingEpNfoIncomplete = existingTargetNfoText == null ||
+                            existingTitleLooksLikeFilename ||
                             existingTargetNfoText.Contains("<lockdata>false</lockdata>", StringComparison.OrdinalIgnoreCase) ||
                             existingTargetNfoText.Contains("<plot />", StringComparison.OrdinalIgnoreCase) ||
                             existingTargetNfoText.Contains("<plot></plot>", StringComparison.OrdinalIgnoreCase) ||
@@ -119,6 +130,7 @@ public partial class ConsumetStreamProvider
                         var hasMeaningfulEpMeta = hasBetterEpMeta || !epTitleIsGeneric || !string.IsNullOrWhiteSpace(epPlot);
                         var needNfoWrite = hasMeaningfulEpMeta && (
                             existingTargetNfoText == null ||
+                            existingTitleLooksLikeFilename ||
                             (existingEpNfoIncomplete && (hasBetterEpMeta || enriched != null)) ||
                             (splitMulti && (!File.Exists(dubNfo) || !File.Exists(subNfo))));
                         if (needNfoWrite)
@@ -126,6 +138,11 @@ public partial class ConsumetStreamProvider
                             var existingNfoText = enriched == null
                                 ? await TryReadTextAsync(nfoFile, cancellationToken).ConfigureAwait(false)
                                 : null;
+                            if (existingNfoText != null && Services.StrmNamingHelper.HasFilenameLikeNfoTitle(existingNfoText))
+                            {
+                                existingNfoText = null;
+                            }
+
                             var epNfo = existingNfoText
                                 ?? AnimeStorageLinker.BuildEpisodeNfo(
                                     epTitle,
@@ -142,13 +159,19 @@ public partial class ConsumetStreamProvider
                                 await AnimeStorageLinker.WriteIfChangedAsync(dubNfo, epNfo, cancellationToken).ConfigureAwait(false);
                                 await AnimeStorageLinker.WriteIfChangedAsync(subNfo, epNfo, cancellationToken).ConfigureAwait(false);
                                 if (File.Exists(nfoFile)) File.Delete(nfoFile);
+                                if (!string.Equals(targetSingleNfo, nfoFile, StringComparison.OrdinalIgnoreCase) && File.Exists(targetSingleNfo)) File.Delete(targetSingleNfo);
                             }
                             else
                             {
-                                await AnimeStorageLinker.WriteIfChangedAsync(nfoFile, epNfo, cancellationToken).ConfigureAwait(false);
+                                await AnimeStorageLinker.WriteIfChangedAsync(targetSingleNfo, epNfo, cancellationToken).ConfigureAwait(false);
+                                if (!string.Equals(targetSingleNfo, nfoFile, StringComparison.OrdinalIgnoreCase) && File.Exists(nfoFile)) File.Delete(nfoFile);
                                 if (File.Exists(dubNfo)) File.Delete(dubNfo);
                                 if (File.Exists(subNfo)) File.Delete(subNfo);
                             }
+                        }
+                        else if (!splitMulti && allowRenameInPlace && !string.Equals(targetSingleNfo, nfoFile, StringComparison.OrdinalIgnoreCase) && File.Exists(nfoFile))
+                        {
+                            File.Delete(nfoFile);
                         }
 
                         totalSynced++;

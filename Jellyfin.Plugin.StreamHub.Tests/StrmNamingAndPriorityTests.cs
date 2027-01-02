@@ -96,6 +96,25 @@ public class StrmNamingAndPriorityTests : IDisposable
     }
 
     [Fact]
+    public void AdoptOrphanedUntaggedNfosInDirectory_ReplacesFilenameLikeTaggedNfo()
+    {
+        var seasonDir = Path.Combine(_tempDir, "data", "animekai", "tv", "Potions", "Season 01");
+        Directory.CreateDirectory(seasonDir);
+
+        var stem = "I Shall Survive Using Potions! - S01E01";
+        var taggedStem = $"{stem} [WEBDL-1080p][Dual Audio][STRM]";
+        File.WriteAllText(Path.Combine(seasonDir, $"{taggedStem}.strm"), "https://example.invalid/stream");
+        File.WriteAllText(Path.Combine(seasonDir, $"{taggedStem}.nfo"), $"<episodedetails><title>{taggedStem}</title></episodedetails>");
+        File.WriteAllText(Path.Combine(seasonDir, $"{stem}.nfo"), "<episodedetails><title>Perks of Reincarnation, Please!</title></episodedetails>");
+
+        var fixedCount = StrmNamingHelper.AdoptOrphanedUntaggedNfosInDirectory(seasonDir, dryRun: false);
+
+        Assert.Equal(1, fixedCount);
+        Assert.False(File.Exists(Path.Combine(seasonDir, $"{stem}.nfo")));
+        Assert.Contains("Perks of Reincarnation, Please!", File.ReadAllText(Path.Combine(seasonDir, $"{taggedStem}.nfo")));
+    }
+
+    [Fact]
     public async System.Threading.Tasks.Task WriteMultiVersionStrmAsync_PreservesExistingUntaggedStrmOutsideAnimeKai()
     {
         var tvDir = Path.Combine(_tempDir, "data", "tv", "Golden Time (2013)", "Season 01");
