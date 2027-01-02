@@ -169,6 +169,19 @@ public class LibraryMetadataRepairTask : IScheduledTask
             _logger.LogInformation("Phase 3 (EpisodeNumberRepairHelper) finished in {ElapsedMs}ms (repaired={Count}).", sw.ElapsedMilliseconds, rCount);
         }
 
+        if (!config.HygieneDryRun && _providerManager != null)
+        {
+            progress.Report(85);
+            var sw = Stopwatch.StartNew();
+            var uCount = await UnrefreshedItemRepairHelper.RefreshUnrefreshedContainersAsync(
+                _libraryManager,
+                _providerManager,
+                _directoryService,
+                _logger,
+                cancellationToken).ConfigureAwait(false);
+            _logger.LogInformation("Phase 3.5 (UnrefreshedItemRepairHelper) finished in {ElapsedMs}ms (refreshed={Count}).", sw.ElapsedMilliseconds, uCount);
+        }
+
         if (!config.HygieneDryRun)
         {
             var signedCount = SignUnsignedDirectStreamStrms(config, storageRoot);
