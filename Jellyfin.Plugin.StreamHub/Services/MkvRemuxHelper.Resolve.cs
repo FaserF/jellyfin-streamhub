@@ -345,13 +345,30 @@ internal static partial class MkvRemuxHelper
                     if (!MkvDualAudioHelper.AreAudioTrackHashesIdentical(consumetDubHash, subHash))
                     {
                         var (cBestVideoIdx, cAudioTracks) = await MkvDualAudioHelper.ResolveMasterPlaylistInfoAsync(SharedResolveHttpClient, consumetDubUrl, cancellationToken).ConfigureAwait(false);
+                        var consumetDurTask = MkvDualAudioHelper.ComputeHlsPlaylistDurationSecondsAsync(SharedResolveHttpClient, consumetDubUrl, cancellationToken);
+                        var altDurTask = MkvDualAudioHelper.ComputeHlsPlaylistDurationSecondsAsync(http, altUrl, cancellationToken);
+                        await Task.WhenAll(consumetDurTask, altDurTask).ConfigureAwait(false);
+                        var altForConsumet = ffmpegAlt;
+                        var altIdxForConsumet = altBestVideoIdx;
+                        if (!MkvDualAudioHelper.IsAltAudioDurationCompatible(consumetDurTask.Result, altDurTask.Result))
+                        {
+                            logger?.LogWarning(
+                                "Omitting mismatched alt audio for {Provider}/{Ep} (primary={Primary:F1}s vs alt={Alt:F1}s)",
+                                LogSanitizer.Sanitize(provider),
+                                LogSanitizer.Sanitize(episodeId),
+                                consumetDurTask.Result ?? 0,
+                                altDurTask.Result ?? 0);
+                            altForConsumet = null;
+                            altIdxForConsumet = 0;
+                        }
+
                         logger?.LogInformation(
-                            "Replaced mislabeled {Source} dub with verified Consumet dub for {Provider}/{Ep} (keeping {Source} Japanese sub as secondary track).",
+                            "Replaced mislabeled {Source} dub with verified Consumet dub for {Provider}/{Ep} (dual={HasAlt}).",
                             LogSanitizer.Sanitize(direct.SourceId),
                             LogSanitizer.Sanitize(provider),
                             LogSanitizer.Sanitize(episodeId),
-                            LogSanitizer.Sanitize(direct.SourceId));
-                        return (consumetDubUrl, ffmpegAlt, null, subs, cBestVideoIdx, altBestVideoIdx, cAudioTracks, "dub", EmptyHeaders, null);
+                            !string.IsNullOrWhiteSpace(altForConsumet));
+                        return (consumetDubUrl, altForConsumet, null, subs, cBestVideoIdx, altIdxForConsumet, cAudioTracks, "dub", EmptyHeaders, null);
                     }
                 }
 
@@ -360,6 +377,24 @@ internal static partial class MkvRemuxHelper
                     LogSanitizer.Sanitize(provider),
                     LogSanitizer.Sanitize(episodeId));
                 return (ffmpegPrimary, null, null, subs, bestVideoIdx, 0, audioTracks, "sub", useLoopback ? EmptyHeaders : direct.Primary.Headers, useLoopback ? null : effectiveProxy);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(ffmpegAlt) && !string.IsNullOrWhiteSpace(altUrl))
+        {
+            var primaryDurTask = MkvDualAudioHelper.ComputeHlsPlaylistDurationSecondsAsync(http, primaryUrl, cancellationToken);
+            var altDurTask = MkvDualAudioHelper.ComputeHlsPlaylistDurationSecondsAsync(http, altUrl, cancellationToken);
+            await Task.WhenAll(primaryDurTask, altDurTask).ConfigureAwait(false);
+            if (!MkvDualAudioHelper.IsAltAudioDurationCompatible(primaryDurTask.Result, altDurTask.Result))
+            {
+                logger?.LogWarning(
+                    "Omitting mismatched alt audio for {Provider}/{Ep} (primary={Primary:F1}s vs alt={Alt:F1}s)",
+                    LogSanitizer.Sanitize(provider),
+                    LogSanitizer.Sanitize(episodeId),
+                    primaryDurTask.Result ?? 0,
+                    altDurTask.Result ?? 0);
+                ffmpegAlt = null;
+                altBestVideoIdx = 0;
             }
         }
 

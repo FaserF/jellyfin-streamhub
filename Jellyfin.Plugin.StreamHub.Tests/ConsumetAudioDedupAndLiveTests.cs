@@ -160,4 +160,33 @@ public sealed class ConsumetAudioDedupAndLiveTests
         psi.ArgumentList.Should().NotContain("language=eng");
         psi.ArgumentList.Should().NotContain("-metadata:s:a:1");
     }
+
+    [Fact]
+    public void ParseHlsPlaylistDurationSeconds_SumsExtInfDurations()
+    {
+        const string playlist = """
+            #EXTM3U
+            #EXT-X-VERSION:3
+            #EXTINF:14.84,
+            seg_0.ts
+            #EXTINF:1.68,
+            seg_1.ts
+            #EXTINF:9.52,
+            seg_2.ts
+            """;
+
+        MkvDualAudioHelper.ParseHlsPlaylistDurationSeconds(playlist)
+            .Should().BeApproximately(26.04, 0.001);
+        MkvDualAudioHelper.ParseHlsPlaylistDurationSeconds("#EXTM3U\n").Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(1420.1, 1417.5, false)]
+    [InlineData(1420.1, 1418.5, true)]
+    [InlineData(null, 1417.5, true)]
+    [InlineData(1420.1, null, true)]
+    public void IsAltAudioDurationCompatible_EnforcesMaxDelta(double? primary, double? alt, bool expected)
+    {
+        MkvDualAudioHelper.IsAltAudioDurationCompatible(primary, alt).Should().Be(expected);
+    }
 }

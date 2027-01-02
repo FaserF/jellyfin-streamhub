@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -14,6 +15,63 @@ internal static partial class MkvDualAudioHelper
 {
     private static readonly Regex BandwidthRegex = new(@"BANDWIDTH=(\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
     private static readonly Regex Md5OutputRegex = new(@"MD5=([0-9a-fA-F]{32})", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+    private static readonly Regex ExtInfRegex = new(@"^#EXTINF:([0-9]+(?:\.[0-9]+)?),", RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    internal static double? ParseHlsPlaylistDurationSeconds(string playlistBody)
+    {
+        if (string.IsNullOrWhiteSpace(playlistBody))
+        {
+            return null;
+        }
+
+        double total = 0;
+        var count = 0;
+        foreach (var raw in playlistBody.Split('\n'))
+        {
+            var m = ExtInfRegex.Match(raw.Trim());
+            if (m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var sec) && sec > 0)
+            {
+                total += sec;
+                count++;
+            }
+        }
+
+        return count >= 1 && total > 0 ? total : null;
+    }
+
+    internal static async Task<double?> ComputeHlsPlaylistDurationSecondsAsync(
+        HttpClient http,
+        string masterOrVariantUrl,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(TimeSpan.FromSeconds(5));
+            var body = await http.GetStringAsync(masterOrVariantUrl, cts.Token).ConfigureAwait(false);
+            var bestVariant = SelectBestVariantUrl(masterOrVariantUrl, body);
+            if (!string.IsNullOrWhiteSpace(bestVariant))
+            {
+                body = await http.GetStringAsync(bestVariant, cts.Token).ConfigureAwait(false);
+            }
+
+            return ParseHlsPlaylistDurationSeconds(body);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or OperationCanceledException or IOException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    internal static bool IsAltAudioDurationCompatible(double? primarySeconds, double? altSeconds, double maxDeltaSeconds = 2.5)
+    {
+        if (primarySeconds is not > 10 || altSeconds is not > 10)
+        {
+            return true;
+        }
+
+        return Math.Abs(primarySeconds.Value - altSeconds.Value) <= maxDeltaSeconds;
+    }
 
     internal static bool AreAudioTrackHashesIdentical(string? primaryHash, string? altHash) =>
         !string.IsNullOrWhiteSpace(primaryHash)
