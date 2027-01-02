@@ -37,13 +37,13 @@ internal static partial class MkvRemuxHelper
                 return false;
             }
 
-            var (streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat, headers, proxyUrl) = resolved.Value;
+            var (streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, altBestVideoIdx, audioTracks, effectiveCat, headers, proxyUrl) = resolved.Value;
             var isYtDub = !string.IsNullOrWhiteSpace(ytDubAudioUrl);
             var finalAltAudio = isYtDub ? ytDubAudioUrl : altAudioUrl;
             var targetAudioPref = audioTracks.Count > 1 ? preferredCat : effectiveCat;
             // Sparse subtitle streams make ffprobe (Jellyfin's analyzeduration 200M) wait for the full window on a live pipe,
             // causing endless loading; subtitles are muxed only into the cached file.
-            var psi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, new List<ConsumetSubtitle>(), bestVideoIdx, audioTracks, "pipe:1", isPipe: true, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl);
+            var psi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, new List<ConsumetSubtitle>(), bestVideoIdx, audioTracks, "pipe:1", isPipe: true, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl, altBestVideoIdx: altBestVideoIdx);
             using var proc = Process.Start(psi);
             if (proc == null)
             {
@@ -327,7 +327,7 @@ internal static partial class MkvRemuxHelper
             {
                 using var resolveCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 resolveCts.CancelAfter(TimeSpan.FromSeconds(15));
-                (string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers, string? ProxyUrl)? resolved;
+                (string StreamUrl, string? AltAudioUrl, int? DurationSeconds, List<ConsumetSubtitle> Subs, int BestVideoIdx, int AltBestVideoIdx, List<(string LangCode, string Title)> AudioTracks, string EffectiveCat, IReadOnlyDictionary<string, string> Headers, string? ProxyUrl)? resolved;
                 try
                 {
                     resolved = await ResolveFfmpegInputsAsync(consumetBaseUrl, provider, episodeId, cat, resolveCts.Token, dynamicResolver, logger).ConfigureAwait(false);
@@ -346,12 +346,12 @@ internal static partial class MkvRemuxHelper
                     return null;
                 }
 
-                var (streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, audioTracks, effectiveCat, headers, proxyUrl) = resolved.Value;
+                var (streamUrl, altAudioUrl, durationSeconds, subs, bestVideoIdx, altBestVideoIdx, audioTracks, effectiveCat, headers, proxyUrl) = resolved.Value;
                 var isYtDub = !string.IsNullOrWhiteSpace(ytDubAudioUrl);
                 var finalAltAudio = isYtDub ? ytDubAudioUrl : altAudioUrl;
                 var targetAudioPref = audioTracks.Count > 1 ? cat : effectiveCat;
                 var activeSubs = FilterBlockedSubtitles(subs);
-                var psi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, activeSubs, bestVideoIdx, audioTracks, partPath, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl);
+                var psi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, activeSubs, bestVideoIdx, audioTracks, partPath, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl, altBestVideoIdx: altBestVideoIdx);
 
                 using var proc = Process.Start(psi);
                 if (proc == null)
@@ -394,7 +394,7 @@ internal static partial class MkvRemuxHelper
                     }
 
                     activeSubs = [];
-                    var retryPsi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, activeSubs, bestVideoIdx, audioTracks, partPath, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl);
+                    var retryPsi = BuildFfmpegProcessStartInfo(streamUrl, finalAltAudio, targetAudioPref, activeSubs, bestVideoIdx, audioTracks, partPath, isYtDub: isYtDub, headers: headers, proxyUrl: proxyUrl, altBestVideoIdx: altBestVideoIdx);
                     using var retryProc = Process.Start(retryPsi);
                     if (retryProc != null)
                     {

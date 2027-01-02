@@ -118,37 +118,38 @@ public partial class AnimeController
                 TaskScheduler.Default);
         }
 
-        ProgressiveFileStreamer.TryParseRangeStart(Request.Headers.Range.ToString(), out var startOffset, out var endOffset);
-        var streamedFromCache = await ProgressiveFileStreamer.StreamGrowingFileAsync(
-            partPath,
-            cachePath,
-            remuxTask,
-            Response,
-            startOffset,
-            endOffset,
-            $"consumet:{provider}/{episodeId} ({cat})",
-            _logger,
-            cancellationToken,
-            onStreamStarted: SchedulePrefetch,
-            initialWait: TimeSpan.FromSeconds(25)).ConfigureAwait(false);
-        if (streamedFromCache)
+        // On cold start without Range or YouTube fan-dub, stream single-track audio live immediately while
+        // the background remux builds the full dual-audio + subtitle seekable MKV on disk.
+        // Dual-audio track switching on unseekable growing .part files stalls players (Accept-Ranges: none).
+        if (hasNonZeroRange || !string.IsNullOrWhiteSpace(ytDub))
         {
-            return new EmptyResult();
-        }
+            ProgressiveFileStreamer.TryParseRangeStart(Request.Headers.Range.ToString(), out var startOffset, out var endOffset);
+            var streamedFromCache = await ProgressiveFileStreamer.StreamGrowingFileAsync(
+                partPath,
+                cachePath,
+                remuxTask,
+                Response,
+                startOffset,
+                endOffset,
+                $"consumet:{provider}/{episodeId} ({cat})",
+                _logger,
+                cancellationToken,
+                onStreamStarted: SchedulePrefetch,
+                initialWait: TimeSpan.FromSeconds(25)).ConfigureAwait(false);
+            if (streamedFromCache)
+            {
+                return new EmptyResult();
+            }
 
-        if (System.IO.File.Exists(cachePath))
-        {
-            SchedulePrefetch();
-            return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
+            if (System.IO.File.Exists(cachePath))
+            {
+                SchedulePrefetch();
+                return PhysicalFile(cachePath, "video/x-matroska", enableRangeProcessing: true);
+            }
         }
-
-        // Do not 302-redirect an .mkv request to an .m3u8 HLS playlist on cold start:
-        // players expecting video/x-matroska (mpv/Plezy/ExoPlayer) fail with Playback Error on container mismatch.
-        // Fall through to StreamConsumetLiveMkvAsync so the client gets real Matroska bytes while remuxTask
-        // finishes caching to disk in the background.
-        if (!remuxTask.IsCompleted && string.IsNullOrWhiteSpace(ytDub) && !Response.HasStarted && !hasNonZeroRange)
+        else if (!remuxTask.IsCompleted && !Response.HasStarted)
         {
-            _logger.LogInformation("Consumet MKV remux for {Provider}/{EpId} ({Cat}) still warming up after 25s; falling back to live Matroska stream.", provider, episodeId, cat);
+            _logger.LogInformation("Serving single-track live Matroska stream for cold start {Provider}/{EpId} ({Cat}) while background dual-audio cache warms up.", provider, episodeId, cat);
         }
 
         if (hasNonZeroRange)

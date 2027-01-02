@@ -59,7 +59,8 @@ internal static partial class MkvRemuxHelper
         bool isPipe = false,
         bool isYtDub = false,
         IReadOnlyDictionary<string, string>? headers = null,
-        string? proxyUrl = null)
+        string? proxyUrl = null,
+        int altBestVideoIdx = 0)
     {
         var ffmpegPath = File.Exists("/usr/lib/jellyfin-ffmpeg/ffmpeg") ? "/usr/lib/jellyfin-ffmpeg/ffmpeg" : "ffmpeg";
         var psi = new ProcessStartInfo
@@ -97,11 +98,12 @@ internal static partial class MkvRemuxHelper
         {
             psi.ArgumentList.Add(opt);
         }
-        var hasAltAudio = !string.IsNullOrWhiteSpace(altAudioUrl);
+        var effectiveAltAudioUrl = (isPipe && !isYtDub) ? null : altAudioUrl;
+        var hasAltAudio = !string.IsNullOrWhiteSpace(effectiveAltAudioUrl);
         if (hasAltAudio)
         {
             AddHttpHeaders(psi, headers);
-            foreach (var opt in new[] { "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "429,500,502,503,504", "-reconnect_delay_max", "2", "-rw_timeout", "15000000", "-i", altAudioUrl! })
+            foreach (var opt in new[] { "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "429,500,502,503,504", "-reconnect_delay_max", "2", "-rw_timeout", "15000000", "-i", effectiveAltAudioUrl! })
             {
                 psi.ArgumentList.Add(opt);
             }
@@ -123,6 +125,10 @@ internal static partial class MkvRemuxHelper
         if (audioTracks.Count > 1)
         {
             orderedAudio = MkvDualAudioHelper.BuildOrderedAudioIndices(audioTracks, category);
+            if (isPipe && !isYtDub && orderedAudio.Count > 1)
+            {
+                orderedAudio = orderedAudio.Take(1).ToList();
+            }
 
             foreach (var srcIdx in orderedAudio)
             {
@@ -136,7 +142,7 @@ internal static partial class MkvRemuxHelper
             if (ytFirst)
             {
                 psi.ArgumentList.Add("-map");
-                psi.ArgumentList.Add("1:a:0?");
+                psi.ArgumentList.Add(altBestVideoIdx > 0 ? $"1:p:{altBestVideoIdx}:a:0?" : "1:a:0?");
                 psi.ArgumentList.Add("-map");
                 psi.ArgumentList.Add(bestVideoIdx > 0 ? $"0:p:{bestVideoIdx}:a:0?" : "0:a:0?");
             }
@@ -147,7 +153,7 @@ internal static partial class MkvRemuxHelper
                 if (hasAltAudio)
                 {
                     psi.ArgumentList.Add("-map");
-                    psi.ArgumentList.Add("1:a:0?");
+                    psi.ArgumentList.Add(altBestVideoIdx > 0 ? $"1:p:{altBestVideoIdx}:a:0?" : "1:a:0?");
                 }
             }
         }
