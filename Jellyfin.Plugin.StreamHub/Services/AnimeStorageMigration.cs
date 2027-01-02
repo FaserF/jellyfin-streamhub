@@ -44,9 +44,10 @@ internal static class AnimeStorageMigration
 
         var (canonicalBase, _, _, isSpecial) = AnimeSeasonMapper.ResolveDynamicMapping(rawShowTitle, showSlug, enriched, tvRoots);
         if (isSpecial && (info.Episodes?.Count ?? 0) > 6 &&
-            !rawShowTitle.Contains("OVA", StringComparison.OrdinalIgnoreCase) &&
-            !rawShowTitle.Contains("Special", StringComparison.OrdinalIgnoreCase) &&
-            !showSlug.Contains("special", StringComparison.OrdinalIgnoreCase))
+            (string.Equals(info.Type, "TV", StringComparison.OrdinalIgnoreCase) ||
+             (!rawShowTitle.Contains("OVA", StringComparison.OrdinalIgnoreCase) &&
+              !rawShowTitle.Contains("Special", StringComparison.OrdinalIgnoreCase) &&
+              !showSlug.Contains("special", StringComparison.OrdinalIgnoreCase))))
         {
             isSpecial = false;
         }
@@ -58,6 +59,14 @@ internal static class AnimeStorageMigration
 
         var existingDir = AnimeSeasonMapper.FindExistingSeriesDir(canonicalBase, tvRoots);
         if (string.IsNullOrWhiteSpace(existingDir))
+        {
+            return -1;
+        }
+
+        var existingDirBaseName = Regex.Replace(Path.GetFileName(existingDir), @"\s*\(\d{4}\)\s*$", string.Empty);
+        if (string.Equals(AnimeSeasonMapper.NormalizeTitleKey(existingDirBaseName), AnimeSeasonMapper.NormalizeTitleKey(rawShowTitle), StringComparison.Ordinal) &&
+            !string.Equals(info.Type, "SPECIAL", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(info.Type, "OVA", StringComparison.OrdinalIgnoreCase))
         {
             return -1;
         }

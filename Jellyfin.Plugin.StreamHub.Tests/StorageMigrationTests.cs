@@ -1,8 +1,16 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Xml.Linq;
+using Jellyfin.Plugin.StreamHub.Providers.Consumet;
 using Jellyfin.Plugin.StreamHub.Services;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Xunit;
 
 namespace Jellyfin.Plugin.StreamHub.Tests;
@@ -133,6 +141,101 @@ public class StorageMigrationTests
             Assert.Equal("Fate Stay Night Unlimited Blade Works (2014)", fateTitle);
             Assert.Equal(1, fateSeason);
             Assert.False(fateSpecial);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ResolveDynamicMapping_DoesNotTreatPredicateSpecialTitleAsSeasonZero()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"ak-mapper-special-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(tempRoot, "A Returners Magic Should Be Special (2023)"));
+            var roots = new[] { tempRoot };
+
+            var (_, seasonNoRoots, _, isSpecialNoRoots) = AnimeSeasonMapper.ResolveDynamicMapping(
+                "A Returner's Magic Should Be Special",
+                "a-returners-magic-should-be-special-10290",
+                null,
+                Array.Empty<string>());
+            Assert.Equal(1, seasonNoRoots);
+            Assert.False(isSpecialNoRoots);
+
+            var (_, seasonWithRoot, _, isSpecialWithRoot) = AnimeSeasonMapper.ResolveDynamicMapping(
+                "A Returner's Magic Should Be Special",
+                "a-returners-magic-should-be-special-10290",
+                null,
+                roots);
+            Assert.Equal(1, seasonWithRoot);
+            Assert.False(isSpecialWithRoot);
+
+            var (ovTitle, ovSeason, _, ovSpecial) = AnimeSeasonMapper.ResolveDynamicMapping(
+                "Overlord Special",
+                "overlord-special-123",
+                null,
+                roots);
+            Assert.Equal("Overlord", ovTitle);
+            Assert.Equal(0, ovSeason);
+            Assert.True(ovSpecial);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task TrySyncSpecialsToExistingSeries_SkipsFullTvSeasonWithSpecialInTitle()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"ak-sync-special-{Guid.NewGuid():N}");
+        try
+        {
+            var showDir = Path.Combine(tempRoot, "A Returners Magic Should Be Special (2023)");
+            Directory.CreateDirectory(Path.Combine(showDir, "Season 01"));
+
+            var libMock = new Mock<ILibraryManager>();
+            libMock.Setup(l => l.GetVirtualFolders()).Returns(new List<VirtualFolderInfo>
+            {
+                new()
+                {
+                    Name = "Serien",
+                    CollectionType = CollectionTypeOptions.tvshows,
+                    Locations = new[] { tempRoot }
+                }
+            });
+
+            var info = new ConsumetAnimeInfo
+            {
+                Id = "a-returners-magic-should-be-special-10290",
+                Title = "A Returner's Magic Should Be Special",
+                Type = "TV",
+                Episodes = Enumerable.Range(1, 12)
+                    .Select(n => new ConsumetEpisode { Id = $"ep-{n}", Number = n, Title = $"Episode {n}" })
+                    .ToList()
+            };
+
+            var synced = await AnimeStorageMigration.TrySyncSpecialsToExistingSeriesAsync(
+                libMock.Object,
+                info,
+                "A Returner's Magic Should Be Special",
+                "a-returners-magic-should-be-special-10290",
+                enriched: null,
+                (_, _) => Task.FromResult<string?>("https://example.com/stream.mkv"),
+                NullLogger.Instance,
+                CancellationToken.None);
+
+            Assert.Equal(-1, synced);
+            Assert.False(Directory.Exists(Path.Combine(showDir, "Season 00")));
         }
         finally
         {

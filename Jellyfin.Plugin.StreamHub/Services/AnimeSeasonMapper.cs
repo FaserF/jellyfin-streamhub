@@ -23,6 +23,9 @@ internal static class AnimeSeasonMapper
     private static readonly Regex SpecialSuffixRegex = new(
         @"^(?<base>.+?)(?::\s*|\s+)(?:OVA|OAD|Specials?|Episode\s+\d+.*|Small\s+Theater.*|Ple\s+Ple\s+Pleiades.*|(?:Old\s+Neil(?:'|\s+)?s\s+)?Mysticism\s+Class.*|Staking\s+Our\s+Youths.*|Picture\s+Drama.*)$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex PredicateSpecialTitleRegex = new(
+        @"\b(?:be|is|are|was|were|so|too|very|something|nothing|anything)\s+special\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     internal static (string CanonicalTitle, int SeasonNumber, int EpisodeOffset, bool IsSpecial) ResolveDynamicMapping(
         string rawTitle,
@@ -52,9 +55,15 @@ internal static class AnimeSeasonMapper
         var isShortParentBonus = !string.IsNullOrWhiteSpace(enriched?.ParentSeriesTitle) &&
                                  enriched.RuntimeMinutes is > 0 and <= 12 &&
                                  NormalizeTitleKey(rawTitle).StartsWith(NormalizeTitleKey(enriched.ParentSeriesTitle), StringComparison.Ordinal);
+        var isExplicitTvFormat = string.Equals(enriched?.Format, "TV", StringComparison.OrdinalIgnoreCase);
+        var rawMatchesExistingSeries = MatchExistingFolderName(rawTitle, existingTvRoots) != null;
+        var matchesSpecialSuffix = !isExplicitTvFormat &&
+                                   !rawMatchesExistingSeries &&
+                                   SpecialSuffixRegex.IsMatch(rawTitle) &&
+                                   !PredicateSpecialTitleRegex.IsMatch(rawTitle);
         var isSpecialFormat = string.Equals(enriched?.Format, "OVA", StringComparison.OrdinalIgnoreCase) ||
                               string.Equals(enriched?.Format, "SPECIAL", StringComparison.OrdinalIgnoreCase) ||
-                              SpecialSuffixRegex.IsMatch(rawTitle) ||
+                              matchesSpecialSuffix ||
                               isShortParentBonus;
 
         if (isSpecialFormat && !string.Equals(enriched?.Format, "MOVIE", StringComparison.OrdinalIgnoreCase))
@@ -395,6 +404,6 @@ internal static class AnimeSeasonMapper
         return existing;
     }
 
-    private static string NormalizeTitleKey(string s) =>
+    internal static string NormalizeTitleKey(string s) =>
         Regex.Replace(s.ToLowerInvariant(), @"[^a-z0-9]", string.Empty);
 }
